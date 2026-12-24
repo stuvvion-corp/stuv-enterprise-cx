@@ -2,6 +2,8 @@ package org.stuvvion.cx.customer.application
 
 import java.time.Instant
 import java.util.UUID
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
@@ -20,6 +22,8 @@ interface CustomerRepository {
     suspend fun find(tenantId: UUID, id: UUID): Customer?
     suspend fun page(tenantId: UUID, scope: InstitutionScope, search: String?, criteria: SegmentCriteria, after: UUID?, limit: Int): List<Customer>
     suspend fun count(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria): Long
+    suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach?
+    suspend fun reach(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
     suspend fun insert(tenantId: UUID, customer: Customer)
     suspend fun update(tenantId: UUID, customer: Customer): Boolean
     suspend fun family(tenantId: UUID, id: UUID): Set<UUID>

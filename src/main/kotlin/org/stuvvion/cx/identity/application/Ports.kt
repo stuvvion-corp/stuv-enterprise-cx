@@ -2,6 +2,7 @@ package org.stuvvion.cx.identity.application
 
 import java.util.UUID
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.api.PersonRef
 import org.stuvvion.cx.identity.domain.Member
 import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
@@ -14,6 +15,7 @@ interface MemberRepository {
     suspend fun findByEmail(tenantId: UUID, email: String): Member?
     suspend fun page(tenantId: UUID, filter: MemberFilter, afterEmail: String?, limit: Int): List<Member>
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
+    suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
     suspend fun insert(tenantId: UUID, member: Member)
     /** Guarda estado, nombre y sujeto. false si la versión ya no es la de [member]. */
     suspend fun update(tenantId: UUID, member: Member): Boolean

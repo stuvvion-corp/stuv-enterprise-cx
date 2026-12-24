@@ -15,6 +15,15 @@ import org.stuvvion.cx.audit.application.AuditService
 import org.stuvvion.cx.configuration.adapter.R2dbcSettingRepository
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
+import org.stuvvion.cx.contactcenter.application.CatalogRepository
+import org.stuvvion.cx.contactcenter.application.CatalogService
+import org.stuvvion.cx.contactcenter.application.ContactCampaignRepository
+import org.stuvvion.cx.contactcenter.application.ContactCampaignService
+import org.stuvvion.cx.contactcenter.application.ContactJournal
+import org.stuvvion.cx.contactcenter.application.DeskRepository
+import org.stuvvion.cx.contactcenter.application.DeskService
+import org.stuvvion.cx.contactcenter.application.SupervisionRepository
+import org.stuvvion.cx.contactcenter.application.SupervisionService
 import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.application.CustomerRepository
 import org.stuvvion.cx.customer.application.CustomerService
@@ -105,4 +114,19 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = ActivityService(activities, leads, sales, customers, institutions, access, journal, clock)
     @Bean fun summaryService(repository: SummaryRepository, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, clock: Clock) =
         SummaryService(repository, settings, institutions, access, clock)
+
+    // ---- contact center ----
+    @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)
+    @Bean fun catalogService(catalog: CatalogRepository, desk: DeskRepository, access: AccessService, journal: ContactJournal) = CatalogService(catalog, desk, access, access, journal)
+    @Bean fun contactCampaignService(
+        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal, clock: Clock,
+    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, clock)
+    @Bean fun deskService(
+        desk: DeskRepository, campaigns: ContactCampaignRepository, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
+        access: AccessService, journal: ContactJournal, events: EventPublisher, clock: Clock,
+    ) = DeskService(desk, campaigns, catalog, customers, settings, institutions, access, journal, events, clock)
+    @Bean fun supervisionService(
+        supervision: SupervisionRepository, desk: DeskRepository, service: DeskService, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository,
+        institutions: OrganizationService, access: AccessService, journal: ContactJournal, clock: Clock,
+    ) = SupervisionService(supervision, desk, service, catalog, customers, settings, institutions, access, journal, clock)
 }

@@ -27,7 +27,9 @@ import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.domain.Purpose
+import org.stuvvion.cx.customer.api.CustomerRef
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
 import org.stuvvion.cx.customer.domain.SegmentCriteria
@@ -72,6 +74,15 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
 
     override suspend fun count(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria): Long =
         db.sql("SELECT count(*) AS n FROM customer c WHERE $FILTER").bind("tenant", tenantId).bindCriteria(scope, criteria).map { r -> r.long("n") }.awaitOne()
+
+    override suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach? =
+        db.sql("$REACH WHERE c.tenant_id = :tenant AND c.id = :id").bind("tenant", tenantId).bind("reach_purpose", purpose.name).bind("id", id).map { r -> r.toReach() }.awaitSingleOrNull()
+
+    override suspend fun reach(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach> = db.sql(
+        "$REACH WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid AND (:after::uuid IS NULL OR c.id > :after) ORDER BY c.id LIMIT :limit",
+    ).bind("tenant", tenantId).bindCriteria(scope, criteria).bindOrNull("own", institutionId).bind("reach_purpose", purpose.name).bindOrNull("after", after).bind("limit", limit).map { r -> r.toReach() }.flow().toList()
+
+    private fun Readable.toReach() = Reach(CustomerRef(uuid("id"), text("name"), uuidOrNull("institution_id")), texts("phones"), get("consent", Boolean::class.javaObjectType))
 
     private fun DatabaseClient.GenericExecuteSpec.bindCriteria(scope: InstitutionScope, c: SegmentCriteria) = bindScope(scope)
         .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom)
@@ -170,6 +181,14 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
             .bind("tenant", tenantId).bind("customer", customerId).bind("type", type).bind("text", text).bind("at", at.utc()).bind("actor", actorEmail).await()
 
     private companion object {
+        /** Teléfonos y consentimiento para llamadas, sumando las fichas unidas. El teléfono principal va primero. */
+        const val REACH = """SELECT c.id, c.name, c.institution_id,
+            ARRAY(SELECT p.value FROM customer_contact p JOIN customer f ON f.tenant_id = p.tenant_id AND f.id = p.customer_id WHERE p.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND p.active AND p.type = 'PHONE' GROUP BY p.value ORDER BY bool_and(p.label <> 'Principal'), p.value) AS phones,
+            (SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND e.channel = 'VOICE' AND e.purpose = :reach_purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1) AS consent
+            FROM customer c"""
+
         /** El consentimiento que cuenta es el último, sumando las fichas unidas. */
         val FILTER = """c.tenant_id = :tenant AND c.merged_into IS NULL AND ${inScope("c.institution_id")}
            AND (:kind::text IS NULL OR c.kind = :kind) AND (:institution::uuid IS NULL OR c.institution_id = :institution) AND (:from::date IS NULL OR c.created_at >= :from::date)

@@ -1,0 +1,355 @@
+package org.stuvvion.cx.contactcenter.application
+
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.UUID
+import org.stuvvion.cx.configuration.api.RegionalPolicy
+import org.stuvvion.cx.contactcenter.domain.Agent
+import org.stuvvion.cx.contactcenter.domain.AgentState
+import org.stuvvion.cx.contactcenter.domain.Campaign
+import org.stuvvion.cx.contactcenter.domain.CampaignContact
+import org.stuvvion.cx.contactcenter.domain.CampaignStatus
+import org.stuvvion.cx.contactcenter.domain.Configured
+import org.stuvvion.cx.contactcenter.domain.ContactStatus
+import org.stuvvion.cx.contactcenter.domain.DialStrategy
+import org.stuvvion.cx.contactcenter.domain.Direction
+import org.stuvvion.cx.contactcenter.domain.DispositionPlan
+import org.stuvvion.cx.contactcenter.domain.DispositionResult
+import org.stuvvion.cx.contactcenter.domain.FormPlan
+import org.stuvvion.cx.contactcenter.domain.Interaction
+import org.stuvvion.cx.contactcenter.domain.InteractionStatus
+import org.stuvvion.cx.contactcenter.domain.PausePlan
+import org.stuvvion.cx.contactcenter.domain.Promise
+import org.stuvvion.cx.contactcenter.domain.mayCall
+import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.SimilarCustomer
+import org.stuvvion.cx.events.api.DomainEvent
+import org.stuvvion.cx.events.api.EventPublisher
+import org.stuvvion.cx.identity.api.AccessGate
+import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.NotFoundException
+import org.stuvvion.cx.shared.domain.normalizedPhone
+import org.stuvvion.cx.shared.domain.optionalText
+import org.stuvvion.cx.shared.domain.requiredText
+
+/** Lo que el escritorio consulta cada pocos segundos. */
+data class Desk(val state: AgentState, val pauseId: UUID?, val since: Instant, val now: Instant, val work: InteractionView?, val today: AgentDay)
+
+/** Lo necesario para atender [interaction]. Las tipificaciones son solo las vigentes de la campaña. */
+data class Work(
+    val interaction: InteractionView, val campaign: Campaign, val dispositions: List<Configured<DispositionPlan>>, val forms: List<Configured<FormPlan>>,
+    val contact: CampaignContact?, val possibleCustomers: List<SimilarCustomer>,
+)
+
+data class DeskOptions(val pauses: List<Configured<PausePlan>>, val campaigns: List<Campaign>)
+
+/** Llamada que la persona prometió hacer. [at] está en la hora del espacio. */
+data class PromiseView(val contactId: UUID, val customerName: String, val note: String?, val at: LocalDateTime)
+
+/** [callbackAt], en la hora del espacio, solo si la tipificación es volver a llamar; [callbackMine] = lo hará la misma persona. [pauseId] = pasar a pausa al terminar. */
+data class Closing(
+    val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null,
+)
+
+/** Reparte el trabajo y lleva cada llamada de principio a fin. Quien atiende pide trabajo; nadie recibe nada si no está presente. */
+class DeskService(
+    private val desk: DeskRepository, private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val customers: Customers, private val region: RegionalPolicy,
+    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val events: EventPublisher, private val clock: Clock,
+) {
+    /** Confirma que la persona sigue ahí y, si está disponible, le entrega lo siguiente. */
+    suspend fun sync(caller: Caller): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val now = clock.instant()
+        releaseAbsent(caller.tenantId, now)
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
+        desk.seen(caller.tenantId, actor.memberId, now)
+        if (agent.state == AgentState.AVAILABLE) assign(caller, actor, agent, now)
+        view(caller, actor, now)
+    }
+
+    suspend fun options(caller: Caller): DeskOptions = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, clock.instant())
+        DeskOptions(catalog.pauses(caller.tenantId).filter { it.plan.active }, campaigns.workableBy(caller.tenantId, agent, institutions.scope(caller, actor)))
+    }
+
+    suspend fun promises(caller: Caller): List<PromiseView> = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        desk.promises(caller.tenantId, actor.memberId, 100).map { PromiseView(it.contact.id, it.customerName, it.contact.note, local(it.contact.nextAttemptAt)) }
+    }
+
+    /** [pauseId] solo con PAUSED. */
+    suspend fun changeState(caller: Caller, state: AgentState, pauseId: UUID?): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val now = clock.instant()
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
+        if (state.working) throw InvalidInputException("Ese estado lo fija el trabajo en curso.")
+        if (agent.state.working) throw ConflictException("Termina primero lo que tienes en curso.")
+        if ((state == AgentState.PAUSED) != (pauseId != null)) throw InvalidInputException("Elige el motivo de la pausa.")
+        desk.seen(caller.tenantId, actor.memberId, now)
+        if (state != agent.state || pauseId != agent.pauseId) save(caller, agent.become(state, pauseId?.let { pause(caller, it) }, now), actor.email)
+        view(caller, actor, now)
+    }
+
+    suspend fun work(caller: Caller): Work = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val current = desk.lockWorkOf(caller.tenantId, actor.memberId) ?: throw NotFoundException("No tienes nada en curso.")
+        val campaign = campaigns.find(caller.tenantId, current.campaignId)!!
+        val all = usable(caller, campaign, today(clock.instant()))
+        val forms = all.mapNotNull { it.plan.formId }.toSet()
+        Work(
+            desk.find(caller.tenantId, current.id)!!, campaign, all, catalog.forms(caller.tenantId).filter { it.id in forms }, current.contactId?.let { desk.lockContact(caller.tenantId, it) },
+            if (current.customerId == null) customers.similar(caller.tenantId, current.institutionId, null, current.phone) else emptyList(),
+        )
+    }
+
+    // ---- la llamada ----
+    /** Acepta lo ofrecido: la llamada empieza. */
+    suspend fun start(caller: Caller, id: UUID): Desk = onWork(caller, id, InteractionStatus.OFFERED) { actor, agent, work, now ->
+        desk.update(caller.tenantId, work.copy(status = InteractionStatus.ACTIVE, startedAt = now))
+        work.contactId?.let { countAttempt(caller, it) }
+        save(caller, agent.become(AgentState.ON_CALL, null, now), actor.email)
+    }
+
+    /** Deja pasar un contacto de vista previa. Vuelve a la base sin contar como intento. */
+    suspend fun skip(caller: Caller, id: UUID, reason: String): Desk = onWork(caller, id, InteractionStatus.OFFERED) { actor, agent, work, now ->
+        if (work.direction == Direction.INBOUND) throw ConflictException("Una llamada entrante no se puede dejar pasar.")
+        val why = requiredText(reason, "Motivo", 200)
+        giveBack(caller.tenantId, work, "Se dejó pasar: $why", now, Duration.ofHours(1))
+        journal.record(caller, actor, "interaction.skipped", "interaction", id, after = mapOf("reason" to why))
+        save(caller, agent.become(AgentState.AVAILABLE, null, now), actor.email)
+    }
+
+    suspend fun end(caller: Caller, id: UUID): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { actor, agent, work, now ->
+        desk.update(caller.tenantId, work.copy(status = InteractionStatus.WRAP_UP, endedAt = now))
+        save(caller, agent.become(AgentState.WRAP_UP, null, now), actor.email)
+    }
+
+    /** Registra una llamada que no vino del reparto: la que entra o se hace desde el teléfono de la persona. */
+    suspend fun register(caller: Caller, campaignId: UUID, phone: String, customerId: UUID?): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val now = clock.instant()
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
+        if (agent.state.working) throw ConflictException("Termina primero lo que tienes en curso.")
+        val campaign = campaigns.workableBy(caller.tenantId, agent, institutions.scope(caller, actor)).find { it.id == campaignId } ?: throw InvalidInputException("No atiendes esa campaña o no está activa.")
+        val number = normalizedPhone(phone)
+        var contact: CampaignContact? = null
+        val customer = customerId?.let { id ->
+            val reach = customers.reach(caller.tenantId, id, campaign.plan.purpose)?.takeIf { it.customer.institutionId == campaign.institutionId } ?: throw InvalidInputException("No existe ese cliente en la misma institución.")
+            if (campaign.plan.direction == Direction.OUTBOUND) {
+                if (!mayCall(campaign.plan.purpose, reach.consent)) throw ConflictException("Este cliente no ha autorizado llamadas para esta finalidad.")
+                if (number !in reach.phones) throw InvalidInputException("Ese teléfono no es de este cliente.")
+                contact = desk.lockContact(caller.tenantId, campaignId, reach.customer.id)
+                if (contact?.status == ContactStatus.TAKEN) throw ConflictException("Otra persona está llamando a este cliente.")
+            }
+            reach.customer
+        }
+        if (campaign.plan.direction == Direction.OUTBOUND) {
+            if (customer == null) throw InvalidInputException("Elige a qué cliente llamas.")
+            if (!campaign.plan.opensOn(local(now))) throw ConflictException("La campaña está fuera de su horario.")
+        }
+        contact?.let { desk.update(caller.tenantId, it.copy(status = ContactStatus.TAKEN, attempts = it.attempts + 1)) }
+        val interaction = Interaction(
+            UUID.randomUUID(), campaign.institutionId, campaignId, campaign.plan.queueId, campaign.plan.direction, contact?.id, customer?.id, number, InteractionStatus.ACTIVE, actor.memberId, now,
+            queued = false, startedAt = now,
+        )
+        desk.insert(caller.tenantId, interaction)
+        desk.seen(caller.tenantId, actor.memberId, now)
+        // Quien estaba fuera de línea entra al registrar: el historial muestra los dos pasos.
+        val present = if (agent.state == AgentState.OFFLINE) agent.become(AgentState.AVAILABLE, null, now).also { save(caller, it, actor.email) } else agent
+        save(caller, present.become(AgentState.ON_CALL, null, now), actor.email)
+        view(caller, actor, now)
+    }
+
+    /** Dice de quién es una llamada que entró sin identificar. */
+    suspend fun identify(caller: Caller, id: UUID, customerId: UUID): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val now = clock.instant()
+        desk.lockAgent(caller.tenantId, actor.memberId, now)
+        val work = mine(caller, actor, id)
+        if (work.direction == Direction.OUTBOUND) throw ConflictException("En una llamada de salida el cliente ya está definido.")
+        val customer = customers.find(caller.tenantId, customerId)?.takeIf { it.institutionId == work.institutionId } ?: throw InvalidInputException("No existe ese cliente en la misma institución.")
+        desk.update(caller.tenantId, work.copy(customerId = customer.id))
+        view(caller, actor, now)
+    }
+
+    /** Tipifica y cierra. Decide también qué pasa con el contacto en la base de la campaña. */
+    suspend fun close(caller: Caller, id: UUID, closing: Closing): Desk = onWork(caller, id, InteractionStatus.WRAP_UP) { actor, agent, work, now ->
+        val campaign = campaigns.find(caller.tenantId, work.campaignId)!!
+        val all = usable(caller, campaign, today(now))
+        val chosen = all.find { it.id == closing.dispositionId } ?: throw InvalidInputException("Esa tipificación no está vigente en la campaña.")
+        if (all.any { it.plan.parentId == chosen.id }) throw InvalidInputException("Elige una subtipificación de «${chosen.plan.name}».")
+        val form = chosen.plan.formId?.let { formId -> catalog.forms(caller.tenantId).first { it.id == formId } }
+        val answers = if (form != null) form.plan.answers(closing.answers) else if (closing.answers.isEmpty()) null else throw InvalidInputException("Esta tipificación no tiene formulario.")
+        val promise = promise(chosen.plan.result, closing, campaign, actor, now)
+        val needsCustomer = chosen.plan.result == DispositionResult.CALLBACK || chosen.plan.result == DispositionResult.DO_NOT_CALL
+        if (needsCustomer && work.customerId == null) throw ConflictException("Identifica primero al cliente: el compromiso o su petición quedan en su ficha.")
+
+        val name = listOfNotNull(all.find { it.id == chosen.plan.parentId }?.plan?.name, chosen.plan.name).joinToString(" · ")
+        desk.update(
+            caller.tenantId,
+            work.copy(
+                status = InteractionStatus.CLOSED, closedAt = now, dispositionId = chosen.id, dispositionVersion = chosen.version, result = chosen.plan.result, formId = form?.id, formVersion = form?.version,
+                answers = answers, notes = notes(closing.notes),
+            ),
+        )
+        followUp(caller, work, campaign, chosen.plan, now, promise)
+        work.customerId?.let { customerId ->
+            if (chosen.plan.result == DispositionResult.DO_NOT_CALL) {
+                customers.revokeCalls(caller, actor, customerId, setOf(Purpose.MARKETING, Purpose.SALES, campaign.plan.purpose), "Lo pidió en una llamada de la campaña «${campaign.plan.name}»")
+            }
+            events.publish(DomainEvent(caller.tenantId, "InteractionClosed", id, actor.email, caller.correlationId, mapOf("customerId" to customerId, "detail" to "${campaign.plan.name}. $name")))
+        }
+        val pause = closing.pauseId?.let { pause(caller, it) }
+        save(caller, agent.become(if (pause == null) AgentState.AVAILABLE else AgentState.PAUSED, pause, now), actor.email)
+    }
+
+    // ---- para supervisión ----
+    /** Fuera de línea a quien ya no responde; lo que tenía ofrecido vuelve a repartirse. Una llamada en curso no se toca. */
+    suspend fun releaseAbsent(tenantId: UUID, now: Instant) {
+        for (agent in desk.lockAbsent(tenantId, now)) {
+            desk.lockWorkOf(tenantId, agent.memberId)?.let { giveBack(tenantId, it, "No se aceptó a tiempo", now, Duration.ZERO) }
+            desk.saveState(tenantId, agent.become(AgentState.OFFLINE, null, now), SYSTEM)
+        }
+    }
+
+    /** Libera a una persona de lo que tenga en curso y la deja fuera de línea. */
+    suspend fun release(caller: Caller, actor: Actor, memberId: UUID, reason: String) {
+        val now = clock.instant()
+        val agent = desk.lockAgent(caller.tenantId, memberId, now)
+        if (agent.state == AgentState.OFFLINE) return
+        desk.lockWorkOf(caller.tenantId, memberId)?.let { giveBack(caller.tenantId, it, reason, now, Duration.ZERO) }
+        desk.saveState(caller.tenantId, agent.become(AgentState.OFFLINE, null, now), actor.email)
+    }
+
+    // ---- interno ----
+    private suspend fun onWork(caller: Caller, id: UUID, expected: InteractionStatus, step: suspend (Actor, Agent, Interaction, Instant) -> Unit): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val now = clock.instant()
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
+        val work = mine(caller, actor, id)
+        if (work.status != expected) throw ConflictException("La llamada ya no está en ese punto. Actualiza el escritorio.")
+        step(actor, agent, work, now)
+        desk.seen(caller.tenantId, actor.memberId, now)
+        view(caller, actor, now)
+    }
+
+    private suspend fun mine(caller: Caller, actor: Actor, id: UUID): Interaction =
+        desk.lockWorkOf(caller.tenantId, actor.memberId)?.takeIf { it.id == id } ?: throw NotFoundException("Ya no tienes esa llamada.")
+
+    /** Una llamada en espera va antes que cualquier llamada de salida: hay alguien esperando. */
+    private suspend fun assign(caller: Caller, actor: Actor, agent: Agent, now: Instant) {
+        val scope = institutions.scope(caller, actor)
+        val waiting = desk.nextWaiting(caller.tenantId, agent, scope)
+        if (waiting != null) {
+            desk.update(caller.tenantId, waiting.copy(status = InteractionStatus.OFFERED, agentId = agent.memberId, offeredAt = now))
+            return save(caller, agent.become(AgentState.RINGING, null, now), SYSTEM)
+        }
+        val local = local(now)
+        val open = campaigns.workableBy(caller.tenantId, agent, scope).filter { it.plan.opensOn(local) }.sortedByDescending { it.plan.priority }
+        repeat(MAX_DISCARDS) {
+            val contact = nextContact(caller, agent, open, now) ?: return
+            val campaign = open.first { it.id == contact.campaignId }
+            // La base se cargó antes: el consentimiento y los teléfonos que valen son los de ahora.
+            val reach = customers.reach(caller.tenantId, contact.customerId, campaign.plan.purpose)!!
+            val excluded = when {
+                reach.customer.id != contact.customerId && desk.lockContact(caller.tenantId, campaign.id, reach.customer.id) != null -> "Su ficha se unió a otra que ya está en la base"
+                reach.phones.isEmpty() -> "Ya no tiene teléfono"
+                !mayCall(campaign.plan.purpose, reach.consent) -> "No autoriza llamadas para esta finalidad"
+                else -> null
+            }
+            if (excluded != null) {
+                desk.update(caller.tenantId, contact.copy(status = ContactStatus.EXCLUDED, callback = false, agentId = null, note = excluded))
+                return@repeat
+            }
+            val immediate = campaign.plan.strategy == DialStrategy.PROGRESSIVE
+            desk.update(caller.tenantId, contact.copy(status = ContactStatus.TAKEN, attempts = contact.attempts + if (immediate) 1 else 0))
+            desk.insert(
+                caller.tenantId,
+                Interaction(
+                    UUID.randomUUID(), campaign.institutionId, campaign.id, campaign.plan.queueId, Direction.OUTBOUND, contact.id, reach.customer.id, reach.phones[contact.attempts % reach.phones.size],
+                    if (immediate) InteractionStatus.ACTIVE else InteractionStatus.OFFERED, agent.memberId, now, queued = false, offeredAt = now, startedAt = now.takeIf { immediate },
+                ),
+            )
+            return save(caller, agent.become(if (immediate) AgentState.ON_CALL else AgentState.RINGING, null, now), SYSTEM)
+        }
+    }
+
+    /** Primero los compromisos; después, campaña por campaña según su prioridad. */
+    private suspend fun nextContact(caller: Caller, agent: Agent, open: List<Campaign>, now: Instant): CampaignContact? {
+        if (open.isEmpty()) return null
+        desk.nextPromise(caller.tenantId, agent.memberId, open.map { it.id }.toSet(), now)?.let { return it }
+        for (campaign in open) desk.nextContact(caller.tenantId, campaign.id, now)?.let { return it }
+        return null
+    }
+
+    /** Lo entrante que nadie llegó a atender vuelve a la cola con su antigüedad; lo demás termina y su contacto vuelve a la base. */
+    private suspend fun giveBack(tenantId: UUID, work: Interaction, reason: String, now: Instant, delay: Duration) {
+        if (work.direction == Direction.INBOUND && work.status == InteractionStatus.OFFERED) {
+            desk.update(tenantId, work.copy(status = InteractionStatus.WAITING, agentId = null, offeredAt = null))
+            return
+        }
+        desk.update(tenantId, work.copy(status = InteractionStatus.CANCELLED, closedAt = now, endReason = reason))
+        val contact = work.contactId?.let { desk.lockContact(tenantId, it) } ?: return
+        desk.update(tenantId, contact.copy(status = ContactStatus.PENDING, nextAttemptAt = maxOf(contact.nextAttemptAt, now + delay)))
+    }
+
+    private suspend fun countAttempt(caller: Caller, contactId: UUID) {
+        val contact = desk.lockContact(caller.tenantId, contactId)!!
+        desk.update(caller.tenantId, contact.copy(attempts = contact.attempts + 1))
+    }
+
+    /** Actualiza la base; un compromiso con quien no estaba en ella lo añade. */
+    private suspend fun followUp(caller: Caller, work: Interaction, campaign: Campaign, disposition: DispositionPlan, now: Instant, promise: Promise?) {
+        val contact = work.contactId?.let { desk.lockContact(caller.tenantId, it) } ?: work.customerId?.takeIf { promise != null }?.let { desk.lockContact(caller.tenantId, campaign.id, it) }
+        if (contact != null) {
+            // Si otra persona lo está llamando en este momento, manda lo que ella registre.
+            if (work.contactId == null && contact.status == ContactStatus.TAKEN) throw ConflictException("Otra persona está llamando a este cliente. Coordina con ella el compromiso.")
+            desk.update(caller.tenantId, contact.after(disposition.result, disposition.retryMinutes ?: campaign.plan.retryMinutes, campaign.plan.maxAttempts, now, promise))
+        } else if (promise != null && work.customerId != null) {
+            desk.insert(caller.tenantId, CampaignContact(UUID.randomUUID(), campaign.id, work.customerId, ContactStatus.PENDING, 5, 0, promise.at, true, promise.agentId, promise.note))
+        }
+    }
+
+    private suspend fun promise(result: DispositionResult, closing: Closing, campaign: Campaign, actor: Actor, now: Instant): Promise? {
+        if (result != DispositionResult.CALLBACK) return if (closing.callbackAt == null) null else throw InvalidInputException("Esta tipificación no lleva fecha para volver a llamar.")
+        val local = closing.callbackAt ?: throw InvalidInputException("Indica cuándo volver a llamar.")
+        val at = local.atZone(ZoneId.of(region.timezone())).toInstant()
+        if (at <= now || at > now + Duration.ofDays(90)) throw InvalidInputException("La nueva llamada debe ser dentro de los próximos 90 días.")
+        if (!campaign.plan.opensOn(local)) throw InvalidInputException("A esa hora la campaña no atiende. Elige otra dentro de su horario.")
+        return Promise(at, actor.memberId.takeIf { closing.callbackMine }, notes(closing.notes)?.take(300))
+    }
+
+    /** Principales de la campaña y sus subtipificaciones, si están vigentes ese día. */
+    private suspend fun usable(caller: Caller, campaign: Campaign, day: java.time.LocalDate): List<Configured<DispositionPlan>> {
+        val all = catalog.dispositions(caller.tenantId).filter { it.plan.usableOn(day) }
+        val roots = all.filter { it.id in campaign.plan.dispositionIds }.map { it.id }.toSet()
+        return all.filter { it.id in roots || it.plan.parentId in roots }
+    }
+
+    private suspend fun pause(caller: Caller, id: UUID): UUID = catalog.pauses(caller.tenantId).find { it.id == id && it.plan.active }?.id ?: throw InvalidInputException("No existe ese motivo de pausa.")
+
+    private suspend fun save(caller: Caller, agent: Agent, by: String) = desk.saveState(caller.tenantId, agent, by)
+
+    private suspend fun view(caller: Caller, actor: Actor, now: Instant): Desk {
+        val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
+        val work = desk.lockWorkOf(caller.tenantId, actor.memberId)?.let { desk.find(caller.tenantId, it.id) }
+        return Desk(agent.state, agent.pauseId, agent.since, now, work, desk.day(caller.tenantId, actor.memberId, startOfDay(region, now)))
+    }
+
+    private suspend fun local(at: Instant): LocalDateTime = LocalDateTime.ofInstant(at, ZoneId.of(region.timezone()))
+    private suspend fun today(at: Instant) = local(at).toLocalDate()
+
+    /** Las notas admiten varias líneas. */
+    private fun notes(text: String?): String? = text?.trim()?.takeIf { it.isNotEmpty() }?.also {
+        if (it.length > 2000 || it.any { c -> c.isISOControl() && c != '\n' }) throw InvalidInputException("Las notas admiten hasta 2000 caracteres.")
+    }
+
+    private companion object {
+        const val SYSTEM = "sistema"
+        const val MAX_DISCARDS = 20
+    }
+}
+
+internal suspend fun startOfDay(region: RegionalPolicy, now: Instant): Instant = ZoneId.of(region.timezone()).let { now.atZone(it).toLocalDate().atStartOfDay(it).toInstant() }

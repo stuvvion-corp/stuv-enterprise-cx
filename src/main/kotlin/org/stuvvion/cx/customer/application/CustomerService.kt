@@ -22,7 +22,8 @@ import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.domain.Purpose
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
 import org.stuvvion.cx.customer.domain.SegmentCriteria
@@ -229,6 +230,17 @@ class CustomerService(
 
     override suspend fun recordConsents(caller: Caller, actor: Actor, customerId: UUID, channels: Set<ContactChannel>, at: Instant, evidence: String) =
         channels.forEach { append(caller, actor, customerId, Consent(it, Purpose.MARKETING, true, evidence, at, actor.email)) }
+
+    override suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach? = current(tenantId, id)?.let { customers.reach(tenantId, it.id, purpose) }
+
+    override suspend fun segmentReach(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach> {
+        val scope = institutions.scope(caller, actor)
+        val segment = segments.all(caller.tenantId).find { it.id == segmentId && scope.sees(it.criteria.institutionId) } ?: throw InvalidInputException("No existe ese segmento.")
+        return customers.reach(caller.tenantId, scope, segment.criteria, institutionId, purpose, after, limit)
+    }
+
+    override suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String) =
+        purposes.forEach { append(caller, actor, customerId, Consent(ContactChannel.VOICE, it, false, evidence, clock.instant(), actor.email)) }
 
     // ---- interno ----
     private suspend fun add(caller: Caller, actor: Actor, draft: CustomerDraft): Customer {

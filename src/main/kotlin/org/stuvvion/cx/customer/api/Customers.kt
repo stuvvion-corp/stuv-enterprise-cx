@@ -7,11 +7,15 @@ import org.stuvvion.cx.shared.domain.Caller
 
 enum class CustomerKind { PERSON, COMPANY }
 enum class ContactChannel { VOICE, WHATSAPP, SMS, EMAIL }
+enum class Purpose { MARKETING, SALES, SERVICE, DATA_SHARING }
 
 data class CustomerRef(val id: UUID, val name: String, val institutionId: UUID?)
 
 /** Ficha existente que podría ser la misma persona o empresa, y por qué. */
 data class SimilarCustomer(val id: UUID, val name: String, val reasons: List<String>)
+
+/** Cómo se puede llamar a un cliente. [consent] = lo último que dijo sobre esa finalidad; null si nunca se registró. */
+data class Reach(val customer: CustomerRef, val phones: List<String>, val consent: Boolean?)
 
 /** [marketingConsents] son los canales que la persona aceptó en [consentAt]. */
 data class NewCustomer(
@@ -28,4 +32,10 @@ interface Customers {
     suspend fun similar(tenantId: UUID, institutionId: UUID?, email: String?, phone: String?): List<SimilarCustomer>
     suspend fun register(caller: Caller, actor: Actor, customer: NewCustomer): CustomerRef
     suspend fun recordConsents(caller: Caller, actor: Actor, customerId: UUID, channels: Set<ContactChannel>, at: Instant, evidence: String)
+    /** Como [find], con lo necesario para llamarle. */
+    suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach?
+    /** Clientes de un segmento que son de [institutionId], ordenados por id a partir de [after]. Falla si quien actúa no ve el segmento. */
+    suspend fun segmentReach(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
+    /** El cliente pidió que no le llamen para [purposes]. */
+    suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String)
 }
