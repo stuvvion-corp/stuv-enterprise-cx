@@ -91,7 +91,7 @@ class CustomerService(
         val customer = visible(caller, actor, id)
         val contact = contact(type, value, label)
         customers.saveContact(caller.tenantId, customer.id, contact)
-        record(caller, actor, "customer.contact_added", customer.id, after = mapOf("type" to type.name, "value" to contact.value))
+        record(caller, actor, "customer.contact_added", customer.id, after = mapOf("type" to type.name, "value" to masked(contact.value)))
         proposeMatches(caller, customer, contact.value.takeIf { type == ContactType.EMAIL }, contact.value.takeIf { type == ContactType.PHONE })
         profileOf(caller, actor, customer)
     }
@@ -99,7 +99,7 @@ class CustomerService(
     suspend fun removeContact(caller: Caller, id: UUID, contactId: UUID): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
         val customer = visible(caller, actor, id)
         val removed = customers.deactivateContact(caller.tenantId, customers.family(caller.tenantId, customer.id), contactId) ?: throw NotFoundException("No existe ese dato de contacto.")
-        record(caller, actor, "customer.contact_removed", customer.id, before = mapOf("type" to removed.type.name, "value" to removed.value))
+        record(caller, actor, "customer.contact_removed", customer.id, before = mapOf("type" to removed.type.name, "value" to masked(removed.value)))
         profileOf(caller, actor, customer)
     }
 
@@ -301,6 +301,6 @@ class CustomerService(
     private suspend fun record(caller: Caller, actor: Actor, action: String, id: UUID, before: Map<String, Any?>? = null, after: Map<String, Any?>? = null, type: String = "customer") =
         audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, action, type, id.toString(), before, after))
 
-    /** El documento va enmascarado: consultar la auditoría no concede ver datos sensibles. */
+    /** Documentos y contactos van enmascarados: consultar la auditoría no concede ver datos sensibles. */
     private fun snapshot(c: Customer) = mapOf("name" to c.name, "kind" to c.kind.name, "institutionId" to c.institutionId, "documentType" to c.document?.type?.name, "documentNumber" to c.document?.number?.let(::masked))
 }

@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Fase 2 (administración empresarial sin SQL) sobre el núcleo de la Fase 1. El plan completo y lo pendiente están en `docs/`.
+Fase 3 (Customer 360 y Growth) sobre la administración y el núcleo de las Fases 1 y 2. El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -12,6 +12,9 @@ Fase 2 (administración empresarial sin SQL) sobre el núcleo de la Fase 1. El p
 | `identity` | Personas, invitaciones, roles y permisos comprobados en cada petición. |
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
+| `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
+| `growth` | Campañas, leads, embudo, oportunidades, ventas, actividades y resumen comercial. |
+| `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
 El aislamiento entre tenants lo impone PostgreSQL (Row-Level Security) además del código.
