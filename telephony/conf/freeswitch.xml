@@ -1,0 +1,130 @@
+<?xml version="1.0"?>
+<!--
+  Nodo de voz de STUV Enterprise CX. No contiene carriers, números, usuarios ni direcciones: los usuarios y las troncales
+  se piden a CX en el momento (scripts/cx.lua) y todo lo del servidor llega por variables de entorno (ver README).
+-->
+<document type="freeswitch/xml">
+  <X-PRE-PROCESS cmd="env-set" data="esl_password=$FS_ESL_PASSWORD"/>
+  <X-PRE-PROCESS cmd="env-set" data="public_ip=$FS_PUBLIC_IP"/>
+  <X-PRE-PROCESS cmd="env-set" data="bind_ip=$FS_BIND_IP"/>
+  <X-PRE-PROCESS cmd="env-set" data="carrier_port=$FS_CARRIER_PORT"/>
+  <X-PRE-PROCESS cmd="env-set" data="device_port=$FS_DEVICE_PORT"/>
+  <X-PRE-PROCESS cmd="env-set" data="web_port=$FS_WEB_PORT"/>
+  <X-PRE-PROCESS cmd="env-set" data="esl_port=$FS_ESL_PORT"/>
+  <X-PRE-PROCESS cmd="env-set" data="rtp_start=$FS_RTP_START"/>
+  <X-PRE-PROCESS cmd="env-set" data="rtp_end=$FS_RTP_END"/>
+  <X-PRE-PROCESS cmd="env-set" data="max_sessions=$FS_MAX_SESSIONS"/>
+  <X-PRE-PROCESS cmd="env-set" data="calls_per_second=$FS_CALLS_PER_SECOND"/>
+
+  <section name="configuration">
+    <configuration name="modules.conf">
+      <modules>
+        <load module="mod_console"/>
+        <load module="mod_event_socket"/>
+        <load module="mod_curl"/>
+        <load module="mod_lua"/>
+        <load module="mod_commands"/>
+        <load module="mod_dptools"/>
+        <load module="mod_dialplan_xml"/>
+        <load module="mod_opus"/>
+        <load module="mod_sndfile"/>
+        <load module="mod_native_file"/>
+        <load module="mod_tone_stream"/>
+        <load module="mod_rtc"/>
+        <load module="mod_verto"/>
+        <load module="mod_sofia"/>
+      </modules>
+    </configuration>
+
+    <configuration name="switch.conf">
+      <settings>
+        <param name="max-sessions" value="$${max_sessions}"/>
+        <param name="sessions-per-second" value="$${calls_per_second}"/>
+        <param name="rtp-start-port" value="$${rtp_start}"/>
+        <param name="rtp-end-port" value="$${rtp_end}"/>
+        <param name="loglevel" value="warning"/>
+        <param name="dump-cores" value="no"/>
+      </settings>
+    </configuration>
+
+    <configuration name="console.conf">
+      <mappings><map name="all" value="console,warning,err,crit,alert"/></mappings>
+      <settings><param name="colorize" value="false"/><param name="loglevel" value="warning"/></settings>
+    </configuration>
+
+    <!-- Solo la red privada puede dar órdenes al nodo. El puerto tampoco debe publicarse. -->
+    <configuration name="event_socket.conf">
+      <settings>
+        <param name="listen-ip" value="$${bind_ip}"/>
+        <param name="listen-port" value="$${esl_port}"/>
+        <param name="password" value="$${esl_password}"/>
+        <param name="apply-inbound-acl" value="private"/>
+      </settings>
+    </configuration>
+
+    <configuration name="acl.conf">
+      <network-lists>
+        <list name="private" default="deny">
+          <node type="allow" cidr="127.0.0.0/8"/>
+          <node type="allow" cidr="10.0.0.0/8"/>
+          <node type="allow" cidr="172.16.0.0/12"/>
+          <node type="allow" cidr="192.168.0.0/16"/>
+        </list>
+      </network-lists>
+    </configuration>
+
+    <configuration name="lua.conf">
+      <settings>
+        <param name="xml-handler-script" value="cx.lua"/>
+        <param name="xml-handler-bindings" value="directory|configuration"/>
+      </settings>
+    </configuration>
+
+    <!-- Teléfono dentro del navegador. El TLS lo pone Nginx delante de este puerto. -->
+    <configuration name="verto.conf">
+      <settings><param name="detach-timeout-sec" value="10"/></settings>
+      <profiles>
+        <profile name="web">
+          <param name="bind-local" value="$${bind_ip}:$${web_port}"/>
+          <param name="force-register-domain" value="cx"/>
+          <param name="userauth" value="true"/>
+          <param name="context" value="lines"/>
+          <param name="dialplan" value="XML"/>
+          <param name="rtp-ip" value="$${bind_ip}"/>
+          <param name="ext-rtp-ip" value="$${public_ip}"/>
+          <param name="outbound-codec-string" value="opus,PCMU,PCMA"/>
+          <param name="inbound-codec-string" value="opus,PCMU,PCMA"/>
+          <param name="apply-candidate-acl" value="any_v4.auto"/>
+          <param name="apply-candidate-acl" value="rfc1918.auto"/>
+          <param name="timer-name" value="soft"/>
+        </profile>
+      </profiles>
+    </configuration>
+  </section>
+
+  <section name="dialplan">
+    <!-- Lo que llega de la red telefónica espera a que CX diga qué hacer. Si CX no responde, se rechaza y el carrier prueba otra ruta. -->
+    <context name="carriers">
+      <extension name="arrival">
+        <condition>
+          <action application="set" data="cx_role=customer"/>
+          <action application="set" data="hangup_after_bridge=true"/>
+          <action application="set" data="park_timeout=8:NORMAL_TEMPORARY_FAILURE"/>
+          <action application="park"/>
+        </condition>
+      </extension>
+    </context>
+    <!-- La línea de una persona queda abierta mientras atiende: CX conecta en ella cada llamada. Marque lo que marque, solo hace esto. -->
+    <context name="lines">
+      <extension name="line">
+        <condition>
+          <action application="set" data="cx_role=line"/>
+          <action application="set" data="park_after_bridge=true"/>
+          <action application="set" data="hangup_after_bridge=false"/>
+          <action application="answer"/>
+          <action application="park"/>
+        </condition>
+      </extension>
+    </context>
+  </section>
+</document>

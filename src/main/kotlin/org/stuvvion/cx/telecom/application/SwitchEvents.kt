@@ -1,0 +1,152 @@
+package org.stuvvion.cx.telecom.application
+
+import java.time.Clock
+import java.time.Duration
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.telecom.api.CallDesk
+import org.stuvvion.cx.telecom.api.CallOutcome
+import org.stuvvion.cx.telecom.api.CallState
+import org.stuvvion.cx.telecom.api.IncomingCall
+import org.stuvvion.cx.telecom.domain.Attempt
+import org.stuvvion.cx.telecom.domain.Call
+import org.stuvvion.cx.telecom.domain.Failure
+import org.stuvvion.cx.telecom.domain.Line
+import org.stuvvion.cx.telecom.domain.arrivingPhone
+
+/**
+ * Lleva a la base lo que cuenta la central. Todas las réplicas reciben los mismos eventos: cada paso comprueba el estado y repetirlo no cambia nada.
+ * Lo que toca a la vez la llamada y el reparto va en dos transacciones, para bloquear siempre en el mismo orden que el escritorio.
+ */
+class SwitchEvents(
+    private val calls: CallRepository, private val config: TelecomConfigRepository, private val directory: VoiceDirectory, private val telephony: TelephonyService, private val desk: CallDesk,
+    private val switch: VoiceSwitch, private val tx: TenantTransaction, private val clock: Clock,
+) {
+    suspend fun handle(event: SwitchEvent) {
+        when (event) {
+            is SwitchEvent.Online -> { switch.order(event.node, Order.ReloadTrunks(emptySet())); sweep() }
+            is SwitchEvent.LineOpened -> lineOpened(event)
+            is SwitchEvent.Arrived -> arrived(event)
+            is SwitchEvent.Ringing -> inTenantOf(event.channel) { t -> calls.lockByChannel(t, event.channel)?.takeIf { it.state == CallState.DIALING }?.let { calls.update(t, it.copy(state = CallState.RINGING)) } }
+            is SwitchEvent.Answered -> answered(event.channel)
+            is SwitchEvent.HungUp -> hungUp(event)
+            is SwitchEvent.Recorded -> tenantOfFile(event.file)?.let { t -> tx.inTenant(t) { calls.finishRecording(t, event.file, event.seconds) } }
+            is SwitchEvent.TrunkState -> directory.ofTrunk(event.trunkId)?.let { t -> tx.inTenant(t) { calls.saveHealth(t, TrunkHealth(event.trunkId, event.node, event.up, clock.instant())) } }
+        }
+    }
+
+    private suspend fun lineOpened(event: SwitchEvent.LineOpened) {
+        val replaced = tx.inTenant(event.tenantId) { calls.openLine(event.tenantId, Line(event.memberId, event.node, event.channel, clock.instant())) }
+        if (replaced != null && replaced.channel != event.channel) switch.order(replaced.node, Order.Hangup(replaced.channel))
+    }
+
+    private suspend fun arrived(event: SwitchEvent.Arrived) {
+        val phone = arrivingPhone(event.dialed)
+        val tenant = phone?.let { directory.ofNumber(it) }
+        val accepted = if (tenant == null || directory.ofChannel(event.channel) != null) tenant != null else tx.inTenant(tenant) { accept(tenant, phone, event) }
+        if (!accepted) switch.order(event.node, Order.Hangup(event.channel, refuse = true))
+    }
+
+    private suspend fun accept(tenant: UUID, phone: String, event: SwitchEvent.Arrived): Boolean {
+        val number = config.numbers(tenant).find { it.plan.phone == phone && it.plan.active }?.plan ?: return false
+        val campaign = number.campaignId ?: return false
+        val trunk = config.trunks(tenant).find { it.id == number.trunkId && it.plan.active } ?: return false
+        // Otra troncal del mismo carrier también vale: es por donde entrega las llamadas cuando la principal falla.
+        val source = config.trunks(tenant).filter { it.plan.active && it.plan.carrierId == trunk.plan.carrierId && it.plan.accepts(event.sourceIp) }.minByOrNull { it.id != trunk.id } ?: return false
+        if (config.carriers(tenant).none { it.id == trunk.plan.carrierId && it.plan.active }) return false
+        if ((calls.openByTrunk(tenant)[source.id] ?: 0) >= source.plan.maxCalls) return false
+        val from = event.from?.let(::arrivingPhone)
+        val interaction = desk.arrived(tenant, IncomingCall(campaign, from, event.node)) ?: return false
+        val now = clock.instant()
+        val call = Call(
+            UUID.randomUUID(), interaction, true, from ?: HIDDEN, phone, null, event.node, event.channel, null, CallState.ANSWERED, held = false, recorded = false, recordingPaused = false, createdAt = now, answeredAt = now,
+        )
+        calls.insert(tenant, call)
+        calls.insert(tenant, Attempt(event.channel, call.id, source.id, 1, now, now))
+        switch.order(event.node, Order.Music(event.channel))
+        return true
+    }
+
+    private suspend fun answered(channel: UUID) {
+        val tenant = directory.ofChannel(channel) ?: return
+        val call = tx.inTenant(tenant) {
+            val call = calls.lockByChannel(tenant, channel)?.takeIf { !it.inbound && (it.state == CallState.DIALING || it.state == CallState.RINGING) } ?: return@inTenant null
+            val now = clock.instant()
+            calls.answerAttempt(tenant, channel, now)
+            val talking = call.copy(state = CallState.ANSWERED, answeredAt = now)
+            calls.update(tenant, talking)
+            if (call.interactionId == null) switch.order(call.node, Order.TestTone(channel))
+            else if (call.memberId != null) {
+                val line = telephony.channelOf(tenant, call.memberId)
+                if (line == null) switch.order(call.node, Order.Hangup(channel)) else telephony.join(tenant, talking, line)
+            }
+            talking
+        } ?: return
+        if (call.interactionId != null && call.memberId == null) tx.inTenant(tenant) { desk.answered(tenant, call.interactionId) }
+    }
+
+    private suspend fun hungUp(event: SwitchEvent.HungUp) {
+        val tenant = directory.ofChannel(event.channel) ?: return
+        val now = clock.instant()
+        val ended = tx.inTenant(tenant) {
+            calls.closeLine(tenant, event.channel)?.let { line ->
+                // Quien atendía se quedó sin teléfono: el cliente no se queda hablando solo.
+                calls.open(tenant).filter { it.memberId == line.memberId }.forEach { switch.order(it.node, Order.Hangup(it.channel)) }
+                return@inTenant null
+            }
+            val call = calls.lockByChannel(tenant, event.channel) ?: return@inTenant null
+            if (event.failed && call.state == CallState.ANSWERED) { switch.order(call.node, Order.Hangup(call.channel)); return@inTenant null }
+            calls.closeAttempt(tenant, event.channel, now, event.cause, event.sipStatus)
+            val failure = Failure(event.cause, event.sipStatus)
+            if (call.state != CallState.ANSWERED && failure.tryNextTrunk && telephony.tryAgain(tenant, call)) null else call to failure
+        } ?: return
+        val (call, failure) = ended
+        val outcome = if (call.state != CallState.ANSWERED) failure.outcome else if (call.memberId == null && call.interactionId != null) CallOutcome.NOT_ATTENDED else CallOutcome.TALKED
+        tx.inTenant(tenant) {
+            if (call.interactionId != null) desk.ended(tenant, call.interactionId, outcome, call.state == CallState.ANSWERED)
+            calls.lockByChannel(tenant, event.channel)?.let { last ->
+                // La pasaron a otra campaña justo ahora: el aviso se repite y termina la que corresponde.
+                check(last.id == call.id) { "call was transferred" }
+                calls.update(tenant, last.copy(state = CallState.ENDED, endedAt = now, outcome = outcome))
+                last.memberId?.let { m -> telephony.channelOf(tenant, m) }?.takeIf { last.state != CallState.ANSWERED }?.let { switch.order(last.node, Order.Rest(it)) }
+            }
+        }
+    }
+
+    /** Cierra lo que la central ya no tiene: eventos perdidos en un reinicio, o un nodo que lleva un minuto sin responder. */
+    suspend fun sweep() {
+        val now = clock.instant()
+        val nodes = switch.nodes().associateBy { it.name }
+        eachTenant(VoiceWork.OPEN) { tenant ->
+            val open = tx.inTenant(tenant) { calls.lines(tenant).map { Triple(it.node, it.channel, it.since) } + calls.open(tenant).map { Triple(it.node, it.channel, it.createdAt) } }
+            for ((name, channel, since) in open) {
+                val node = nodes[name]
+                // Lo recién abierto puede no verse todavía en la central, salvo que el nodo haya reiniciado después.
+                if (Duration.between(since, now) < SETTLING && (node?.since == null || since >= node.since)) continue
+                val gone = if (node == null || !node.up) node?.since == null || Duration.between(node.since, now) > UNREACHABLE else switch.exists(name, channel) == false
+                if (gone) hungUp(SwitchEvent.HungUp(channel, "NETWORK_OUT_OF_ORDER", null))
+            }
+        }
+    }
+
+    suspend fun pace() = eachTenant(VoiceWork.DIALER) { tenant -> tx.inTenant(tenant) { desk.pace(tenant) } }
+
+    /** El fallo de un espacio no deja sin turno a los demás: se avisa al final. */
+    private suspend fun eachTenant(work: VoiceWork, block: suspend (UUID) -> Unit) {
+        val failures = directory.tenantsWith(work).mapNotNull { tenant ->
+            try { block(tenant); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
+        }
+        failures.firstOrNull()?.let { throw it }
+    }
+
+    private fun tenantOfFile(file: String): UUID? = runCatching { UUID.fromString(file.substringBefore('/')) }.getOrNull()
+
+    private suspend fun inTenantOf(channel: UUID, block: suspend (UUID) -> Unit) { directory.ofChannel(channel)?.let { t -> tx.inTenant(t) { block(t) } } }
+
+    private companion object {
+        const val HIDDEN = "Número oculto"
+        val SETTLING: Duration = Duration.ofSeconds(20)
+        val UNREACHABLE: Duration = Duration.ofSeconds(60)
+    }
+}

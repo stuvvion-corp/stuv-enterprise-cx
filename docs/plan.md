@@ -9,7 +9,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
 | 3 | Customer 360 y Growth | 2 | En revisión |
 | 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
-| 5 | Telefonía nativa | 4; carrier, puertos | Pendiente |
+| 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
 | 8 | Back office y conciliación | 7 | Pendiente |
@@ -58,7 +58,35 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- **Con la telefonía (Fase 5):** marcación power y predictiva (se pueden guardar, no activar), control real de la llamada, grabación, escucha y susurro. Hasta entonces la llamada se hace en un teléfono externo y las de entrada las pone en cola una persona.
 - Otros canales (Fase 6), importar bases desde archivos (Fase 7), y flujos y casos a partir de una tipificación (Fase 9).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
 - **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.
+
+## Fase 5: completado y pendiente
+Completado:
+- **Carriers y troncales desde la aplicación:** servidor, puerto, transporte, dominio, credenciales cifradas, registro, IP autorizadas, formato de número, prefijo y límite de llamadas. **Números** y **rutas** por destino, campaña y prioridad. Todo versionado, restaurable, auditado y vigente desde la siguiente llamada.
+- **Estado:** vigilancia de cada troncal, historial de caídas, intentos con los códigos del carrier, totales y llamada de prueba.
+- **Teléfono** en el navegador, o SIP para las demás plataformas.
+- **Llamadas:** marcar, contestar, espera, dígitos, silencio, paso a otra campaña y resultado real de la red. Las de entrada llegan solas a la cola.
+- **Marcación power y predictiva**, con máximo de abandono por campaña.
+- **Supervisión:** escucha, susurro e intervención; grabación con pausa, reproducción auditada y borrado por plazo.
+- **Fallos:** paso a la siguiente troncal, reconexión del teléfono y cierre de llamadas perdidas. Se admiten nodos de reserva, sin probar todavía con dos nodos reales.
+- Permisos `telephony.read`, `telephony.manage`, `calls.monitor` y `recordings.listen`.
+
+Comprobado en laboratorio, con la imagen del nodo, un carrier simulado y Chromium: audio en los dos sentidos, espera, grabación y su pausa, escucha (sin medir por separado la voz del agente), susurro (el cliente no lo oye), música de espera, troncal por UDP y por TCP, entrada, transferencia, abandono, ocupado, fallo 503 con paso a la segunda troncal, marcador, teléfono SIP y caída del nodo en plena llamada.
+
+Depende de carriers o servidores reales, y **no está probado**:
+- **Contrato con un carrier**, con números y con la IP del nodo autorizada. Cada carrier tiene sus formatos: habrá que ajustar la troncal con llamadas de prueba.
+- **Servidor para el nodo** con IP pública fija, los puertos de `telephony/README.md` y `wss://` en Nginx. Se declara en `stuvvion-infra`; aquí no se ha tocado.
+- **Capacidad:** cuántas llamadas aguanta un nodo se sabrá con una prueba de carga. Los topes por defecto son una protección, no una promesa.
+- **Redes de los agentes:** en algunas, el audio del navegador necesitará un servidor TURN (`CX_TELEPHONY_ICE_SERVERS` hoy admite solo STUN, sin credenciales).
+- **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
+
+Pendiente de la sección 10 de la especificación:
+- Transferencia a una persona concreta, conferencia, llamadas entre compañeros, buzón de voz, menú de voz (IVR) y horarios por número.
+- Detección de contestador: hoy un buzón cuenta como contestada.
+- Los avisos de la red («el número no existe») no se oyen; se ve su resultado.
+- SIP sobre TLS y audio cifrado (SRTP) con el carrier.
+- Alertas de troncal caída por correo o mensaje (hoy se ven en Telefonía) y copia de las grabaciones fuera del servidor.
+- Límite de marcación por hora para evitar fraude; hoy limitan las llamadas simultáneas por troncal y los permisos.
+- Teléfono integrado en escritorio, Android e iPhone.

@@ -12,4 +12,6 @@ interface Institutions {
     suspend fun requireUsable(caller: Caller, actor: Actor, institutionId: UUID?)
     /** Falla si [memberId] no puede hacerse cargo de algo de [institutionId]. */
     suspend fun requireAssignable(tenantId: UUID, memberId: UUID, institutionId: UUID?)
+    /** ¿Puede [memberId] atender a clientes de [institutionId]? */
+    suspend fun sees(tenantId: UUID, memberId: UUID, institutionId: UUID?): Boolean
 }

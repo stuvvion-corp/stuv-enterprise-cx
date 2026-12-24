@@ -44,19 +44,36 @@ data class CampaignContact(
     }
 }
 
+/** Lo reciente de una campaña que marca sola. [answered] incluye a quien contestó y no encontró a nadie ([abandoned]). */
+data class DialStats(val dialed: Int, val answered: Int, val abandoned: Int)
+
+/**
+ * Cuántas llamadas nuevas hacer ahora. POWER marca siempre [CampaignPlan.linesPerAgent] por persona libre. PREDICTIVE marca las que hacen falta para que conteste una,
+ * según lo reciente, y vuelve a una por persona sin historia suficiente o si el abandono alcanza su máximo.
+ */
+fun CampaignPlan.linesToDial(free: Int, inFlight: Int, recent: DialStats): Int {
+    val perAgent = when {
+        strategy != DialStrategy.PREDICTIVE -> linesPerAgent.toDouble()
+        recent.dialed < 20 || recent.answered == 0 || recent.abandoned * 100 >= maxAbandonPercent * recent.answered -> 1.0
+        else -> (recent.dialed.toDouble() / recent.answered).coerceAtMost(linesPerAgent.toDouble())
+    }
+    return ((free * perAgent).toInt() - inFlight).coerceIn(0, 20)
+}
+
 /** Compromiso de volver a llamar. Sin [agentId], lo cumple cualquiera de la cola. */
 data class Promise(val at: Instant, val agentId: UUID?, val note: String?)
 
 enum class InteractionStatus {
-    WAITING, OFFERED, ACTIVE, WRAP_UP, CLOSED, ABANDONED, CANCELLED;
+    /** DIALING: el sistema marca y todavía nadie atiende. */
+    DIALING, WAITING, OFFERED, ACTIVE, WRAP_UP, CLOSED, ABANDONED, CANCELLED;
 
     val finished get() = this == CLOSED || this == ABANDONED || this == CANCELLED
 }
 
-/** [queued] = entró por la cola, así que cuenta para el nivel de servicio. [result] se copia al cerrar: cambiar la tipificación después no altera los reportes. */
+/** [node] = nodo propio por el que pasa la voz; null = teléfono externo. [queued] = entró por la cola, así que cuenta para el nivel de servicio. [result] se copia al cerrar: cambiar la tipificación después no altera los reportes. */
 data class Interaction(
     val id: UUID, val institutionId: UUID?, val campaignId: UUID, val queueId: UUID, val direction: Direction, val contactId: UUID?, val customerId: UUID?, val phone: String,
     val status: InteractionStatus, val agentId: UUID?, val createdAt: Instant, val queued: Boolean, val offeredAt: Instant? = null, val startedAt: Instant? = null, val endedAt: Instant? = null,
     val closedAt: Instant? = null, val dispositionId: UUID? = null, val dispositionVersion: Long? = null, val result: DispositionResult? = null, val formId: UUID? = null, val formVersion: Long? = null,
-    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null,
+    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null, val node: String? = null,
 )

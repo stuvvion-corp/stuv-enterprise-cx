@@ -178,11 +178,15 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
     override suspend fun find(tenantId: UUID, id: UUID): Campaign? =
         db.sql("$SELECT WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toCampaign() }.awaitSingleOrNull()
 
+    override suspend fun dialers(tenantId: UUID): List<Campaign> =
+        db.sql("$SELECT WHERE t.tenant_id = :tenant AND t.status = 'ACTIVE' AND t.direction = 'OUTBOUND' AND t.strategy IN ('POWER','PREDICTIVE') ORDER BY t.priority DESC, t.id")
+            .bind("tenant", tenantId).map { r -> r.toCampaign() }.flow().toList()
+
     override suspend fun insert(tenantId: UUID, campaign: Campaign) {
         db.sql(
             """INSERT INTO contact_campaign (id, tenant_id, institution_id, code, status, name, product, direction, purpose, queue_id, script, strategy, priority, max_attempts, retry_minutes,
-               days, opens_at, closes_at, starts_on, ends_on) VALUES (:id, :tenant, :institution, :code, :status, :name, :product, :direction, :purpose, :queue, :script, :strategy, :priority,
-               :attempts, :retry, :days, :opens, :closes, :starts, :ends)""",
+               days, opens_at, closes_at, starts_on, ends_on, lines_per_agent, max_abandon_percent, recorded) VALUES (:id, :tenant, :institution, :code, :status, :name, :product, :direction, :purpose, :queue, :script, :strategy, :priority,
+               :attempts, :retry, :days, :opens, :closes, :starts, :ends, :lines, :abandon, :recorded)""",
         ).bind("id", campaign.id).bind("tenant", tenantId).bindOrNull("institution", campaign.institutionId).bind("code", campaign.code).bindPlan(campaign).await()
         replaceDispositions(tenantId, campaign)
     }
@@ -190,7 +194,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
     override suspend fun update(tenantId: UUID, campaign: Campaign): Boolean {
         val saved = db.sql(
             """UPDATE contact_campaign SET status = :status, name = :name, product = :product, direction = :direction, purpose = :purpose, queue_id = :queue, script = :script, strategy = :strategy,
-               priority = :priority, max_attempts = :attempts, retry_minutes = :retry, days = :days, opens_at = :opens, closes_at = :closes, starts_on = :starts, ends_on = :ends,
+               priority = :priority, max_attempts = :attempts, retry_minutes = :retry, days = :days, opens_at = :opens, closes_at = :closes, starts_on = :starts, ends_on = :ends, lines_per_agent = :lines, max_abandon_percent = :abandon, recorded = :recorded,
                version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version""",
         ).bindPlan(campaign).bind("tenant", tenantId).bind("id", campaign.id).bind("version", campaign.version).fetch().awaitRowsUpdated() == 1L
         if (saved) replaceDispositions(tenantId, campaign)
@@ -201,6 +205,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
         bind("status", c.status.name).bind("name", p.name).bindOrNull("product", p.product).bind("direction", p.direction.name).bind("purpose", p.purpose.name).bind("queue", p.queueId)
             .bindOrNull("script", p.script).bind("strategy", p.strategy.name).bind("priority", p.priority).bind("attempts", p.maxAttempts).bind("retry", p.retryMinutes)
             .bind("days", p.days.toTypedArray()).bind("opens", p.opensAt).bind("closes", p.closesAt).bindOrNull("starts", p.startsOn).bindOrNull("ends", p.endsOn)
+            .bind("lines", p.linesPerAgent).bind("abandon", p.maxAbandonPercent).bind("recorded", p.recorded)
     }
 
     private suspend fun replaceDispositions(tenantId: UUID, campaign: Campaign) {
@@ -230,7 +235,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
         CampaignPlan(
             text("name"), textOrNull("product"), Direction.valueOf(text("direction")), Purpose.valueOf(text("purpose")), uuid("queue_id"), uuids("disposition_ids").toSet(), textOrNull("script"),
             DialStrategy.valueOf(text("strategy")), int("priority"), int("max_attempts"), int("retry_minutes"), get("days", Array<Int>::class.java)!!.toSet(),
-            get("opens_at", LocalTime::class.java)!!, get("closes_at", LocalTime::class.java)!!, dateOrNull("starts_on"), dateOrNull("ends_on"),
+            get("opens_at", LocalTime::class.java)!!, get("closes_at", LocalTime::class.java)!!, dateOrNull("starts_on"), dateOrNull("ends_on"), int("lines_per_agent"), int("max_abandon_percent"), bool("recorded"),
         ),
         long("version"),
     )

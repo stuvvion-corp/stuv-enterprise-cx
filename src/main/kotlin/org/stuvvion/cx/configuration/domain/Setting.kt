@@ -30,6 +30,9 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
         if (points.map { it.first }.toSet().size != points.size) throw InvalidInputException("Hay un factor repetido.")
         points.sortedBy { it.first }.map { "${it.first}=${it.second}" }
     }),
+    RECORDING_DAYS("telephony.recordingDays", "Días que se conservan las grabaciones de las llamadas", 90, { value ->
+        (value as? Int)?.takeIf { it in 1..3650 } ?: throw InvalidInputException("Escribe de 1 a 3650 días.")
+    }),
     ALLOWED_EMAIL_DOMAINS("security.allowedEmailDomains", "Dominios de correo que pueden tener acceso (vacío = cualquiera)", emptyList<String>(), { value ->
         val list = value as? List<*> ?: throw InvalidInputException("Envía una lista de dominios.")
         if (list.size > 50) throw InvalidInputException("Máximo 50 dominios.")

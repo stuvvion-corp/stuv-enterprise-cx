@@ -111,7 +111,7 @@ enum class Direction { INBOUND, OUTBOUND }
 
 /**
  * PREVIEW: la persona ve el contacto antes de llamar y puede dejarlo pasar. PROGRESSIVE: el contacto llega con la llamada ya en curso.
- * POWER y PREDICTIVE marcan varias líneas a la vez: necesitan la telefonía propia (Fase 5) y hasta entonces no se pueden activar.
+ * POWER y PREDICTIVE marcan solas y entregan la llamada ya contestada: necesitan la telefonía propia y a quien atiende con su teléfono conectado.
  */
 enum class DialStrategy(val needsTelephony: Boolean) { PREVIEW(false), PROGRESSIVE(false), POWER(true), PREDICTIVE(true) }
 
@@ -126,17 +126,23 @@ enum class CampaignStatus {
     }
 }
 
-/** [days] van de 1 (lunes) a 7. El horario usa la zona horaria del espacio. [dispositionIds] son tipificaciones principales; incluyen sus subtipificaciones. */
+/**
+ * [days] van de 1 (lunes) a 7. El horario usa la zona horaria del espacio. [dispositionIds] son tipificaciones principales; incluyen sus subtipificaciones.
+ * [linesPerAgent] = llamadas simultáneas por persona libre: fijas en POWER, como máximo en PREDICTIVE. [maxAbandonPercent] frena la predictiva. [recorded] graba las llamadas que pasan por la central.
+ */
 data class CampaignPlan(
     val name: String, val product: String? = null, val direction: Direction, val purpose: Purpose, val queueId: UUID, val dispositionIds: Set<UUID> = emptySet(), val script: String? = null,
     val strategy: DialStrategy = DialStrategy.PREVIEW, val priority: Int = 5, val maxAttempts: Int = 5, val retryMinutes: Int = 120,
     val days: Set<Int> = setOf(1, 2, 3, 4, 5), val opensAt: LocalTime = LocalTime.of(9, 0), val closesAt: LocalTime = LocalTime.of(18, 0), val startsOn: LocalDate? = null, val endsOn: LocalDate? = null,
+    val linesPerAgent: Int = 1, val maxAbandonPercent: Int = 3, val recorded: Boolean = false,
 ) {
     fun checked(): CampaignPlan {
         if (purpose == Purpose.DATA_SHARING) throw InvalidInputException("Una campaña es de publicidad, de ventas o de atención.")
         checkPriority(priority)
         within(maxAttempts, 1..50, "Los intentos van de 1 a 50.")
         checkRetry(retryMinutes)
+        within(linesPerAgent, 1..5, "Las líneas por persona van de 1 a 5.")
+        within(maxAbandonPercent, 1..20, "El abandono máximo va de 1 a 20 %.")
         if (days.isEmpty() || days.any { it !in 1..7 }) throw InvalidInputException("Elige al menos un día de atención.")
         if (closesAt <= opensAt) throw InvalidInputException("La hora de cierre debe ser posterior a la de apertura.")
         if (startsOn != null && endsOn != null && endsOn < startsOn) throw InvalidInputException("La fecha de fin es anterior a la de inicio.")

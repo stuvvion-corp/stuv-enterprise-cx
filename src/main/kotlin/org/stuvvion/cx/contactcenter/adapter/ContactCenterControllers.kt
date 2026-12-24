@@ -2,7 +2,13 @@ package org.stuvvion.cx.contactcenter.adapter
 
 import java.time.LocalDateTime
 import java.util.UUID
+import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.Resource
+import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -29,6 +35,7 @@ import org.stuvvion.cx.contactcenter.domain.InteractionStatus
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.QueuePlan
 import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.telecom.api.MonitorMode
 
 data class SaveQueueRequest(val plan: QueuePlan, val version: Long)
 data class SaveFormRequest(val plan: FormPlan, val version: Long)
@@ -48,6 +55,11 @@ data class ExplanationRequest(val reason: String)
 data class CloseRequest(
     val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null,
 )
+data class HoldRequest(val held: Boolean)
+data class DigitsRequest(val digits: String)
+data class PauseRecordingRequest(val paused: Boolean)
+data class TransferRequest(val campaignId: UUID)
+data class MonitorRequest(val mode: MonitorMode)
 data class QueueRequest(val queueId: UUID)
 data class ReviewRequest(val score: Int, val comment: String)
 
@@ -110,6 +122,10 @@ class DeskController(private val desk: DeskService) {
     @PostMapping("/calls/{id}/start") suspend fun start(caller: Caller, @PathVariable id: UUID) = desk.start(caller, id)
     @PostMapping("/calls/{id}/skip") suspend fun skip(caller: Caller, @PathVariable id: UUID, @RequestBody b: ExplanationRequest) = desk.skip(caller, id, b.reason)
     @PostMapping("/calls/{id}/end") suspend fun end(caller: Caller, @PathVariable id: UUID) = desk.end(caller, id)
+    @PutMapping("/calls/{id}/hold") suspend fun hold(caller: Caller, @PathVariable id: UUID, @RequestBody b: HoldRequest) = desk.hold(caller, id, b.held)
+    @PostMapping("/calls/{id}/digits") suspend fun digits(caller: Caller, @PathVariable id: UUID, @RequestBody b: DigitsRequest) = desk.digits(caller, id, b.digits)
+    @PutMapping("/calls/{id}/recording") suspend fun pauseRecording(caller: Caller, @PathVariable id: UUID, @RequestBody b: PauseRecordingRequest) = desk.pauseRecording(caller, id, b.paused)
+    @PostMapping("/calls/{id}/transfer") suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferRequest) = desk.transfer(caller, id, b.campaignId)
     @PutMapping("/calls/{id}/customer") suspend fun identify(caller: Caller, @PathVariable id: UUID, @RequestBody b: IdentifyRequest) = desk.identify(caller, id, b.customerId)
     @PostMapping("/calls/{id}/close")
     suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseRequest) = desk.close(caller, id, Closing(b.dispositionId, b.answers, b.notes, b.callbackAt, b.callbackMine, b.pauseId))
@@ -131,5 +147,10 @@ class SupervisionController(private val supervision: SupervisionService) {
     @GetMapping("/interactions/{id}") suspend fun interaction(caller: Caller, @PathVariable id: UUID) = supervision.interaction(caller, id)
     @PutMapping("/interactions/{id}/queue") suspend fun moveToQueue(caller: Caller, @PathVariable id: UUID, @RequestBody b: QueueRequest) = supervision.moveToQueue(caller, id, b.queueId)
     @PostMapping("/interactions/{id}/abandonment") suspend fun abandon(caller: Caller, @PathVariable id: UUID) = supervision.abandon(caller, id)
+    @PostMapping("/interactions/{id}/monitor") @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun monitor(caller: Caller, @PathVariable id: UUID, @RequestBody b: MonitorRequest) = supervision.monitor(caller, id, b.mode)
+    @DeleteMapping("/monitor") @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun stopMonitoring(caller: Caller) = supervision.stopMonitoring(caller)
+    @GetMapping("/interactions/{id}/recordings/{recordingId}")
+    suspend fun recording(caller: Caller, @PathVariable id: UUID, @PathVariable recordingId: UUID): ResponseEntity<Resource> =
+        ResponseEntity.ok().contentType(MediaType("audio", "wav")).cacheControl(CacheControl.noStore()).body(FileSystemResource(supervision.recording(caller, id, recordingId)))
     @PostMapping("/interactions/{id}/review") suspend fun review(caller: Caller, @PathVariable id: UUID, @RequestBody b: ReviewRequest) = supervision.review(caller, id, b.score, b.comment)
 }
