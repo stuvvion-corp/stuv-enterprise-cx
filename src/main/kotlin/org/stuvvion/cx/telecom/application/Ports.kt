@@ -7,14 +7,17 @@ import java.util.UUID
 import org.stuvvion.cx.telecom.api.CallOutcome
 import org.stuvvion.cx.telecom.api.MonitorMode
 import org.stuvvion.cx.telecom.domain.Attempt
+import org.stuvvion.cx.telecom.domain.Audio
 import org.stuvvion.cx.telecom.domain.Call
 import org.stuvvion.cx.telecom.domain.CarrierPlan
 import org.stuvvion.cx.telecom.domain.ConfigKind
 import org.stuvvion.cx.telecom.domain.ConfigVersion
 import org.stuvvion.cx.telecom.domain.Configured
 import org.stuvvion.cx.telecom.domain.Line
+import org.stuvvion.cx.telecom.domain.MenuPlan
 import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 
 /** Guardar devuelve false si la versión ya no es la que se leyó. */
@@ -37,6 +40,18 @@ interface TelecomConfigRepository {
     suspend fun routes(tenantId: UUID): List<Configured<RoutePlan>>
     suspend fun insertRoute(tenantId: UUID, route: Configured<RoutePlan>)
     suspend fun updateRoute(tenantId: UUID, route: Configured<RoutePlan>): Boolean
+
+    suspend fun menus(tenantId: UUID): List<Configured<MenuPlan>>
+    suspend fun insertMenu(tenantId: UUID, menu: Configured<MenuPlan>)
+    suspend fun updateMenu(tenantId: UUID, menu: Configured<MenuPlan>): Boolean
+
+    suspend fun schedules(tenantId: UUID): List<Configured<SchedulePlan>>
+    suspend fun insertSchedule(tenantId: UUID, schedule: Configured<SchedulePlan>)
+    suspend fun updateSchedule(tenantId: UUID, schedule: Configured<SchedulePlan>): Boolean
+
+    suspend fun audios(tenantId: UUID): List<Audio>
+    suspend fun insertAudio(tenantId: UUID, audio: Audio, content: ByteArray)
+    suspend fun audioContent(tenantId: UUID, id: UUID): ByteArray?
 
     suspend fun appendVersion(tenantId: UUID, kind: ConfigKind, id: UUID, version: Long, plan: Any, by: String, at: Instant)
     suspend fun versions(tenantId: UUID, kind: ConfigKind, id: UUID): List<ConfigVersion>
@@ -114,6 +129,10 @@ sealed interface Order {
     data class Connect(val line: UUID, val channel: UUID) : Order
     /** Contesta, si hacía falta, y deja música. */
     data class Music(val channel: UUID) : Order
+    /** Contesta, reproduce [file] y espera una de las [keys]; el canal vuelve con [step] y lo que marcó. Sin teclas, vuelve al terminar el audio. */
+    data class Menu(val channel: UUID, val step: Int, val file: String, val keys: Set<String>, val seconds: Int, val attempts: Int) : Order
+    /** Contesta, reproduce [file] y cuelga. */
+    data class Announce(val channel: UUID, val file: String) : Order
     data class Hangup(val channel: UUID, val refuse: Boolean = false) : Order
     data class Record(val channel: UUID, val file: String) : Order
     data class PauseRecording(val channel: UUID, val file: String, val paused: Boolean) : Order
@@ -142,6 +161,8 @@ sealed interface SwitchEvent {
     data class Online(val node: String) : SwitchEvent
     data class LineOpened(val node: String, val channel: UUID, val tenantId: UUID, val memberId: UUID) : SwitchEvent
     data class Arrived(val node: String, val channel: UUID, val dialed: String, val from: String?, val sourceIp: String) : SwitchEvent
+    /** Salió de un menú. [key] null = no marcó nada válido. */
+    data class Chose(val channel: UUID, val step: Int, val key: String?) : SwitchEvent
     data class Ringing(val channel: UUID) : SwitchEvent
     data class Answered(val channel: UUID) : SwitchEvent
     /** [failed] = la orden no se pudo ejecutar, así que quizá el canal ni existió. */
@@ -160,7 +181,11 @@ interface SecretBox {
     fun sign(text: String): String
 }
 
+/** Carpeta que comparten CX y el nodo de voz. */
 interface RecordingStore {
+    /** false = no hay carpeta. */
+    val ready: Boolean
+    fun save(file: String, content: ByteArray)
     /** null si el archivo ya no está. */
     fun find(file: String): Path?
     fun delete(file: String)

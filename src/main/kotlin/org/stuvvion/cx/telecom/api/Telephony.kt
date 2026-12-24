@@ -4,9 +4,12 @@ import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
 
-/** Cómo terminó una llamada, sin depender del carrier. NO_LINES: falló la telefonía, no la persona llamada. */
+/**
+ * Cómo terminó una llamada, sin depender del carrier. NO_LINES: falló la telefonía, no la persona llamada.
+ * Sin llegar a una cola: OUT_OF_HOURS, oyó que no se atiende; INFORMED, oyó el mensaje de una opción; LEFT_MENU, terminó en el menú.
+ */
 enum class CallOutcome {
-    TALKED, BUSY, NO_ANSWER, INVALID_NUMBER, REJECTED, NOT_ATTENDED, TRANSFERRED, NO_LINES
+    TALKED, BUSY, NO_ANSWER, INVALID_NUMBER, REJECTED, NOT_ATTENDED, TRANSFERRED, NO_LINES, OUT_OF_HOURS, INFORMED, LEFT_MENU
 }
 
 enum class CallState { DIALING, RINGING, ANSWERED, ENDED }

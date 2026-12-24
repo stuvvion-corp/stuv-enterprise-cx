@@ -1,7 +1,10 @@
 package org.stuvvion.cx.telecom.adapter
 
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -11,9 +14,13 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.fold
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
+import org.springframework.core.io.buffer.DataBuffer
+import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -31,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
 import org.stuvvion.cx.telecom.application.RecordingStore
@@ -40,8 +48,10 @@ import org.stuvvion.cx.telecom.application.TelecomConfigService
 import org.stuvvion.cx.telecom.application.gatewayName
 import org.stuvvion.cx.telecom.domain.CarrierPlan
 import org.stuvvion.cx.telecom.domain.ConfigKind
+import org.stuvvion.cx.telecom.domain.MenuPlan
 import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 
 /** AES-256-GCM. [key] son 32 bytes en Base64; vacía = no se puede guardar ni leer nada. */
@@ -73,6 +83,16 @@ class AesSecretBox(key: String) : SecretBox {
 /** Carpeta compartida con el nodo de voz. Vacía = no hay grabaciones que leer. */
 class DiskRecordingStore(directory: String) : RecordingStore {
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
+    override val ready = base != null
+    /** Primero con otro nombre: el nodo nunca lee un archivo a medias. */
+    override fun save(file: String, content: ByteArray) {
+        val target = checkNotNull(base).resolve(file).normalize().also { require(it.startsWith(base)) }
+        Files.createDirectories(target.parent)
+        val draft = Files.createTempFile(target.parent, "nuevo", ".tmp")
+        Files.write(draft, content)
+        if ("posix" in draft.fileSystem.supportedFileAttributeViews()) Files.setPosixFilePermissions(draft, PosixFilePermissions.fromString("rw-r--r--"))
+        Files.move(draft, target, StandardCopyOption.REPLACE_EXISTING)
+    }
     override fun find(file: String): Path? = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
     override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
 }
@@ -107,6 +127,8 @@ data class SaveTrunkRequest(val plan: TrunkPlan, val version: Long = 0, val secr
 }
 data class SaveNumberRequest(val plan: NumberPlan, val version: Long = 0)
 data class SaveRouteRequest(val plan: RoutePlan, val version: Long = 0)
+data class SaveMenuRequest(val plan: MenuPlan, val version: Long = 0)
+data class SaveScheduleRequest(val plan: SchedulePlan, val version: Long = 0)
 data class TestCallRequest(val phone: String)
 
 /** Carriers, troncales, números y rutas. Para restaurar una versión anterior se guarda de nuevo su `plan`. */
@@ -130,10 +152,34 @@ class TelephonyConfigController(private val config: TelecomConfigService) {
     @PostMapping("/routes") @ResponseStatus(HttpStatus.CREATED) suspend fun createRoute(caller: Caller, @RequestBody b: SaveRouteRequest) = config.saveRoute(caller, null, b.plan, 0)
     @PutMapping("/routes/{id}") suspend fun updateRoute(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveRouteRequest) = config.saveRoute(caller, id, b.plan, b.version)
 
+    @GetMapping("/menus") suspend fun menus(caller: Caller) = config.menus(caller)
+    @PostMapping("/menus") @ResponseStatus(HttpStatus.CREATED) suspend fun createMenu(caller: Caller, @RequestBody b: SaveMenuRequest) = config.saveMenu(caller, null, b.plan, 0)
+    @PutMapping("/menus/{id}") suspend fun updateMenu(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveMenuRequest) = config.saveMenu(caller, id, b.plan, b.version)
+
+    @GetMapping("/schedules") suspend fun schedules(caller: Caller) = config.schedules(caller)
+    @PostMapping("/schedules") @ResponseStatus(HttpStatus.CREATED) suspend fun createSchedule(caller: Caller, @RequestBody b: SaveScheduleRequest) = config.saveSchedule(caller, null, b.plan, 0)
+    @PutMapping("/schedules/{id}") suspend fun updateSchedule(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveScheduleRequest) = config.saveSchedule(caller, id, b.plan, b.version)
+
+    @GetMapping("/audios") suspend fun audios(caller: Caller) = config.audios(caller)
+    /** El cuerpo es el WAV tal cual. */
+    @PostMapping("/audios", consumes = [MediaType.APPLICATION_OCTET_STREAM_VALUE]) @ResponseStatus(HttpStatus.CREATED)
+    suspend fun addAudio(caller: Caller, @RequestParam name: String, @RequestBody content: Flow<DataBuffer>) = config.addAudio(caller, name, content.bytes(MAX_AUDIO))
+    @GetMapping("/audios/{id}/content", produces = ["audio/wav"]) suspend fun audio(caller: Caller, @PathVariable id: UUID): ByteArray = config.audio(caller, id)
+
+    /** Se corta en cuanto pasa del límite, sin leer el resto. */
+    private suspend fun Flow<DataBuffer>.bytes(limit: Int): ByteArray = fold(ByteArrayOutputStream()) { all, part ->
+        try {
+            if (all.size() + part.readableByteCount() > limit) throw InvalidInputException("El audio admite hasta ${limit / 1_000_000} MB.")
+            all.apply { write(ByteArray(part.readableByteCount()).also(part::read)) }
+        } finally { DataBufferUtils.release(part) }
+    }.toByteArray()
+
     @GetMapping("/versions/{kind}/{id}") suspend fun versions(caller: Caller, @PathVariable kind: ConfigKind, @PathVariable id: UUID) = config.versions(caller, kind, id)
     @GetMapping("/overview") suspend fun overview(caller: Caller, @RequestParam(defaultValue = "7") days: Int) = config.overview(caller, days)
     @GetMapping("/attempts")
     suspend fun attempts(caller: Caller, @RequestParam trunkId: UUID?, @RequestParam(defaultValue = "false") failures: Boolean, @RequestParam(defaultValue = "50") limit: Int) = config.attempts(caller, trunkId, failures, limit)
+
+    private companion object { const val MAX_AUDIO = 18_000_000 }
 }
 
 /** El teléfono de quien llama. */
