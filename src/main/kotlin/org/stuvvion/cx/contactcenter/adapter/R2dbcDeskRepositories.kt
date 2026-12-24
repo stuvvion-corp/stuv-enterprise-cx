@@ -28,6 +28,7 @@ import org.stuvvion.cx.contactcenter.application.SupervisionRepository
 import org.stuvvion.cx.contactcenter.domain.Agent
 import org.stuvvion.cx.contactcenter.domain.AgentState
 import org.stuvvion.cx.contactcenter.domain.CampaignContact
+import org.stuvvion.cx.contactcenter.domain.DialStats
 import org.stuvvion.cx.contactcenter.domain.Direction
 import org.stuvvion.cx.contactcenter.domain.DispositionResult
 import org.stuvvion.cx.contactcenter.domain.Interaction
@@ -70,7 +71,7 @@ private fun Readable.toInteraction(mapper: JsonMapper): Interaction {
         uuid("id"), uuidOrNull("institution_id"), uuid("campaign_id"), uuid("queue_id"), Direction.valueOf(text("direction")), uuidOrNull("contact_id"), uuidOrNull("customer_id"), text("phone"),
         InteractionStatus.valueOf(text("status")), uuidOrNull("agent_id"), instant("created_at"), bool("queued"), instantOrNull("offered_at"), instantOrNull("started_at"), instantOrNull("ended_at"),
         instantOrNull("closed_at"), uuidOrNull("disposition_id"), longOrNull("disposition_version"), textOrNull("result")?.let(DispositionResult::valueOf), uuidOrNull("form_id"), longOrNull("form_version"),
-        answers, textOrNull("notes"), textOrNull("end_reason"),
+        answers, textOrNull("notes"), textOrNull("end_reason"), textOrNull("node"),
     )
 }
 
@@ -124,13 +125,13 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
         db.sql("$INTERACTION_VIEW WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", interactionId).map { r -> r.toInteractionView(mapper) }.awaitSingleOrNull()
 
     override suspend fun insert(tenantId: UUID, interaction: Interaction) = db.sql(
-        """INSERT INTO interaction (id, tenant_id, institution_id, campaign_id, direction, contact_id, phone, created_at, queued, queue_id, customer_id, status, agent_id, offered_at, started_at)
-           VALUES (:id, :tenant, :institution, :campaign, :direction, :contact, :phone, :created, :queued, :queue, :customer, :status, :agent, :offered, :started)""",
+        """INSERT INTO interaction (id, tenant_id, institution_id, campaign_id, direction, contact_id, phone, created_at, queued, queue_id, customer_id, status, agent_id, offered_at, started_at, node)
+           VALUES (:id, :tenant, :institution, :campaign, :direction, :contact, :phone, :created, :queued, :queue, :customer, :status, :agent, :offered, :started, :node)""",
     ).bind("id", interaction.id).bind("tenant", tenantId).bindOrNull("institution", interaction.institutionId).bind("campaign", interaction.campaignId).bind("direction", interaction.direction.name)
         .bindOrNull("contact", interaction.contactId).bind("phone", interaction.phone).bind("created", interaction.createdAt.utc()).bind("queued", interaction.queued).bindProgress(interaction).await()
 
     override suspend fun update(tenantId: UUID, interaction: Interaction) = db.sql(
-        """UPDATE interaction SET queue_id = :queue, customer_id = :customer, status = :status, agent_id = :agent, offered_at = :offered, started_at = :started, ended_at = :ended, closed_at = :closed,
+        """UPDATE interaction SET node = :node, queue_id = :queue, customer_id = :customer, status = :status, agent_id = :agent, offered_at = :offered, started_at = :started, ended_at = :ended, closed_at = :closed,
            disposition_id = :disposition, disposition_version = :disposition_version, result = :result, form_id = :form, form_version = :form_version, answers = :answers, notes = :notes,
            end_reason = :reason WHERE tenant_id = :tenant AND id = :id""",
     ).bindProgress(interaction).bindOrNull("ended", interaction.endedAt?.utc()).bindOrNull("closed", interaction.closedAt?.utc()).bindOrNull("disposition", interaction.dispositionId)
@@ -138,14 +139,32 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
         .bindOrNull("answers", interaction.answers?.let(mapper::toJson)).bindOrNull("notes", interaction.notes).bindOrNull("reason", interaction.endReason).bind("tenant", tenantId).bind("id", interaction.id).await()
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(i: Interaction) = bind("queue", i.queueId).bindOrNull("customer", i.customerId).bind("status", i.status.name).bindOrNull("agent", i.agentId)
-        .bindOrNull("offered", i.offeredAt?.utc()).bindOrNull("started", i.startedAt?.utc())
+        .bindOrNull("offered", i.offeredAt?.utc()).bindOrNull("started", i.startedAt?.utc()).bindOrNull("node", i.node)
 
     // ---- reparto ----
-    override suspend fun nextWaiting(tenantId: UUID, agent: Agent, scope: InstitutionScope): Interaction? = db.sql(
+    override suspend fun nextWaiting(tenantId: UUID, agent: Agent, scope: InstitutionScope, node: String?): Interaction? = db.sql(
         """SELECT i.* FROM interaction i JOIN contact_campaign c ON c.tenant_id = i.tenant_id AND c.id = i.campaign_id JOIN contact_queue q ON q.tenant_id = i.tenant_id AND q.id = i.queue_id
-           WHERE i.tenant_id = :tenant AND i.status = 'WAITING' AND $WORKS_QUEUE AND ${inScope("i.institution_id")}
+           WHERE i.tenant_id = :tenant AND i.status = 'WAITING' AND (i.node IS NULL OR i.node = :node) AND $WORKS_QUEUE AND ${inScope("i.institution_id")}
            ORDER BY c.priority DESC, i.created_at, i.id LIMIT 1 FOR UPDATE OF i SKIP LOCKED""",
-    ).bind("tenant", tenantId).bindAgent(agent).bindScope(scope).map { r -> r.toInteraction(mapper) }.awaitSingleOrNull()
+    ).bind("tenant", tenantId).bindAgent(agent).bindScope(scope).bindOrNull("node", node).map { r -> r.toInteraction(mapper) }.awaitSingleOrNull()
+
+    override suspend fun lockDialer(tenantId: UUID): Boolean =
+        db.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0)) AS mine").bind("key", "dialer:$tenantId").map { r -> r.bool("mine") }.awaitOne()
+
+    override suspend fun dialing(tenantId: UUID, campaignId: UUID): Int =
+        db.sql("SELECT count(*) AS n FROM interaction WHERE tenant_id = :tenant AND campaign_id = :campaign AND status = 'DIALING'").bind("tenant", tenantId).bind("campaign", campaignId).map { r -> r.long("n").toInt() }.awaitOne()
+
+    /** Las devoluciones de llamada las marca una persona: no cuentan. */
+    override suspend fun dialStats(tenantId: UUID, campaignId: UUID, since: Instant): DialStats = db.sql(
+        """SELECT count(*) AS dialed, count(*) FILTER (WHERE started_at IS NOT NULL OR status = 'ABANDONED') AS answered, count(*) FILTER (WHERE status = 'ABANDONED') AS abandoned FROM (
+               SELECT started_at, status FROM interaction WHERE tenant_id = :tenant AND campaign_id = :campaign AND created_at >= :since AND node IS NOT NULL AND offered_at IS NULL AND status <> 'DIALING'
+               ORDER BY created_at DESC LIMIT 200) recent""",
+    ).bind("tenant", tenantId).bind("campaign", campaignId).bind("since", since.utc()).map { r -> DialStats(r.long("dialed").toInt(), r.long("answered").toInt(), r.long("abandoned").toInt()) }.awaitOne()
+
+    override suspend fun available(tenantId: UUID, queueId: UUID, seenAfter: Instant): List<UUID> = db.sql(
+        """SELECT a.member_id FROM contact_agent a JOIN contact_queue_agent qa ON qa.tenant_id = a.tenant_id AND qa.member_id = a.member_id JOIN contact_queue q ON q.tenant_id = qa.tenant_id AND q.id = qa.queue_id
+           WHERE a.tenant_id = :tenant AND q.id = :queue AND q.active AND q.skills <@ a.skills AND a.state = 'AVAILABLE' AND a.seen_at >= :seen ORDER BY a.since, a.member_id""",
+    ).bind("tenant", tenantId).bind("queue", queueId).bind("seen", seenAfter.utc()).map { r -> r.uuid("member_id") }.flow().toList()
 
     /** Un compromiso personal que nadie cumplió en una hora pasa a cualquiera de la cola. */
     override suspend fun nextPromise(tenantId: UUID, memberId: UUID, campaigns: Set<UUID>, now: Instant): CampaignContact? = db.sql(
@@ -189,7 +208,7 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
     private companion object {
         /** Pendiente, le toca y nadie está hablando ya con ese cliente en otra campaña. */
         const val DUE = """k.status = 'PENDING' AND k.next_attempt_at <= :now
-            AND NOT EXISTS (SELECT 1 FROM interaction o WHERE o.tenant_id = k.tenant_id AND o.customer_id = k.customer_id AND o.status IN ('WAITING','OFFERED','ACTIVE','WRAP_UP'))"""
+            AND NOT EXISTS (SELECT 1 FROM interaction o WHERE o.tenant_id = k.tenant_id AND o.customer_id = k.customer_id AND o.status IN ('DIALING','WAITING','OFFERED','ACTIVE','WRAP_UP'))"""
         val ABSENT: Duration = Duration.ofSeconds(90)
         val ANSWER_INBOUND: Duration = Duration.ofSeconds(45)
         val REVIEW_OUTBOUND: Duration = Duration.ofMinutes(5)
@@ -201,7 +220,7 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
 class R2dbcSupervisionRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SupervisionRepository {
     /** El estado de cada persona es visible para toda la supervisión; con quién habla, solo si su institución lo es. */
     override suspend fun agents(tenantId: UUID, scope: InstitutionScope): List<LiveAgent> = db.sql(
-        """SELECT a.member_id, m.display_name, a.state, p.name AS pause_name, p.max_minutes, a.since, i.id AS interaction_id, k.name AS campaign_name, c.name AS customer_name FROM contact_agent a
+        """SELECT a.member_id, m.display_name, a.state, p.name AS pause_name, p.max_minutes, a.since, i.id AS interaction_id, coalesce(i.node IS NOT NULL AND i.status = 'ACTIVE', false) AS on_switch, k.name AS campaign_name, c.name AS customer_name FROM contact_agent a
            JOIN member m ON m.tenant_id = a.tenant_id AND m.id = a.member_id LEFT JOIN pause_reason p ON p.tenant_id = a.tenant_id AND p.id = a.pause_id
            LEFT JOIN interaction i ON i.tenant_id = a.tenant_id AND i.agent_id = a.member_id AND i.status IN $OPEN AND ${inScope("i.institution_id")}
            LEFT JOIN contact_campaign k ON k.tenant_id = i.tenant_id AND k.id = i.campaign_id LEFT JOIN customer c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
@@ -209,7 +228,7 @@ class R2dbcSupervisionRepository(private val db: DatabaseClient, private val map
     ).bind("tenant", tenantId).bindScope(scope).map { r ->
         LiveAgent(
             r.uuid("member_id"), r.text("display_name"), AgentState.valueOf(r.text("state")), r.textOrNull("pause_name"), r.intOrNull("max_minutes"), r.instant("since"), r.uuidOrNull("interaction_id"),
-            r.textOrNull("campaign_name"), r.textOrNull("customer_name"),
+            r.textOrNull("campaign_name"), r.textOrNull("customer_name"), r.bool("on_switch"),
         )
     }.flow().toList()
 

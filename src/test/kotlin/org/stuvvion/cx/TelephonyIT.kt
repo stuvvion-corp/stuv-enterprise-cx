@@ -1,0 +1,387 @@
+package org.stuvvion.cx
+
+import java.nio.file.Files
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.cx.support.FakeManagement
+import org.stuvvion.cx.support.FakeNode
+import org.stuvvion.cx.support.HttpIT
+import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.TestDatabase
+import org.stuvvion.cx.support.eventually
+import tools.jackson.databind.JsonNode
+
+/** Fase 5: telefonía propia, con un nodo de mentira que habla el protocolo real. */
+@Tag("integration")
+class TelephonyIT : HttpIT() {
+    private val phones = "/api/v1/telephony"
+    private val cc = "/api/v1/contact-center"
+
+    /** Espacio con un carrier, dos troncales, un número, una ruta y [agents] personas en una cola. */
+    private inner class Center(agents: Int = 1) {
+        val admin = workspace()
+        val people = role(admin, "Agente", "contact.agent", "customers.read").let { role -> List(agents) { join(admin, role) } }
+        val agent = people[0].first
+        val queue: String
+        val dispositions: Map<String, String>
+        val own = "+5932" + serial.incrementAndGet()
+        val carrier = admin.post("$phones/carriers", mapOf("plan" to mapOf("name" to "Carrier A"))).ok(201).text("id")
+        val first = trunk("Principal", "203.0.113.10")
+        val second = trunk("Respaldo", "203.0.113.20")
+        val number = admin.post("$phones/numbers", mapOf("plan" to mapOf("phone" to own, "trunkId" to first))).ok(201).text("id")
+        val route = admin.post("$phones/routes", mapOf("plan" to mapOf("name" to "Salida", "trunkIds" to listOf(first, second), "numberId" to number))).ok(201).text("id")
+        init {
+            admin.post("$cc/suggested").ok(204)
+            queue = admin.post("$cc/queues", mapOf("name" to "Ventas", "skills" to emptyList<String>(), "agentIds" to people.map { it.second })).ok(201).text("id")
+            dispositions = admin.get("$cc/dispositions").ok().toList().associate { it["plan"].text("name") to it.text("id") }
+        }
+
+        fun trunk(name: String, host: String, vararg extra: Pair<String, Any?>) = admin.post("$phones/trunks", mapOf("plan" to mapOf("carrierId" to carrier, "name" to name, "host" to host) + extra)).ok(201)["trunk"].text("id")
+
+        fun campaign(code: String, vararg extra: Pair<String, Any?>): String {
+            val plan = mapOf(
+                "name" to code, "direction" to "OUTBOUND", "purpose" to "SALES", "queueId" to queue, "days" to (1..7).toList(), "opensAt" to "00:00", "closesAt" to "23:59:59",
+                "dispositionIds" to admin.get("$cc/dispositions").ok().toList().filter { it["plan"]["parentId"].isNull }.map { it.text("id") },
+            ) + extra
+            val id = admin.post("$cc/campaigns", mapOf("code" to code, "plan" to plan)).ok(201).text("id")
+            admin.post("$cc/campaigns/$id/status", mapOf("status" to "ACTIVE", "version" to 1)).ok()
+            return id
+        }
+
+        /** Campaña de salida con [customers] contactos. */
+        fun outbound(customers: Int = 1, vararg extra: Pair<String, Any?>): String {
+            repeat(customers) {
+                val id = admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to "Cliente $it", "phone" to "+59399${serial.incrementAndGet()}")).ok(201)["customer"].text("id")
+                admin.post("/api/v1/customers/$id/consents", mapOf("channel" to "VOICE", "purpose" to "SALES", "granted" to true, "evidence" to "Formulario")).ok()
+            }
+            val campaign = campaign("SAL", *extra)
+            val segment = admin.post("/api/v1/segments", mapOf("name" to "Todos", "criteria" to emptyMap<String, Any>())).ok(201).text("id")
+            assertEquals(customers, admin.post("$cc/campaigns/$campaign/contacts", mapOf("segmentId" to segment)).ok()["added"].intValue())
+            return campaign
+        }
+
+        fun inbound(code: String = "ENT") = campaign(code, "direction" to "INBOUND", "purpose" to "SERVICE")
+        fun answersOn(campaign: String) = admin.put("$phones/numbers/$number", mapOf("plan" to mapOf("phone" to own, "trunkId" to first, "campaignId" to campaign), "version" to 1)).ok()
+
+        /** Abre la línea de la persona [index] y espera a que CX la vea. */
+        fun connect(index: Int = 0): UUID {
+            val (person, id) = people[index]
+            return line(admin, person, id)
+        }
+
+        /** La agente acepta lo que se le ofrece; devuelve la interacción y el canal del cliente. */
+        fun start(): Pair<String, UUID> {
+            val id = agent.offered()
+            agent.post("$cc/desk/calls/$id/start").ok()
+            return id to channel(first)
+        }
+        fun attempts() = admin.get("$phones/attempts").ok().toList()
+    }
+
+    private fun line(admin: Person, person: Person, memberId: String): UUID {
+        eventually("el nodo conectado") { person.get("$phones/phone").ok()["available"].booleanValue().takeIf { it } }
+        val channel = UUID.randomUUID()
+        FakeNode.event("CHANNEL_PARK", channel, "variable_cx_role" to "line", "variable_cx_tenant" to "${admin.organization}", "variable_cx_member" to memberId)
+        eventually("la línea") { person.get("$phones/phone").ok()["line"].takeIf { !it.isNull } }
+        return channel
+    }
+
+    private fun Person.available() = put("$cc/desk/state", mapOf("state" to "AVAILABLE")).ok()
+    private fun Person.sync() = post("$cc/desk/sync").ok()
+    private fun Person.offered(): String = eventually("una llamada ofrecida") { sync()["work"].takeIf { !it.isNull } }["interaction"].text("id")
+    private fun Person.until(state: String): JsonNode = eventually("el estado $state") { sync().takeIf { it.text("state") == state } }
+
+    private fun channel(trunk: String) = UUID.fromString(FakeNode.order("originate", "gateway/$trunk.").substringAfter("origination_uuid=").substringBefore(','))
+    private fun answer(channel: UUID) = FakeNode.event("CHANNEL_PARK", channel, "variable_cx_out" to "true")
+    private fun hangup(channel: UUID, cause: String = "NORMAL_CLEARING", status: Int? = null) =
+        FakeNode.event("CHANNEL_HANGUP_COMPLETE", channel, "Hangup-Cause" to cause, *listOfNotNull(status?.let { "variable_sip_term_status" to "$it" }).toTypedArray())
+    private fun arrive(dialed: String, from: String = "0991112222", ip: String = "203.0.113.10") = UUID.randomUUID().also {
+        FakeNode.event("CHANNEL_PARK", it, "variable_cx_role" to "customer", "Caller-Destination-Number" to dialed, "Caller-Caller-ID-Number" to from, "variable_sip_network_ip" to ip)
+    }
+    private fun nodeAsks(path: String, key: String? = NODE_KEY): Pair<Int, String> {
+        val request = http.get().uri("/internal/telephony/$path")
+        key?.let { request.header("X-Cx-Node-Key", it) }
+        return request.exchange().expectBody(String::class.java).returnResult().let { it.status.value() to it.responseBody.orEmpty() }
+    }
+
+    // ---- configuración ----
+    @Test fun `carrier configuration is versioned, audited and never gives the password back`() {
+        val c = Center()
+        val plan = mapOf("carrierId" to c.carrier, "name" to "Con clave", "host" to "sip.carrier.example", "username" to "cuenta", "registers" to true)
+        val made = c.admin.post("$phones/trunks", mapOf("plan" to plan, "secret" to "s3creta<&>")).ok(201)
+        val id = made["trunk"].text("id")
+        assertTrue(made["hasSecret"].booleanValue())
+        for (path in listOf("trunks", "versions/TRUNK/$id")) assertFalse("s3creta" in c.admin.get("$phones/$path").ok().toString())
+        assertFalse("s3creta" in c.admin.get("/api/v1/audit-events?limit=200").ok().toString())
+        assertContains(nodeAsks("gateways").second, """<gateway name="$id.1">""")
+        assertContains(nodeAsks("gateways").second, "s3creta&lt;&amp;&gt;")
+
+        c.admin.put("$phones/trunks/$id", mapOf("plan" to plan + ("maxCalls" to 3), "version" to 1)).ok()
+        FakeNode.order("killgw $id.1")
+        c.admin.put("$phones/trunks/$id", mapOf("plan" to plan, "version" to 1)).ok(409)
+        assertContains(nodeAsks("gateways").second, "s3creta") // cambiar el plan no pierde la contraseña
+        assertEquals(2, c.admin.get("$phones/versions/TRUNK/$id").ok().size())
+        assertTrue(actions(c.admin).containsAll(listOf("telephony_carrier.created", "telephony_trunk.updated", "telephony_trunk.secret_changed", "telephony_number.created", "telephony_route.created")))
+
+        c.admin.post("$phones/trunks", mapOf("plan" to plan + ("host" to "127.0.0.1"))).ok(400)
+        c.admin.put("$phones/numbers/${c.number}", mapOf("plan" to mapOf("phone" to c.own, "trunkId" to c.first, "active" to false), "version" to 1)).ok(409) // una ruta lo usa
+        c.admin.put("$phones/numbers/${c.number}", mapOf("plan" to mapOf("phone" to c.own, "trunkId" to c.first, "campaignId" to c.outbound()), "version" to 1)).ok(400)
+        c.admin.put("$phones/trunks/$id", mapOf("plan" to plan + ("active" to false), "version" to 2)).ok()
+        assertFalse(id in nodeAsks("gateways").second)
+    }
+
+    @Test fun `one workspace never sees or uses the telephony of another`() {
+        val a = Center()
+        val b = Center()
+        for (path in listOf("carriers", "trunks", "numbers", "routes", "overview")) assertFalse(a.first in b.admin.get("$phones/$path").ok().toString() || a.carrier in b.admin.get("$phones/$path").ok().toString(), path)
+        b.admin.get("$phones/versions/TRUNK/${a.first}").ok(404)
+        b.admin.post("$phones/trunks/${a.first}/test", mapOf("phone" to "+593991234567")).ok(404)
+        b.admin.post("$phones/numbers", mapOf("plan" to mapOf("phone" to a.own, "trunkId" to b.first))).ok(409)
+        b.admin.post("$phones/routes", mapOf("plan" to mapOf("name" to "Ajena", "trunkIds" to listOf(a.first), "numberId" to b.number))).ok(400)
+        TestDatabase.connect(TestDatabase.APP).use { db ->
+            for (table in listOf("telecom_carrier", "telecom_trunk", "telecom_number", "telecom_route", "telecom_config_version", "telecom_call", "telecom_line", "telecom_device")) {
+                assertEquals(0, db.createStatement().executeQuery("SELECT count(*) FROM $table").use { it.next(); it.getInt(1) }, table)
+            }
+        }
+        a.agent.get("$phones/trunks").ok(403)
+        a.admin.let { role(it, "Lee telefonía", "telephony.read") }.let { join(a.admin, it, "lectura").first }.run {
+            get("$phones/trunks").ok()
+            post("$phones/carriers", mapOf("plan" to mapOf("name" to "X"))).ok(403)
+            get("$phones/phone").ok(403)
+        }
+    }
+
+    @Test fun `only the node opens lines, and only for people who may still work`() {
+        val c = Center()
+        assertEquals(listOf(403, 403), listOf(nodeAsks("gateways", null).first, nodeAsks("gateways", "otra").first))
+        eventually("el nodo conectado") { c.agent.get("$phones/phone").ok()["available"].booleanValue().takeIf { it } }
+        val ticket = c.agent.post("$phones/phone/ticket").ok()
+        assertEquals("wss://voz.example/verto", ticket.text("url"))
+        val user = ticket.text("login").substringBefore('@')
+        nodeAsks("lines/$user").let { (status, xml) ->
+            assertEquals(200, status)
+            assertContains(xml, """<param name="password" value="${ticket.text("password")}"/>""")
+            assertContains(xml, """<variable name="cx_member" value="${c.people[0].second}"/>""")
+        }
+        // Alargar la validez cambia la contraseña que se espera; pasado el minuto no vale.
+        val parts = user.split('.')
+        assertFalse(ticket.text("password") in nodeAsks("lines/${(parts.dropLast(1) + "${parts.last().toLong() + 3600}").joinToString(".")}").second)
+        assertEquals(404, nodeAsks("lines/${(parts.dropLast(1) + "1000").joinToString(".")}").first)
+        assertEquals(404, nodeAsks("lines/nadie").first)
+
+        val device = c.agent.post("$phones/phone/device").ok(201)
+        assertContains(nodeAsks("lines/${device.text("username")}").second, device.text("password"))
+        val renewed = c.agent.post("$phones/phone/device").ok(201)
+        assertEquals(404, nodeAsks("lines/${device.text("username")}").first)
+        c.admin.post("/api/v1/members/${c.people[0].second}/suspension", mapOf("version" to member(c.admin, c.people[0].second)["version"].longValue())).ok()
+        assertEquals(404, nodeAsks("lines/${renewed.text("username")}").first)
+    }
+
+    // ---- salida ----
+    @Test fun `an outbound call is dialed, controlled and finished through the node`() {
+        val c = Center()
+        c.outbound(1, "recorded" to true)
+        val line = c.connect()
+        c.agent.available()
+        val (id, customer) = c.start()
+        assertContains(FakeNode.order("originate", "$customer"), "origination_caller_id_number=${c.own}")
+        FakeNode.order("uuid_broadcast $line")
+        FakeNode.event("CHANNEL_PROGRESS", customer, "Call-Direction" to "outbound")
+        eventually("el timbre") { c.agent.sync()["voice"].takeIf { it.text("state") == "RINGING" } }
+        c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to true)).ok(409) // todavía no contesta
+        answer(customer)
+        FakeNode.order("uuid_bridge $line $customer")
+        val file = FakeNode.order("uuid_record $customer start").substringAfter("/recordings/")
+        eventually("la conversación") { c.agent.sync()["voice"].takeIf { it["connected"].booleanValue() && it["recording"].booleanValue() } }
+
+        assertTrue(c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to true)).ok()["voice"]["held"].booleanValue())
+        FakeNode.order("uuid_transfer $customer 'answer:,endless_playback")
+        c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to false)).ok()
+        c.agent.post("$cc/desk/calls/$id/digits", mapOf("digits" to "12#")).ok()
+        FakeNode.order("uuid_send_dtmf $customer 12#")
+        c.agent.post("$cc/desk/calls/$id/digits", mapOf("digits" to "1 aleg\n\napi")).ok(400)
+        assertFalse(c.agent.put("$cc/desk/calls/$id/recording", mapOf("paused" to true)).ok()["voice"]["recording"].booleanValue())
+        FakeNode.order("uuid_record $customer mask")
+
+        // Cuelga el cliente.
+        hangup(customer)
+        assertEquals("TALKED", c.agent.until("WRAP_UP")["voice"].text("outcome"))
+        recording(c, id, customer, file)
+        val attempt = c.attempts().single()
+        assertEquals("Principal", attempt.text("trunkName"))
+        assertFalse(attempt["attempt"]["answeredAt"].isNull)
+    }
+
+    private fun recording(c: Center, id: String, channel: UUID, file: String) {
+        Files.createDirectories(recordings.resolve(file).parent)
+        Files.write(recordings.resolve(file), byteArrayOf(1, 2, 3))
+        FakeNode.event("RECORD_STOP", channel, "Record-File-Path" to "/recordings/$file", "variable_record_seconds" to "12")
+        val made = eventually("la grabación") { c.admin.get("$cc/interactions/$id").ok()["recordings"].toList().singleOrNull()?.takeIf { it["available"].booleanValue() } }
+        assertEquals(12, made["seconds"].intValue())
+        val path = "$cc/interactions/$id/recordings/${made.text("id")}"
+        fun listen(who: Person) = http.get().uri(path).header("Authorization", "Bearer ${FakeManagement.token(who)}").exchange().expectBody(ByteArray::class.java).returnResult()
+        assertEquals(listOf<Byte>(1, 2, 3), listen(c.admin).responseBody?.toList())
+        assertEquals(403, listen(c.agent).status.value())
+        assertContains(actions(c.admin), "recording.listened")
+    }
+
+    @Test fun `a broken carrier moves the call to the next one, a busy customer does not`() {
+        val c = Center()
+        c.outbound(2)
+        c.connect()
+        c.agent.available()
+        val (id, one) = c.start()
+        hangup(one, "NORMAL_TEMPORARY_FAILURE", 503)
+        val two = channel(c.second)
+        assertNotEquals(one, two)
+        assertEquals("ON_CALL", c.agent.sync().text("state")) // para quien llama es la misma llamada
+        hangup(two, "USER_BUSY", 486)
+        assertEquals("BUSY", c.agent.until("WRAP_UP")["voice"].text("outcome"))
+        assertEquals(listOf("BUSY", "NO_LINES"), c.attempts().map { it.text("outcome") })
+        assertEquals(1, c.admin.get("$phones/attempts?failures=true").ok().size())
+
+        // La principal deja de responder: la siguiente llamada ni la intenta.
+        FakeNode.gateways["${c.first}.1"] = false
+        eventually("la troncal caída") { c.admin.get("$phones/overview").ok()["trunks"].toList().first { it.text("trunkId") == c.first }["health"].takeIf { it.size() == 1 && !it[0]["up"].booleanValue() } }
+        FakeNode.orders.clear()
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+        val next = c.agent.offered()
+        c.agent.post("$cc/desk/calls/$next/start").ok()
+        val customer = channel(c.second)
+        assertTrue(FakeNode.orders.none { c.first in it })
+        c.agent.post("$cc/desk/calls/$next/end").ok()
+        FakeNode.order("uuid_kill $customer")
+    }
+
+    @Test fun `without a line or a route the call goes on with an external phone`() {
+        val c = Center()
+        c.outbound()
+        c.agent.available()
+        val id = c.agent.offered()
+        val desk = c.agent.post("$cc/desk/calls/$id/start").ok()
+        assertEquals("ON_CALL", desk.text("state"))
+        assertTrue(desk["voice"].isNull && desk["work"]["interaction"]["node"].isNull)
+        assertTrue(c.attempts().isEmpty())
+    }
+
+    // ---- entrada ----
+    @Test fun `an incoming call waits, is attended and can be passed to another campaign`() {
+        val c = Center()
+        c.answersOn(c.inbound())
+        val other = c.inbound("OTR")
+        val line = c.connect()
+        val customer = arrive(c.own.drop(1))
+        FakeNode.order("uuid_transfer $customer 'answer:,endless_playback")
+        c.agent.available()
+        val id = c.agent.offered()
+        assertEquals("+593991112222", c.agent.sync()["work"]["interaction"].text("phone"))
+        assertEquals("ON_CALL", c.agent.post("$cc/desk/calls/$id/start").ok().text("state"))
+        FakeNode.order("uuid_bridge $line $customer")
+
+        assertEquals("WRAP_UP", c.agent.post("$cc/desk/calls/$id/transfer", mapOf("campaignId" to other)).ok().text("state"))
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+        val again = c.agent.offered()
+        assertNotEquals(id, again)
+        hangup(customer, "ORIGINATOR_CANCEL") // se cansó de esperar
+        c.agent.until("AVAILABLE")
+        assertEquals("ABANDONED", c.admin.get("$cc/interactions/$again").ok()["view"]["interaction"].text("status"))
+    }
+
+    @Test fun `calls from strangers or to unknown numbers are refused`() {
+        val c = Center()
+        c.answersOn(c.inbound())
+        for (channel in listOf(arrive(c.own, ip = "198.51.100.9"), arrive("+593200000000"), arrive("x"))) FakeNode.order("uuid_kill $channel NORMAL_TEMPORARY_FAILURE")
+        FakeNode.order("uuid_transfer ${arrive(c.own, from = "anonymous", ip = "203.0.113.20")}") // el respaldo del mismo carrier
+    }
+
+    // ---- marcador ----
+    @Test fun `the dialer calls by itself and gives the call to whoever is free`() {
+        val c = Center()
+        c.outbound(2, "strategy" to "POWER", "linesPerAgent" to 2)
+        val line = c.connect()
+        c.agent.available()
+        c.agent.sync()
+        val channels = eventually("dos llamadas") { FakeNode.orders.filter { "gateway/${c.first}." in it }.takeIf { it.size == 2 } }.map { UUID.fromString(it.substringAfter("origination_uuid=").substringBefore(',')) }
+        answer(channels[0])
+        FakeNode.order("uuid_bridge $line ${channels[0]}")
+        assertEquals("ON_CALL", c.agent.sync().text("state"))
+        // La segunda persona contesta y no hay nadie: se cuelga a los dos segundos y cuenta como abandonada.
+        answer(channels[1])
+        FakeNode.order("uuid_kill ${channels[1]}")
+        hangup(channels[1])
+        eventually("el abandono") { c.admin.get("$cc/interactions").ok().toList().map { it["interaction"].text("status") }.takeIf { "ABANDONED" in it } }
+    }
+
+    // ---- supervisión ----
+    @Test fun `only an authorized supervisor listens to a live call, and it is recorded in the audit`() {
+        val c = Center()
+        c.outbound()
+        c.connect()
+        c.agent.available()
+        val (id, customer) = c.start()
+        answer(customer)
+        eventually("la conversación") { c.agent.sync()["voice"].takeIf { it["connected"].booleanValue() } }
+        val (boss, bossId) = join(c.admin, role(c.admin, "Supervisión", "contact.supervise", "calls.monitor"), "supervisora")
+        val path = "$cc/interactions/$id/monitor"
+        boss.post(path, mapOf("mode" to "LISTEN")).ok(409) // sin teléfono
+        val line = line(c.admin, boss, bossId)
+        boss.post(path, mapOf("mode" to "WHISPER")).ok(204)
+        FakeNode.order("uuid_transfer $line 'set:eavesdrop_whisper_bleg=true,eavesdrop:$customer")
+        boss.delete("$cc/monitor").ok(204)
+        FakeNode.order("uuid_transfer $line park: inline")
+        c.agent.post(path, mapOf("mode" to "LISTEN")).ok(403)
+        assertContains(actions(c.admin), "interaction.monitored")
+    }
+
+    // ---- fallos del nodo ----
+    @Test fun `when the agent loses the phone the customer is not left alone`() {
+        val c = Center()
+        c.outbound()
+        val line = c.connect()
+        c.agent.available()
+        val (_, customer) = c.start()
+        answer(customer)
+        FakeNode.order("uuid_bridge $line $customer")
+        hangup(line, "NETWORK_OUT_OF_ORDER")
+        FakeNode.order("uuid_kill $customer")
+        FakeNode.drop()
+        eventually("la reconexión") { FakeNode.orders.clear(); Thread.sleep(300); c.admin.get("$phones/overview").ok()["nodes"][0]["up"].booleanValue().takeIf { it } }
+        hangup(customer)
+        c.agent.until("WRAP_UP")
+    }
+
+    @Test fun `a trunk is tested on its own, without hiding the failure behind another`() {
+        val c = Center()
+        eventually("el nodo conectado") { c.agent.get("$phones/phone").ok()["available"].booleanValue().takeIf { it } }
+        assertTrue(c.admin.post("$phones/trunks/${c.first}/test", mapOf("phone" to "0991234567")).ok(201)["test"].booleanValue())
+        hangup(channel(c.first), "NORMAL_TEMPORARY_FAILURE", 503)
+        val attempt = eventually("el fallo") { c.attempts().single().takeIf { !it["outcome"].isNull } }
+        assertEquals(listOf("NO_LINES", "503"), listOf(attempt.text("outcome"), attempt["attempt"]["sipStatus"].toString()))
+    }
+
+    companion object {
+        private const val NODE_KEY = "clave-del-nodo"
+        private val serial = AtomicInteger(2_100_000 + (System.nanoTime() % 500_000).toInt())
+        private val recordings = Files.createTempDirectory("grabaciones")
+
+        @JvmStatic @DynamicPropertySource
+        fun telephony(registry: DynamicPropertyRegistry) {
+            registry.add("cx.telephony.nodes") { "voz-1|127.0.0.1|${FakeNode.port}|wss://voz.example/verto|voz.example:5080" }
+            registry.add("cx.telephony.esl-password") { FakeNode.PASSWORD }
+            registry.add("cx.telephony.node-key") { NODE_KEY }
+            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.recordings-dir") { recordings.toString() }
+            registry.add("cx.telephony.dialer-interval") { "300ms" }
+        }
+    }
+}

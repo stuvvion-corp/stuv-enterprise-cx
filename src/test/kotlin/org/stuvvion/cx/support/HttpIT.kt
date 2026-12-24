@@ -14,8 +14,8 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. */
-@SpringBootTest
+/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo la de telefonía cambia sus tareas periódicas. */
+@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h"])
 abstract class HttpIT {
     @Autowired lateinit var context: ApplicationContext
 

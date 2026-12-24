@@ -25,6 +25,7 @@ import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.normalizedPhone
 import org.stuvvion.cx.shared.domain.staleVersion
+import org.stuvvion.cx.telecom.api.Telephony
 
 /** Qué pasó con cada cliente del segmento. [already] = ya estaban en la base. */
 data class LoadResult(val added: Long, val already: Long, val withoutPhone: Long, val withoutConsent: Long)
@@ -32,7 +33,7 @@ data class LoadResult(val added: Long, val already: Long, val withoutPhone: Long
 /** Campañas de contacto: a quién se llama, quién lo hace, cuándo y cómo se registra. Las de captación de leads son de Growth. */
 class ContactCampaignService(
     private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val desk: DeskRepository, private val customers: Customers,
-    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val clock: Clock,
+    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val telephony: Telephony, private val clock: Clock,
 ) {
     suspend fun all(caller: Caller): List<CampaignView> = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor -> campaigns.all(caller.tenantId, institutions.scope(caller, actor)) }
 
@@ -106,7 +107,7 @@ class ContactCampaignService(
         campaigns.contacts(caller.tenantId, visible(caller, actor, id).id, status, after, limit.coerceIn(1, 200))
     }
 
-    /** Pone una llamada entrante en la cola de la campaña. Hoy la registra una persona; con la telefonía propia lo hará la central. */
+    /** Pone una llamada entrante en la cola de la campaña. Para las que atiende un teléfono externo; las de la central entran solas. */
     suspend fun enqueue(caller: Caller, id: UUID, phone: String, customerId: UUID?): InteractionView = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val campaign = visible(caller, actor, id)
         if (campaign.plan.direction != Direction.INBOUND || campaign.status != CampaignStatus.ACTIVE) throw ConflictException("Solo una campaña de entrada activa recibe llamadas.")
@@ -130,7 +131,9 @@ class ContactCampaignService(
     /** Sin esto, quien atiende no podría recibir o cerrar una llamada. */
     private suspend fun requireReady(caller: Caller, campaign: Campaign) {
         val plan = campaign.plan
-        if (plan.direction == Direction.OUTBOUND && plan.strategy.needsTelephony) throw ConflictException("Esa forma de marcar necesita la telefonía propia, que todavía no está disponible. Usa vista previa o progresiva.")
+        if (plan.direction == Direction.OUTBOUND && plan.strategy.needsTelephony && !telephony.hasRoute(caller.tenantId, campaign.id)) {
+            throw ConflictException("Esa forma de marcar necesita la telefonía propia. Configura antes una ruta de salida o usa vista previa o progresiva.")
+        }
         val queue = catalog.queues(caller.tenantId).first { it.id == plan.queueId }.plan
         if (!queue.active || queue.agentIds.isEmpty()) throw ConflictException("La cola de la campaña debe estar activa y tener al menos una persona.")
         if (catalog.dispositions(caller.tenantId).none { it.id in plan.dispositionIds && it.plan.active }) throw ConflictException("La campaña necesita al menos una tipificación activa.")

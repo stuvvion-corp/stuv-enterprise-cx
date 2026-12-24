@@ -137,6 +137,8 @@ class OrganizationService(private val repository: OrganizationRepository, privat
         }
     }
 
+    override suspend fun sees(tenantId: UUID, memberId: UUID, institutionId: UUID?) = directory.permissionsOf(tenantId, memberId)?.let { scopeOf(tenantId, memberId, it).sees(institutionId) } ?: false
+
     private suspend fun scopeOf(tenantId: UUID, memberId: UUID, permissions: Set<Permission>) =
         if (Permission.INSTITUTIONS_ALL in permissions) InstitutionScope(true, emptySet()) else InstitutionScope(false, repository.institutionsOf(tenantId, memberId))
 

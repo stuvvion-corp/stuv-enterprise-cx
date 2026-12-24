@@ -28,7 +28,11 @@ enum class Permission(val code: String, val description: String) {
     EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron"),
     CONTACT_AGENT("contact.agent", "Atender y hacer llamadas en el Contact Center"),
     CONTACT_SUPERVISE("contact.supervise", "Supervisar agentes, colas e interacciones, y evaluar su calidad"),
-    CONTACT_MANAGE("contact.manage", "Configurar colas, tipificaciones, formularios y campañas de contacto");
+    CONTACT_MANAGE("contact.manage", "Configurar colas, tipificaciones, formularios y campañas de contacto"),
+    TELEPHONY_READ("telephony.read", "Ver carriers, troncales, números, rutas y el estado de la telefonía"),
+    TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
+    CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
+    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -42,6 +46,8 @@ data class Actor(val memberId: UUID, val email: String, val displayName: String,
 /** Puerta de toda operación: abre la transacción del tenant, comprueba a la persona y su permiso y ejecuta. */
 interface AccessGate {
     suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T
+    /** Basta con uno de [permissions]. */
+    suspend fun <T> allowAny(caller: Caller, permissions: Set<Permission>, action: suspend (Actor) -> T): T
 }
 
 enum class Membership { NONE, INVITED, ACTIVE, SUSPENDED }

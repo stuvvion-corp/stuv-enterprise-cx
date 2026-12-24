@@ -39,18 +39,20 @@ class AccessService(
 
     override suspend fun canLead(tenantId: UUID, memberId: UUID) = permissionsOf(tenantId, memberId) != null
 
-    override suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T {
+    override suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T = allowAny(caller, setOf(permission), action)
+
+    override suspend fun <T> allowAny(caller: Caller, permissions: Set<Permission>, action: suspend (Actor) -> T): T {
         var actor: Actor? = null
         try {
             return tx.inTenant(caller.tenantId) {
                 val current = standing(caller).actor ?: throw ForbiddenOperationException("No tienes acceso activo a este espacio.")
                 actor = current
-                if (permission !in current.permissions) throw ForbiddenOperationException("Te falta el permiso «${permission.description}».")
+                if (permissions.none { it in current.permissions }) throw ForbiddenOperationException("Te falta el permiso «${permissions.first().description}».")
                 action(current)
             }
         } catch (e: ForbiddenOperationException) {
             // La transacción ya se deshizo: el rechazo se registra en otra.
-            actor?.let { tx.inTenant(caller.tenantId) { audit.record(it.entry(caller, "access.denied", "permission", permission.code, outcome = AuditOutcome.DENIED)) } }
+            actor?.let { tx.inTenant(caller.tenantId) { audit.record(it.entry(caller, "access.denied", "permission", permissions.first().code, outcome = AuditOutcome.DENIED)) } }
             throw e
         }
     }

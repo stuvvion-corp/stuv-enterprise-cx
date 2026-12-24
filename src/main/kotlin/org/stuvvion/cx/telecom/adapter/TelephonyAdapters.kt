@@ -1,0 +1,180 @@
+package org.stuvvion.cx.telecom.adapter
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.context.SmartLifecycle
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.stereotype.Component
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.telecom.application.PhoneService
+import org.stuvvion.cx.telecom.application.RecordingRetention
+import org.stuvvion.cx.telecom.application.RecordingStore
+import org.stuvvion.cx.telecom.application.SecretBox
+import org.stuvvion.cx.telecom.application.SwitchEvents
+import org.stuvvion.cx.telecom.application.TelecomConfigService
+import org.stuvvion.cx.telecom.application.gatewayName
+import org.stuvvion.cx.telecom.domain.CarrierPlan
+import org.stuvvion.cx.telecom.domain.ConfigKind
+import org.stuvvion.cx.telecom.domain.NumberPlan
+import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.TrunkPlan
+
+/** AES-256-GCM. [key] son 32 bytes en Base64; vacía = no se puede guardar ni leer nada. */
+class AesSecretBox(key: String) : SecretBox {
+    private val bytes = key.takeIf { it.isNotBlank() }?.let { Base64.getDecoder().decode(it.trim()) }?.also { require(it.size == 32) { "CX_TELEPHONY_KEY debe tener 32 bytes en Base64" } }
+    override val ready = bytes != null
+    private val random = SecureRandom()
+    /** Una clave para cifrar y otra para firmar, las dos derivadas de la del servidor. */
+    private val sealing by lazy { SecretKeySpec(mac(bytes!!, "seal"), "AES") }
+    private val signing by lazy { mac(bytes!!, "sign") }
+
+    override fun seal(text: String, owner: UUID): ByteArray {
+        val nonce = ByteArray(12).also(random::nextBytes)
+        return nonce + cipher(Cipher.ENCRYPT_MODE, nonce, owner).doFinal(text.encodeToByteArray())
+    }
+
+    override fun open(sealed: ByteArray, owner: UUID): String = cipher(Cipher.DECRYPT_MODE, sealed.copyOf(12), owner).doFinal(sealed, 12, sealed.size - 12).decodeToString()
+
+    override fun sign(text: String): String = Base64.getUrlEncoder().withoutPadding().encodeToString(mac(signing, text))
+
+    /** [owner] va autenticado: una contraseña copiada a otra fila no se abre. */
+    private fun cipher(mode: Int, nonce: ByteArray, owner: UUID) = Cipher.getInstance("AES/GCM/NoPadding").apply {
+        init(mode, sealing, GCMParameterSpec(128, nonce))
+        updateAAD(owner.toString().encodeToByteArray())
+    }
+    private fun mac(key: ByteArray, text: String) = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(text.encodeToByteArray())
+}
+
+/** Carpeta compartida con el nodo de voz. Vacía = no hay grabaciones que leer. */
+class DiskRecordingStore(directory: String) : RecordingStore {
+    private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
+    override fun find(file: String): Path? = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
+    override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
+}
+
+/** Mantiene la conexión con la central y las tareas periódicas. */
+@Component
+class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEvents, private val retention: RecordingRetention) : SmartLifecycle {
+    private val log = LoggerFactory.getLogger(javaClass)
+    @Volatile private var running = false
+    override fun start() { running = true; switch.start(events::handle) }
+    override fun stop() { running = false; switch.stop() }
+    override fun isRunning() = running
+
+    @Scheduled(fixedDelayString = "\${cx.telephony.sweep-interval}", initialDelayString = "\${cx.telephony.sweep-interval}")
+    suspend fun sweep() = quietly("voice sweep") { events.sweep() }
+
+    @Scheduled(fixedDelayString = "\${cx.telephony.dialer-interval}", initialDelayString = "\${cx.telephony.dialer-interval}")
+    suspend fun dial() = quietly("dialer") { events.pace() }
+
+    @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
+    suspend fun purge() = quietly("recording retention") { retention.run() }
+
+    private suspend fun quietly(task: String, block: suspend () -> Unit) {
+        try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { log.error("{} failed: {}", task, e.javaClass.name) }
+    }
+}
+
+data class SaveCarrierRequest(val plan: CarrierPlan, val version: Long = 0)
+/** `secret` ausente deja la contraseña como está; vacía la quita. */
+data class SaveTrunkRequest(val plan: TrunkPlan, val version: Long = 0, val secret: String? = null) {
+    override fun toString() = "SaveTrunkRequest(plan=$plan, version=$version)"
+}
+data class SaveNumberRequest(val plan: NumberPlan, val version: Long = 0)
+data class SaveRouteRequest(val plan: RoutePlan, val version: Long = 0)
+data class TestCallRequest(val phone: String)
+
+/** Carriers, troncales, números y rutas. Para restaurar una versión anterior se guarda de nuevo su `plan`. */
+@RestController
+@RequestMapping("/api/v1/telephony")
+class TelephonyConfigController(private val config: TelecomConfigService) {
+    @GetMapping("/carriers") suspend fun carriers(caller: Caller) = config.carriers(caller)
+    @PostMapping("/carriers") @ResponseStatus(HttpStatus.CREATED) suspend fun createCarrier(caller: Caller, @RequestBody b: SaveCarrierRequest) = config.saveCarrier(caller, null, b.plan, 0)
+    @PutMapping("/carriers/{id}") suspend fun updateCarrier(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveCarrierRequest) = config.saveCarrier(caller, id, b.plan, b.version)
+
+    @GetMapping("/trunks") suspend fun trunks(caller: Caller) = config.trunks(caller)
+    @PostMapping("/trunks") @ResponseStatus(HttpStatus.CREATED) suspend fun createTrunk(caller: Caller, @RequestBody b: SaveTrunkRequest) = config.saveTrunk(caller, null, b.plan, 0, b.secret)
+    @PutMapping("/trunks/{id}") suspend fun updateTrunk(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveTrunkRequest) = config.saveTrunk(caller, id, b.plan, b.version, b.secret)
+    @PostMapping("/trunks/{id}/test") @ResponseStatus(HttpStatus.CREATED) suspend fun test(caller: Caller, @PathVariable id: UUID, @RequestBody b: TestCallRequest) = config.testTrunk(caller, id, b.phone)
+
+    @GetMapping("/numbers") suspend fun numbers(caller: Caller) = config.numbers(caller)
+    @PostMapping("/numbers") @ResponseStatus(HttpStatus.CREATED) suspend fun createNumber(caller: Caller, @RequestBody b: SaveNumberRequest) = config.saveNumber(caller, null, b.plan, 0)
+    @PutMapping("/numbers/{id}") suspend fun updateNumber(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveNumberRequest) = config.saveNumber(caller, id, b.plan, b.version)
+
+    @GetMapping("/routes") suspend fun routes(caller: Caller) = config.routes(caller)
+    @PostMapping("/routes") @ResponseStatus(HttpStatus.CREATED) suspend fun createRoute(caller: Caller, @RequestBody b: SaveRouteRequest) = config.saveRoute(caller, null, b.plan, 0)
+    @PutMapping("/routes/{id}") suspend fun updateRoute(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveRouteRequest) = config.saveRoute(caller, id, b.plan, b.version)
+
+    @GetMapping("/versions/{kind}/{id}") suspend fun versions(caller: Caller, @PathVariable kind: ConfigKind, @PathVariable id: UUID) = config.versions(caller, kind, id)
+    @GetMapping("/overview") suspend fun overview(caller: Caller, @RequestParam(defaultValue = "7") days: Int) = config.overview(caller, days)
+    @GetMapping("/attempts")
+    suspend fun attempts(caller: Caller, @RequestParam trunkId: UUID?, @RequestParam(defaultValue = "false") failures: Boolean, @RequestParam(defaultValue = "50") limit: Int) = config.attempts(caller, trunkId, failures, limit)
+}
+
+/** El teléfono de quien llama. */
+@RestController
+@RequestMapping("/api/v1/telephony/phone")
+class PhoneController(private val phones: PhoneService) {
+    @GetMapping suspend fun status(caller: Caller) = phones.status(caller)
+    @PostMapping("/ticket") suspend fun ticket(caller: Caller) = phones.ticket(caller)
+    @PostMapping("/device") @ResponseStatus(HttpStatus.CREATED) suspend fun createDevice(caller: Caller) = phones.createDevice(caller)
+    @DeleteMapping @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun disconnect(caller: Caller) = phones.disconnect(caller)
+}
+
+/** Lo que pregunta el nodo de voz (telephony/scripts/cx.lua). Solo por la red privada y con la clave del nodo; Nginx no debe publicar /internal. */
+@RestController
+@RequestMapping("/internal/telephony", produces = [MediaType.APPLICATION_XML_VALUE])
+class NodeController(private val phones: PhoneService, @Value("\${cx.telephony.node-key}") private val key: String) {
+    @GetMapping("/lines/{user}")
+    suspend fun line(@RequestHeader("X-Cx-Node-Key", required = false) given: String?, @PathVariable user: String): ResponseEntity<String> = answer(given) {
+        phones.login(user)?.let { l ->
+            "<params>${param("password", l.password)}${if (l.web) param("jsonrpc-allowed-methods", "verto") else ""}</params>" +
+                "<variables>${variable("cx_tenant", l.tenantId)}${variable("cx_member", l.memberId)}${variable("user_context", "lines")}</variables>"
+        }
+    }
+
+    @GetMapping("/gateways")
+    suspend fun gateways(@RequestHeader("X-Cx-Node-Key", required = false) given: String?): ResponseEntity<String> = answer(given) {
+        phones.gateways().joinToString("") { (trunk, secret) ->
+            val p = trunk.plan
+            val transport = p.transport.name.lowercase()
+            """<gateway name="${gatewayName(trunk)}">""" + param("proxy", "${p.host}:${p.port};transport=$transport") + param("realm", p.domain ?: p.host) + param("from-domain", p.domain ?: p.host) +
+                param("username", p.username ?: "cx") + param("password", secret.orEmpty()) + param("register", p.registers) + param("register-transport", transport) +
+                param("caller-id-in-from", true) + param("ping", 15) + param("ping-max", 2) + param("ping-min", 1) + param("retry-seconds", 30) + "</gateway>"
+        }
+    }
+
+    private suspend fun answer(given: String?, body: suspend () -> String?): ResponseEntity<String> {
+        if (key.isBlank() || given == null || !MessageDigest.isEqual(key.encodeToByteArray(), given.encodeToByteArray())) return ResponseEntity.status(HttpStatus.FORBIDDEN).build()
+        return body()?.let { ResponseEntity.ok("<cx>$it</cx>") } ?: ResponseEntity.notFound().build()
+    }
+
+    private fun param(name: String, value: Any) = """<param name="$name" value="${escaped(value)}"/>"""
+    private fun variable(name: String, value: Any) = """<variable name="$name" value="${escaped(value)}"/>"""
+    private fun escaped(value: Any) = value.toString().replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}

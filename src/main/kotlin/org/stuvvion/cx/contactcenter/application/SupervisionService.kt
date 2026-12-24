@@ -1,5 +1,6 @@
 package org.stuvvion.cx.contactcenter.application
 
+import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -19,6 +20,10 @@ import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.requiredText
+import org.stuvvion.cx.telecom.api.MonitorMode
+import org.stuvvion.cx.telecom.api.RecordingView
+import org.stuvvion.cx.telecom.api.Telephony
+import org.stuvvion.cx.telecom.api.VoiceView
 
 enum class AlertKind { PAUSE_TOO_LONG, WAITING_TOO_LONG, SERVICE_LEVEL_LOW, NOBODY_AVAILABLE }
 data class Alert(val kind: AlertKind, val about: String)
@@ -27,11 +32,12 @@ data class Alert(val kind: AlertKind, val about: String)
 data class Live(val now: Instant, val agents: List<LiveAgent>, val queues: List<LiveQueue>, val alerts: List<Alert>)
 
 /** [form] es el formulario tal como era cuando se respondió. */
-data class InteractionDetail(val view: InteractionView, val form: Any?, val review: Review?)
+data class InteractionDetail(val view: InteractionView, val form: Any?, val review: Review?, val voice: VoiceView?, val recordings: List<RecordingView>)
 
 class SupervisionService(
     private val supervision: SupervisionRepository, private val desk: DeskRepository, private val service: DeskService, private val catalog: CatalogRepository, private val customers: Customers,
-    private val region: RegionalPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val clock: Clock,
+    private val region: RegionalPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal,
+    private val telephony: Telephony, private val clock: Clock,
 ) {
     suspend fun live(caller: Caller): Live = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val now = clock.instant()
@@ -77,6 +83,7 @@ class SupervisionService(
 
     /** Quien esperaba colgó. */
     suspend fun abandon(caller: Caller, id: UUID): InteractionView = onWaiting(caller, id) { actor, view ->
+        if (view.interaction.node != null) telephony.hangup(caller.tenantId, id)
         desk.update(caller.tenantId, view.interaction.copy(status = InteractionStatus.ABANDONED, closedAt = clock.instant(), endReason = "Colgó antes de que le atendieran"))
         journal.record(caller, actor, "interaction.abandoned", "interaction", id)
     }
@@ -94,6 +101,30 @@ class SupervisionService(
         detail(caller, visible(caller, actor, id))
     }
 
+    // ---- la voz ----
+    /** Entra en una llamada en curso. Termina con ella: la siguiente puede ser de una institución que quien supervisa no ve. */
+    suspend fun monitor(caller: Caller, id: UUID, mode: MonitorMode) = gate.allow(caller, Permission.CALLS_MONITOR) { actor ->
+        val i = visible(caller, actor, id).interaction
+        if (i.status != InteractionStatus.ACTIVE || i.node == null) throw ConflictException("Esa llamada no está en curso por la central.")
+        if (i.agentId == actor.memberId) throw ConflictException("Ya estás en esa llamada.")
+        // Quien está atendiendo tiene la línea ocupada con su propio cliente.
+        if (desk.lockWorkOf(caller.tenantId, actor.memberId) != null) throw ConflictException("Termina primero lo que tienes en curso.")
+        telephony.monitor(caller.tenantId, actor.memberId, id, mode)
+        journal.record(caller, actor, "interaction.monitored", "interaction", id, after = mapOf("mode" to mode))
+    }
+
+    suspend fun stopMonitoring(caller: Caller) = gate.allow(caller, Permission.CALLS_MONITOR) { actor ->
+        if (desk.lockWorkOf(caller.tenantId, actor.memberId) == null) telephony.stopMonitoring(caller.tenantId, actor.memberId)
+    }
+
+    /** Cada escucha de una grabación queda auditada. */
+    suspend fun recording(caller: Caller, id: UUID, recordingId: UUID): Path = gate.allow(caller, Permission.RECORDINGS_LISTEN) { actor ->
+        visible(caller, actor, id)
+        val file = telephony.recordingFile(caller.tenantId, id, recordingId) ?: throw NotFoundException("Esa grabación no está disponible.")
+        journal.record(caller, actor, "recording.listened", "interaction", id, after = mapOf("recordingId" to recordingId))
+        file
+    }
+
     // ---- interno ----
     private suspend fun onWaiting(caller: Caller, id: UUID, step: suspend (Actor, InteractionView) -> Unit): InteractionView = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         visible(caller, actor, id)
@@ -109,7 +140,7 @@ class SupervisionService(
     private suspend fun detail(caller: Caller, view: InteractionView): InteractionDetail {
         val i = view.interaction
         val form = i.formId?.let { formId -> catalog.versions(caller.tenantId, ConfigKind.FORM, formId).find { it.version == i.formVersion }?.plan }
-        return InteractionDetail(view, form, supervision.review(caller.tenantId, i.id))
+        return InteractionDetail(view, form, supervision.review(caller.tenantId, i.id), telephony.voice(caller.tenantId, i.id), telephony.recordings(caller.tenantId, i.id))
     }
 
     private fun alerts(agents: List<LiveAgent>, queues: List<LiveQueue>, now: Instant): List<Alert> = buildList {

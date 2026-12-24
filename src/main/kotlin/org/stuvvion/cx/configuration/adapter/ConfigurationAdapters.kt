@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.configuration.api.RecordingPolicy
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.configuration.api.ScoringPolicy
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
@@ -39,7 +40,7 @@ import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy {
+class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy {
     override suspend fun current(tenantId: UUID): List<SettingVersion> = db.sql(
         "SELECT DISTINCT ON (key) * FROM setting_version WHERE tenant_id = :tenant ORDER BY key, version DESC",
     ).bind("tenant", tenantId).map { r -> r.toVersion() }.flow().toList()
@@ -62,6 +63,8 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
     override suspend fun leadScoring(): Map<String, Int> = texts(SettingKey.LEAD_SCORING).associate { it.substringBefore('=') to it.substringAfter('=').toInt() }
 
     override suspend fun timezone(): String = value(SettingKey.TIMEZONE) as String
+
+    override suspend fun recordingDays(): Int = value(SettingKey.RECORDING_DAYS) as Int
 
     private suspend fun texts(key: SettingKey): List<String> = (value(key) as? List<*>).orEmpty().filterIsInstance<String>()
 

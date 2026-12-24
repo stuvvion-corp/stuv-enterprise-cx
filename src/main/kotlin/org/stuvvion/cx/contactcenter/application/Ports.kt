@@ -11,6 +11,7 @@ import org.stuvvion.cx.contactcenter.domain.ConfigVersion
 import org.stuvvion.cx.contactcenter.domain.Configured
 import org.stuvvion.cx.contactcenter.domain.ContactStatus
 import org.stuvvion.cx.contactcenter.domain.Direction
+import org.stuvvion.cx.contactcenter.domain.DialStats
 import org.stuvvion.cx.contactcenter.domain.DispositionPlan
 import org.stuvvion.cx.contactcenter.domain.DispositionResult
 import org.stuvvion.cx.contactcenter.domain.FormPlan
@@ -51,6 +52,8 @@ data class ContactView(val contact: CampaignContact, val customerName: String, v
 interface ContactCampaignRepository {
     suspend fun all(tenantId: UUID, scope: InstitutionScope): List<CampaignView>
     suspend fun find(tenantId: UUID, id: UUID): Campaign?
+    /** Las activas que marcan solas, por prioridad. */
+    suspend fun dialers(tenantId: UUID): List<Campaign>
     suspend fun insert(tenantId: UUID, campaign: Campaign)
     suspend fun update(tenantId: UUID, campaign: Campaign): Boolean
     /** Campañas activas que atiende quien pertenece a su cola y tiene sus habilidades. */
@@ -85,8 +88,15 @@ interface DeskRepository {
     suspend fun insert(tenantId: UUID, interaction: Interaction)
     suspend fun update(tenantId: UUID, interaction: Interaction)
 
-    /** Siguiente llamada en espera para esta persona. La toma una sola persona. */
-    suspend fun nextWaiting(tenantId: UUID, agent: Agent, scope: InstitutionScope): Interaction?
+    /** Siguiente llamada en espera para esta persona. La toma una sola persona. Las que pasan por la central solo las recibe quien tiene su línea en el mismo [node]. */
+    suspend fun nextWaiting(tenantId: UUID, agent: Agent, scope: InstitutionScope, node: String?): Interaction?
+    /** false = otra réplica está marcando ahora para este espacio. */
+    suspend fun lockDialer(tenantId: UUID): Boolean
+    /** Las que el sistema está marcando en una campaña. */
+    suspend fun dialing(tenantId: UUID, campaignId: UUID): Int
+    suspend fun dialStats(tenantId: UUID, campaignId: UUID, since: Instant): DialStats
+    /** Disponibles de la cola, de quien lleva más tiempo esperando a quien menos. */
+    suspend fun available(tenantId: UUID, queueId: UUID, seenAfter: Instant): List<UUID>
     /** Compromiso más antiguo que toca cumplir ahora en alguna de [campaigns]. */
     suspend fun nextPromise(tenantId: UUID, memberId: UUID, campaigns: Set<UUID>, now: Instant): CampaignContact?
     /** Siguiente contacto de la base que toca llamar ahora, por prioridad. */
@@ -103,8 +113,10 @@ interface DeskRepository {
 /** Tiempos en segundos; null = todavía no hay nada que promediar. */
 data class AgentDay(val closed: Long, val successes: Long, val averageTalk: Long?, val averageWrapUp: Long?)
 
+/** [onSwitch] = su llamada pasa por la central, así que se puede escuchar. */
 data class LiveAgent(
     val memberId: UUID, val name: String, val state: AgentState, val pauseName: String?, val pauseMaxMinutes: Int?, val since: Instant, val interactionId: UUID?, val campaignName: String?, val customerName: String?,
+    val onSwitch: Boolean,
 )
 /** Lo de hoy, salvo [waiting] y [oldest], que son de este momento. [inTime] = atendidas dentro del nivel de servicio. */
 data class LiveQueue(val queueId: UUID, val name: String, val slaSeconds: Int, val slaTarget: Int, val waiting: Long, val oldest: Instant?, val answered: Long, val inTime: Long, val abandoned: Long)

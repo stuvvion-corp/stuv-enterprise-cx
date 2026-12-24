@@ -1,0 +1,155 @@
+package org.stuvvion.cx.telecom.adapter
+
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.r2dbc.core.await
+import org.springframework.r2dbc.core.awaitRowsUpdated
+import org.springframework.r2dbc.core.awaitSingleOrNull
+import org.springframework.r2dbc.core.flow
+import org.springframework.stereotype.Repository
+import org.stuvvion.cx.shared.adapter.bindOrNull
+import org.stuvvion.cx.shared.adapter.bool
+import org.stuvvion.cx.shared.adapter.instant
+import org.stuvvion.cx.shared.adapter.int
+import org.stuvvion.cx.shared.adapter.jsonOrNull
+import org.stuvvion.cx.shared.adapter.long
+import org.stuvvion.cx.shared.adapter.text
+import org.stuvvion.cx.shared.adapter.textOrNull
+import org.stuvvion.cx.shared.adapter.texts
+import org.stuvvion.cx.shared.adapter.toJson
+import org.stuvvion.cx.shared.adapter.utc
+import org.stuvvion.cx.shared.adapter.uuid
+import org.stuvvion.cx.shared.adapter.uuidOrNull
+import org.stuvvion.cx.shared.adapter.uuids
+import org.stuvvion.cx.telecom.application.TelecomConfigRepository
+import org.stuvvion.cx.telecom.application.VoiceDirectory
+import org.stuvvion.cx.telecom.application.VoiceWork
+import org.stuvvion.cx.telecom.domain.CarrierPlan
+import org.stuvvion.cx.telecom.domain.ConfigKind
+import org.stuvvion.cx.telecom.domain.ConfigVersion
+import org.stuvvion.cx.telecom.domain.Configured
+import org.stuvvion.cx.telecom.domain.NumberFormat
+import org.stuvvion.cx.telecom.domain.NumberPlan
+import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.Transport
+import org.stuvvion.cx.telecom.domain.TrunkPlan
+import tools.jackson.databind.json.JsonMapper
+
+@Repository
+class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : TelecomConfigRepository {
+    // ---- carriers ----
+    override suspend fun carriers(tenantId: UUID): List<Configured<CarrierPlan>> = db.sql("SELECT * FROM telecom_carrier WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId)
+        .map { r -> Configured(r.uuid("id"), CarrierPlan(r.text("name"), r.textOrNull("notes"), r.bool("active")), r.long("version")) }.flow().toList()
+
+    override suspend fun insertCarrier(tenantId: UUID, carrier: Configured<CarrierPlan>) =
+        db.sql("INSERT INTO telecom_carrier (id, tenant_id, name, notes, active) VALUES (:id, :tenant, :name, :notes, :active)").bind("id", carrier.id).bind("tenant", tenantId).bindCarrier(carrier.plan).await()
+
+    override suspend fun updateCarrier(tenantId: UUID, carrier: Configured<CarrierPlan>): Boolean =
+        db.sql("UPDATE telecom_carrier SET name = :name, notes = :notes, active = :active, $VERSIONED").bindCarrier(carrier.plan).bindVersion(tenantId, carrier)
+
+    private fun DatabaseClient.GenericExecuteSpec.bindCarrier(p: CarrierPlan) = bind("name", p.name).bindOrNull("notes", p.notes).bind("active", p.active)
+
+    // ---- troncales ----
+    override suspend fun trunks(tenantId: UUID): List<Configured<TrunkPlan>> = db.sql("SELECT * FROM telecom_trunk WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId).map { r ->
+        val plan = TrunkPlan(
+            r.uuid("carrier_id"), r.text("name"), r.text("host"), r.int("port"), Transport.valueOf(r.text("transport")), r.textOrNull("domain"), r.textOrNull("username"), r.bool("registers"),
+            r.texts("source_ips").toSet(), NumberFormat.valueOf(r.text("number_format")), r.textOrNull("prefix"), r.int("max_calls"), r.bool("active"),
+        )
+        Configured(r.uuid("id"), plan, r.long("version"))
+    }.flow().toList()
+
+    override suspend fun insertTrunk(tenantId: UUID, trunk: Configured<TrunkPlan>) = db.sql(
+        """INSERT INTO telecom_trunk (id, tenant_id, carrier_id, name, host, port, transport, domain, username, registers, source_ips, number_format, prefix, max_calls, active)
+           VALUES (:id, :tenant, :carrier, :name, :host, :port, :transport, :domain, :username, :registers, :ips, :format, :prefix, :max, :active)""",
+    ).bind("id", trunk.id).bind("tenant", tenantId).bind("carrier", trunk.plan.carrierId).bindTrunk(trunk.plan).await()
+
+    override suspend fun updateTrunk(tenantId: UUID, trunk: Configured<TrunkPlan>): Boolean = db.sql(
+        """UPDATE telecom_trunk SET name = :name, host = :host, port = :port, transport = :transport, domain = :domain, username = :username, registers = :registers, source_ips = :ips,
+           number_format = :format, prefix = :prefix, max_calls = :max, active = :active, $VERSIONED""",
+    ).bindTrunk(trunk.plan).bindVersion(tenantId, trunk)
+
+    private fun DatabaseClient.GenericExecuteSpec.bindTrunk(p: TrunkPlan) = bind("name", p.name).bind("host", p.host).bind("port", p.port).bind("transport", p.transport.name).bindOrNull("domain", p.domain)
+        .bindOrNull("username", p.username).bind("registers", p.registers).bind("ips", p.sourceIps.toTypedArray()).bind("format", p.numberFormat.name).bindOrNull("prefix", p.prefix)
+        .bind("max", p.maxCalls).bind("active", p.active)
+
+    override suspend fun trunkSecrets(tenantId: UUID): Map<UUID, ByteArray> = db.sql("SELECT id, secret FROM telecom_trunk WHERE tenant_id = :tenant AND secret IS NOT NULL").bind("tenant", tenantId)
+        .map { r -> r.uuid("id") to r.get("secret", ByteArray::class.java)!! }.flow().toList().toMap()
+
+    override suspend fun saveTrunkSecret(tenantId: UUID, trunkId: UUID, secret: ByteArray?) =
+        db.sql("UPDATE telecom_trunk SET secret = :secret WHERE tenant_id = :tenant AND id = :id").bindOrNull("secret", secret).bind("tenant", tenantId).bind("id", trunkId).await()
+
+    // ---- números ----
+    override suspend fun numbers(tenantId: UUID): List<Configured<NumberPlan>> = db.sql("SELECT * FROM telecom_number WHERE tenant_id = :tenant ORDER BY active DESC, phone").bind("tenant", tenantId)
+        .map { r -> Configured(r.uuid("id"), NumberPlan(r.text("phone"), r.textOrNull("label"), r.uuid("trunk_id"), r.uuidOrNull("campaign_id"), r.bool("active")), r.long("version")) }.flow().toList()
+
+    override suspend fun insertNumber(tenantId: UUID, number: Configured<NumberPlan>) =
+        db.sql("INSERT INTO telecom_number (id, tenant_id, phone, label, trunk_id, campaign_id, active) VALUES (:id, :tenant, :phone, :label, :trunk, :campaign, :active)")
+            .bind("id", number.id).bind("tenant", tenantId).bind("phone", number.plan.phone).bindNumber(number.plan).await()
+
+    override suspend fun updateNumber(tenantId: UUID, number: Configured<NumberPlan>): Boolean =
+        db.sql("UPDATE telecom_number SET label = :label, trunk_id = :trunk, campaign_id = :campaign, active = :active, $VERSIONED").bindNumber(number.plan).bindVersion(tenantId, number)
+
+    private fun DatabaseClient.GenericExecuteSpec.bindNumber(p: NumberPlan) = bindOrNull("label", p.label).bind("trunk", p.trunkId).bindOrNull("campaign", p.campaignId).bind("active", p.active)
+
+    // ---- rutas ----
+    override suspend fun routes(tenantId: UUID): List<Configured<RoutePlan>> = db.sql(
+        """SELECT r.*, ARRAY(SELECT t.trunk_id FROM telecom_route_trunk t WHERE t.tenant_id = r.tenant_id AND t.route_id = r.id ORDER BY t.position) AS trunk_ids
+           FROM telecom_route r WHERE r.tenant_id = :tenant ORDER BY r.active DESC, r.priority DESC, lower(r.name)""",
+    ).bind("tenant", tenantId).map { r ->
+        Configured(r.uuid("id"), RoutePlan(r.text("name"), r.texts("prefixes").toSet(), r.uuids("trunk_ids"), r.uuid("number_id"), r.uuidOrNull("campaign_id"), r.int("priority"), r.bool("active")), r.long("version"))
+    }.flow().toList()
+
+    override suspend fun insertRoute(tenantId: UUID, route: Configured<RoutePlan>) {
+        db.sql("INSERT INTO telecom_route (id, tenant_id, name, prefixes, number_id, campaign_id, priority, active) VALUES (:id, :tenant, :name, :prefixes, :number, :campaign, :priority, :active)")
+            .bind("id", route.id).bind("tenant", tenantId).bindRoute(route.plan).await()
+        replaceTrunks(tenantId, route)
+    }
+
+    override suspend fun updateRoute(tenantId: UUID, route: Configured<RoutePlan>): Boolean {
+        val saved = db.sql("UPDATE telecom_route SET name = :name, prefixes = :prefixes, number_id = :number, campaign_id = :campaign, priority = :priority, active = :active, $VERSIONED")
+            .bindRoute(route.plan).bindVersion(tenantId, route)
+        if (saved) replaceTrunks(tenantId, route)
+        return saved
+    }
+
+    private fun DatabaseClient.GenericExecuteSpec.bindRoute(p: RoutePlan) = bind("name", p.name).bind("prefixes", p.prefixes.toTypedArray()).bind("number", p.numberId).bindOrNull("campaign", p.campaignId)
+        .bind("priority", p.priority).bind("active", p.active)
+
+    private suspend fun replaceTrunks(tenantId: UUID, route: Configured<RoutePlan>) {
+        db.sql("DELETE FROM telecom_route_trunk WHERE tenant_id = :tenant AND route_id = :route").bind("tenant", tenantId).bind("route", route.id).await()
+        db.sql("INSERT INTO telecom_route_trunk (tenant_id, route_id, position, trunk_id) SELECT :tenant, :route, t.n, t.id FROM unnest(:trunks::uuid[]) WITH ORDINALITY AS t(id, n)")
+            .bind("tenant", tenantId).bind("route", route.id).bind("trunks", route.plan.trunkIds.toTypedArray()).await()
+    }
+
+    // ---- versiones ----
+    override suspend fun appendVersion(tenantId: UUID, kind: ConfigKind, id: UUID, version: Long, plan: Any, by: String, at: Instant) = db.sql(
+        "INSERT INTO telecom_config_version (tenant_id, entity_id, version, kind, plan, created_by, created_at) VALUES (:tenant, :id, :version, :kind, :plan, :by, :at)",
+    ).bind("tenant", tenantId).bind("id", id).bind("version", version).bind("kind", kind.name).bind("plan", mapper.toJson(plan)).bind("by", by).bind("at", at.utc()).await()
+
+    override suspend fun versions(tenantId: UUID, kind: ConfigKind, id: UUID): List<ConfigVersion> =
+        db.sql("SELECT * FROM telecom_config_version WHERE tenant_id = :tenant AND entity_id = :id AND kind = :kind ORDER BY version DESC").bind("tenant", tenantId).bind("id", id).bind("kind", kind.name)
+            .map { r -> ConfigVersion(r.long("version"), r.jsonOrNull("plan", mapper)!!, r.text("created_by"), r.instant("created_at")) }.flow().toList()
+
+    override suspend fun lock(tenantId: UUID) {
+        db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))").bind("key", "telecom-config:$tenantId").fetch().awaitRowsUpdated()
+    }
+
+    private suspend fun DatabaseClient.GenericExecuteSpec.bindVersion(tenantId: UUID, item: Configured<*>) =
+        bind("tenant", tenantId).bind("id", item.id).bind("version", item.version).fetch().awaitRowsUpdated() == 1L
+
+    private companion object { const val VERSIONED = "version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version" }
+}
+
+@Repository
+class R2dbcVoiceDirectory(private val db: DatabaseClient) : VoiceDirectory {
+    override suspend fun ofChannel(channel: UUID) = tenant("SELECT voice_channel_tenant(:key) AS t", channel)
+    override suspend fun ofNumber(phone: String) = tenant("SELECT voice_number_tenant(:key) AS t", phone)
+    override suspend fun ofTrunk(trunkId: UUID) = tenant("SELECT voice_trunk_tenant(:key) AS t", trunkId)
+    override suspend fun ofDevice(username: String) = tenant("SELECT voice_device_tenant(:key) AS t", username)
+    override suspend fun tenantsWith(work: VoiceWork): List<UUID> = db.sql("SELECT v.id FROM voice_tenants(:work) AS v(id)").bind("work", work.name).map { r -> r.uuid("id") }.flow().toList()
+
+    /** La función devuelve siempre una fila, vacía si no lo conoce nadie. */
+    private suspend fun tenant(sql: String, key: Any): UUID? = db.sql(sql).bind("key", key).map { r -> listOfNotNull(r.uuidOrNull("t")) }.awaitSingleOrNull()?.firstOrNull()
+}

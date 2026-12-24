@@ -40,9 +40,15 @@ import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.normalizedPhone
 import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
+import org.stuvvion.cx.telecom.api.DialRequest
+import org.stuvvion.cx.telecom.api.LineView
+import org.stuvvion.cx.telecom.api.Telephony
+import org.stuvvion.cx.telecom.api.VoiceView
 
-/** Lo que el escritorio consulta cada pocos segundos. */
-data class Desk(val state: AgentState, val pauseId: UUID?, val since: Instant, val now: Instant, val work: InteractionView?, val today: AgentDay)
+/** Lo que el escritorio consulta cada pocos segundos. [line] = su teléfono está conectado a la central; [voice] = cómo va la voz de [work] si pasa por ella. */
+data class Desk(
+    val state: AgentState, val pauseId: UUID?, val since: Instant, val now: Instant, val work: InteractionView?, val today: AgentDay, val line: LineView?, val voice: VoiceView?,
+)
 
 /** Lo necesario para atender [interaction]. Las tipificaciones son solo las vigentes de la campaña. */
 data class Work(
@@ -50,7 +56,9 @@ data class Work(
     val contact: CampaignContact?, val possibleCustomers: List<SimilarCustomer>,
 )
 
-data class DeskOptions(val pauses: List<Configured<PausePlan>>, val campaigns: List<Campaign>)
+/** [transfers] = campañas de entrada a las que se puede pasar una llamada. */
+data class DeskOptions(val pauses: List<Configured<PausePlan>>, val campaigns: List<Campaign>, val transfers: List<TransferTarget>)
+data class TransferTarget(val campaignId: UUID, val name: String, val institutionId: UUID?)
 
 /** Llamada que la persona prometió hacer. [at] está en la hora del espacio. */
 data class PromiseView(val contactId: UUID, val customerName: String, val note: String?, val at: LocalDateTime)
@@ -63,7 +71,8 @@ data class Closing(
 /** Reparte el trabajo y lleva cada llamada de principio a fin. Quien atiende pide trabajo; nadie recibe nada si no está presente. */
 class DeskService(
     private val desk: DeskRepository, private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val customers: Customers, private val region: RegionalPolicy,
-    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val events: EventPublisher, private val clock: Clock,
+    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val events: EventPublisher, private val picker: ContactPicker,
+    private val telephony: Telephony, private val clock: Clock,
 ) {
     /** Confirma que la persona sigue ahí y, si está disponible, le entrega lo siguiente. */
     suspend fun sync(caller: Caller): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
@@ -77,7 +86,9 @@ class DeskService(
 
     suspend fun options(caller: Caller): DeskOptions = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
         val agent = desk.lockAgent(caller.tenantId, actor.memberId, clock.instant())
-        DeskOptions(catalog.pauses(caller.tenantId).filter { it.plan.active }, campaigns.workableBy(caller.tenantId, agent, institutions.scope(caller, actor)))
+        val scope = institutions.scope(caller, actor)
+        val transfers = campaigns.all(caller.tenantId, scope).map { it.campaign }.filter { it.status == CampaignStatus.ACTIVE && it.plan.direction == Direction.INBOUND }.map { TransferTarget(it.id, it.plan.name, it.institutionId) }
+        DeskOptions(catalog.pauses(caller.tenantId).filter { it.plan.active }, campaigns.workableBy(caller.tenantId, agent, scope), transfers)
     }
 
     suspend fun promises(caller: Caller): List<PromiseView> = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
@@ -108,9 +119,14 @@ class DeskService(
     }
 
     // ---- la llamada ----
-    /** Acepta lo ofrecido: la llamada empieza. */
+    /** Acepta lo ofrecido: la llamada empieza, por la central si su teléfono está conectado. */
     suspend fun start(caller: Caller, id: UUID): Desk = onWork(caller, id, InteractionStatus.OFFERED) { actor, agent, work, now ->
-        desk.update(caller.tenantId, work.copy(status = InteractionStatus.ACTIVE, startedAt = now))
+        val node = when {
+            work.node != null -> work.node.also { telephony.connect(caller.tenantId, id, actor.memberId, campaigns.find(caller.tenantId, work.campaignId)!!.plan.recorded) }
+            work.direction == Direction.OUTBOUND -> dial(caller.tenantId, id, campaigns.find(caller.tenantId, work.campaignId)!!, work.phone, actor.memberId)
+            else -> null
+        }
+        desk.update(caller.tenantId, work.copy(status = InteractionStatus.ACTIVE, startedAt = now, node = node))
         work.contactId?.let { countAttempt(caller, it) }
         save(caller, agent.become(AgentState.ON_CALL, null, now), actor.email)
     }
@@ -126,6 +142,30 @@ class DeskService(
 
     suspend fun end(caller: Caller, id: UUID): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { actor, agent, work, now ->
         desk.update(caller.tenantId, work.copy(status = InteractionStatus.WRAP_UP, endedAt = now))
+        if (work.node != null) telephony.hangup(caller.tenantId, id)
+        save(caller, agent.become(AgentState.WRAP_UP, null, now), actor.email)
+    }
+
+    suspend fun hold(caller: Caller, id: UUID, held: Boolean): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { _, _, _, _ -> telephony.hold(caller.tenantId, id, held) }
+
+    suspend fun digits(caller: Caller, id: UUID, digits: String): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { _, _, _, _ -> telephony.digits(caller.tenantId, id, digits) }
+
+    suspend fun pauseRecording(caller: Caller, id: UUID, paused: Boolean): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { actor, _, _, _ ->
+        telephony.pauseRecording(caller.tenantId, id, paused)
+        journal.record(caller, actor, if (paused) "recording.paused" else "recording.resumed", "interaction", id)
+    }
+
+    /** Pasa a quien llama a la cola de otra campaña de entrada de la misma institución. La persona queda registrando su parte. */
+    suspend fun transfer(caller: Caller, id: UUID, campaignId: UUID): Desk = onWork(caller, id, InteractionStatus.ACTIVE) { actor, agent, work, now ->
+        val target = campaigns.find(caller.tenantId, campaignId)?.takeIf { it.status == CampaignStatus.ACTIVE && it.plan.direction == Direction.INBOUND && it.institutionId == work.institutionId }
+            ?: throw InvalidInputException("Elige una campaña de entrada activa de la misma institución.")
+        val next = Interaction(
+            UUID.randomUUID(), work.institutionId, target.id, target.plan.queueId, Direction.INBOUND, null, work.customerId, work.phone, InteractionStatus.WAITING, null, now, queued = true, node = work.node,
+        )
+        telephony.transfer(caller.tenantId, id, next.id)
+        desk.insert(caller.tenantId, next)
+        desk.update(caller.tenantId, work.copy(status = InteractionStatus.WRAP_UP, endedAt = now))
+        journal.record(caller, actor, "interaction.transferred", "interaction", id, after = mapOf("campaignId" to target.id, "interactionId" to next.id))
         save(caller, agent.become(AgentState.WRAP_UP, null, now), actor.email)
     }
 
@@ -152,9 +192,11 @@ class DeskService(
             if (!campaign.plan.opensOn(local(now))) throw ConflictException("La campaña está fuera de su horario.")
         }
         contact?.let { desk.update(caller.tenantId, it.copy(status = ContactStatus.TAKEN, attempts = it.attempts + 1)) }
+        val id = UUID.randomUUID()
+        val node = if (campaign.plan.direction == Direction.OUTBOUND) dial(caller.tenantId, id, campaign, number, actor.memberId) else null
         val interaction = Interaction(
-            UUID.randomUUID(), campaign.institutionId, campaignId, campaign.plan.queueId, campaign.plan.direction, contact?.id, customer?.id, number, InteractionStatus.ACTIVE, actor.memberId, now,
-            queued = false, startedAt = now,
+            id, campaign.institutionId, campaignId, campaign.plan.queueId, campaign.plan.direction, contact?.id, customer?.id, number, InteractionStatus.ACTIVE, actor.memberId, now,
+            queued = false, startedAt = now, node = node,
         )
         desk.insert(caller.tenantId, interaction)
         desk.seen(caller.tenantId, actor.memberId, now)
@@ -241,7 +283,7 @@ class DeskService(
     /** Una llamada en espera va antes que cualquier llamada de salida: hay alguien esperando. */
     private suspend fun assign(caller: Caller, actor: Actor, agent: Agent, now: Instant) {
         val scope = institutions.scope(caller, actor)
-        val waiting = desk.nextWaiting(caller.tenantId, agent, scope)
+        val waiting = desk.nextWaiting(caller.tenantId, agent, scope, telephony.line(caller.tenantId, agent.memberId)?.node)
         if (waiting != null) {
             desk.update(caller.tenantId, waiting.copy(status = InteractionStatus.OFFERED, agentId = agent.memberId, offeredAt = now))
             return save(caller, agent.become(AgentState.RINGING, null, now), SYSTEM)
@@ -251,25 +293,17 @@ class DeskService(
         repeat(MAX_DISCARDS) {
             val contact = nextContact(caller, agent, open, now) ?: return
             val campaign = open.first { it.id == contact.campaignId }
-            // La base se cargó antes: el consentimiento y los teléfonos que valen son los de ahora.
-            val reach = customers.reach(caller.tenantId, contact.customerId, campaign.plan.purpose)!!
-            val excluded = when {
-                reach.customer.id != contact.customerId && desk.lockContact(caller.tenantId, campaign.id, reach.customer.id) != null -> "Su ficha se unió a otra que ya está en la base"
-                reach.phones.isEmpty() -> "Ya no tiene teléfono"
-                !mayCall(campaign.plan.purpose, reach.consent) -> "No autoriza llamadas para esta finalidad"
-                else -> null
-            }
-            if (excluded != null) {
-                desk.update(caller.tenantId, contact.copy(status = ContactStatus.EXCLUDED, callback = false, agentId = null, note = excluded))
-                return@repeat
-            }
-            val immediate = campaign.plan.strategy == DialStrategy.PROGRESSIVE
+            val target = picker.target(caller.tenantId, campaign, contact) ?: return@repeat
+            // Los compromisos de las campañas que marcan solas también los cumple una persona, sin vista previa.
+            val immediate = campaign.plan.strategy != DialStrategy.PREVIEW
+            val id = UUID.randomUUID()
+            val node = if (immediate) dial(caller.tenantId, id, campaign, target.phone, agent.memberId) else null
             desk.update(caller.tenantId, contact.copy(status = ContactStatus.TAKEN, attempts = contact.attempts + if (immediate) 1 else 0))
             desk.insert(
                 caller.tenantId,
                 Interaction(
-                    UUID.randomUUID(), campaign.institutionId, campaign.id, campaign.plan.queueId, Direction.OUTBOUND, contact.id, reach.customer.id, reach.phones[contact.attempts % reach.phones.size],
-                    if (immediate) InteractionStatus.ACTIVE else InteractionStatus.OFFERED, agent.memberId, now, queued = false, offeredAt = now, startedAt = now.takeIf { immediate },
+                    id, campaign.institutionId, campaign.id, campaign.plan.queueId, Direction.OUTBOUND, contact.id, target.customerId, target.phone,
+                    if (immediate) InteractionStatus.ACTIVE else InteractionStatus.OFFERED, agent.memberId, now, queued = false, offeredAt = now, startedAt = now.takeIf { immediate }, node = node,
                 ),
             )
             return save(caller, agent.become(if (immediate) AgentState.ON_CALL else AgentState.RINGING, null, now), SYSTEM)
@@ -280,7 +314,7 @@ class DeskService(
     private suspend fun nextContact(caller: Caller, agent: Agent, open: List<Campaign>, now: Instant): CampaignContact? {
         if (open.isEmpty()) return null
         desk.nextPromise(caller.tenantId, agent.memberId, open.map { it.id }.toSet(), now)?.let { return it }
-        for (campaign in open) desk.nextContact(caller.tenantId, campaign.id, now)?.let { return it }
+        for (campaign in open) if (!campaign.plan.strategy.needsTelephony) desk.nextContact(caller.tenantId, campaign.id, now)?.let { return it }
         return null
     }
 
@@ -290,10 +324,15 @@ class DeskService(
             desk.update(tenantId, work.copy(status = InteractionStatus.WAITING, agentId = null, offeredAt = null))
             return
         }
+        if (work.node != null) telephony.hangup(tenantId, work.id)
         desk.update(tenantId, work.copy(status = InteractionStatus.CANCELLED, closedAt = now, endReason = reason))
         val contact = work.contactId?.let { desk.lockContact(tenantId, it) } ?: return
         desk.update(tenantId, contact.copy(status = ContactStatus.PENDING, nextAttemptAt = maxOf(contact.nextAttemptAt, now + delay)))
     }
+
+    /** null = se llama con un teléfono externo: su línea no está conectada o la telefonía no tiene por dónde. */
+    private suspend fun dial(tenantId: UUID, id: UUID, campaign: Campaign, phone: String, memberId: UUID): String? =
+        telephony.dial(tenantId, DialRequest(id, campaign.id, phone, campaign.plan.recorded, memberId, memberId))
 
     private suspend fun countAttempt(caller: Caller, contactId: UUID) {
         val contact = desk.lockContact(caller.tenantId, contactId)!!
@@ -335,7 +374,8 @@ class DeskService(
     private suspend fun view(caller: Caller, actor: Actor, now: Instant): Desk {
         val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
         val work = desk.lockWorkOf(caller.tenantId, actor.memberId)?.let { desk.find(caller.tenantId, it.id) }
-        return Desk(agent.state, agent.pauseId, agent.since, now, work, desk.day(caller.tenantId, actor.memberId, startOfDay(region, now)))
+        val voice = work?.interaction?.takeIf { it.node != null }?.let { telephony.voice(caller.tenantId, it.id) }
+        return Desk(agent.state, agent.pauseId, agent.since, now, work, desk.day(caller.tenantId, actor.memberId, startOfDay(region, now)), telephony.line(caller.tenantId, actor.memberId), voice)
     }
 
     private suspend fun local(at: Instant): LocalDateTime = LocalDateTime.ofInstant(at, ZoneId.of(region.timezone()))

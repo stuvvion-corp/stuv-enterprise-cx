@@ -15,11 +15,13 @@ import org.stuvvion.cx.audit.application.AuditService
 import org.stuvvion.cx.configuration.adapter.R2dbcSettingRepository
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
+import org.stuvvion.cx.contactcenter.application.CallDeskService
 import org.stuvvion.cx.contactcenter.application.CatalogRepository
 import org.stuvvion.cx.contactcenter.application.CatalogService
 import org.stuvvion.cx.contactcenter.application.ContactCampaignRepository
 import org.stuvvion.cx.contactcenter.application.ContactCampaignService
 import org.stuvvion.cx.contactcenter.application.ContactJournal
+import org.stuvvion.cx.contactcenter.application.ContactPicker
 import org.stuvvion.cx.contactcenter.application.DeskRepository
 import org.stuvvion.cx.contactcenter.application.DeskService
 import org.stuvvion.cx.contactcenter.application.SupervisionRepository
@@ -58,6 +60,22 @@ import org.stuvvion.cx.organization.application.OrganizationService
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.telecom.adapter.AesSecretBox
+import org.stuvvion.cx.telecom.adapter.DiskRecordingStore
+import org.stuvvion.cx.telecom.adapter.EslSwitch
+import org.stuvvion.cx.telecom.adapter.NodeAddress
+import org.stuvvion.cx.telecom.api.CallDesk
+import org.stuvvion.cx.telecom.api.Telephony
+import org.stuvvion.cx.telecom.application.CallRepository
+import org.stuvvion.cx.telecom.application.PhoneService
+import org.stuvvion.cx.telecom.application.RecordingRetention
+import org.stuvvion.cx.telecom.application.RecordingStore
+import org.stuvvion.cx.telecom.application.SecretBox
+import org.stuvvion.cx.telecom.application.SwitchEvents
+import org.stuvvion.cx.telecom.application.TelecomConfigRepository
+import org.stuvvion.cx.telecom.application.TelecomConfigService
+import org.stuvvion.cx.telecom.application.TelephonyService
+import org.stuvvion.cx.telecom.application.VoiceDirectory
 import org.stuvvion.cx.tenancy.application.TenantRepository
 import org.stuvvion.cx.tenancy.application.TenantService
 import tools.jackson.databind.module.SimpleModule
@@ -119,14 +137,40 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)
     @Bean fun catalogService(catalog: CatalogRepository, desk: DeskRepository, access: AccessService, journal: ContactJournal) = CatalogService(catalog, desk, access, access, journal)
     @Bean fun contactCampaignService(
-        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal, clock: Clock,
-    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, clock)
+        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal,
+        telephony: Telephony, clock: Clock,
+    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, telephony, clock)
     @Bean fun deskService(
         desk: DeskRepository, campaigns: ContactCampaignRepository, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
-        access: AccessService, journal: ContactJournal, events: EventPublisher, clock: Clock,
-    ) = DeskService(desk, campaigns, catalog, customers, settings, institutions, access, journal, events, clock)
+        access: AccessService, journal: ContactJournal, events: EventPublisher, picker: ContactPicker, telephony: Telephony, clock: Clock,
+    ) = DeskService(desk, campaigns, catalog, customers, settings, institutions, access, journal, events, picker, telephony, clock)
     @Bean fun supervisionService(
         supervision: SupervisionRepository, desk: DeskRepository, service: DeskService, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository,
-        institutions: OrganizationService, access: AccessService, journal: ContactJournal, clock: Clock,
-    ) = SupervisionService(supervision, desk, service, catalog, customers, settings, institutions, access, journal, clock)
+        institutions: OrganizationService, access: AccessService, journal: ContactJournal, telephony: Telephony, clock: Clock,
+    ) = SupervisionService(supervision, desk, service, catalog, customers, settings, institutions, access, journal, telephony, clock)
+    @Bean fun contactPicker(desk: DeskRepository, customers: Customers) = ContactPicker(desk, customers)
+    @Bean fun callDesk(desk: DeskRepository, campaigns: ContactCampaignRepository, picker: ContactPicker, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService, telephony: Telephony, clock: Clock) =
+        CallDeskService(desk, campaigns, picker, customers, settings, institutions, telephony, clock)
+
+    // ---- telefonía ----
+    @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
+    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String): RecordingStore = DiskRecordingStore(directory)
+    @Bean fun voiceSwitch(
+        @Value("\${cx.telephony.nodes}") nodes: String, @Value("\${cx.telephony.esl-password}") password: String, @Value("\${cx.telephony.node-recordings-dir}") recordings: String,
+        @Value("\${cx.telephony.music}") music: String, clock: Clock,
+    ) = EslSwitch(nodes.split(';').filter { it.isNotBlank() }.map(NodeAddress::parse), password, recordings, music, clock)
+    @Bean fun telephonyService(calls: CallRepository, config: TelecomConfigRepository, switch: EslSwitch, store: RecordingStore, clock: Clock) = TelephonyService(calls, config, switch, store, clock)
+    @Bean fun switchEvents(
+        calls: CallRepository, config: TelecomConfigRepository, voices: VoiceDirectory, telephony: TelephonyService, desk: CallDesk, switch: EslSwitch, tx: TenantTransaction, clock: Clock,
+    ) = SwitchEvents(calls, config, voices, telephony, desk, switch, tx, clock)
+    @Bean fun phoneService(
+        calls: CallRepository, config: TelecomConfigRepository, telephony: TelephonyService, switch: EslSwitch, box: SecretBox, voices: VoiceDirectory, access: AccessService, tx: TenantTransaction, audit: AuditRecorder,
+        clock: Clock, @Value("\${cx.telephony.ice-servers}") ice: List<String>,
+    ) = PhoneService(calls, config, telephony, switch, box, voices, access, access, tx, audit, clock, ice.filter { it.isNotBlank() })
+    @Bean fun telecomConfigService(
+        config: TelecomConfigRepository, calls: CallRepository, telephony: TelephonyService, desk: CallDesk, switch: EslSwitch, box: SecretBox, voices: VoiceDirectory, access: AccessService, audit: AuditRecorder,
+        clock: Clock, @Value("\${cx.telephony.allow-private-carriers}") allowPrivate: Boolean,
+    ) = TelecomConfigService(config, calls, telephony, desk, switch, box, voices, access, audit, clock, allowPrivate)
+    @Bean fun recordingRetention(calls: CallRepository, store: RecordingStore, voices: VoiceDirectory, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) =
+        RecordingRetention(calls, store, voices, settings, tx, clock)
 }
