@@ -20,6 +20,11 @@
 16. **CX decide, el nodo ejecuta.** Las órdenes salen solo cuando la transacción se confirma y los eventos se pueden repetir sin efecto. Lo que se pierda en un reinicio lo cierra un repaso cada 30 segundos y al reconectar. La configuración vive en PostgreSQL, versionada: el nodo no guarda nada.
 17. **Conmutación.** Para llamadas nuevas: si una troncal falla (no si la persona está ocupada o no contesta) se prueba la siguiente de la ruta, y la que no responde se salta. Una llamada ya contestada no se mueve de carrier ni de nodo: si cae, se corta y se registra. Prometer otra cosa exigiría replicar el audio en curso.
 18. **Secretos y grabaciones.** Las contraseñas de los carriers se cifran (AES-256-GCM) con una clave que solo está en el servidor, y la aplicación nunca las devuelve. Las grabaciones están en disco, se escuchan con permiso propio, cada escucha se audita y se borran al cumplir el plazo configurado.
+19. **Un adaptador por proveedor y versión.** El núcleo de `omnichannel` no conoce a ningún proveedor: habla con un contrato (`MessagingAdapter`, `VideoAdapter`) y cada canal guarda qué proveedor y versión usa. Cambiar de versión es una decisión de quien administra, no un efecto del despliegue.
+20. **Una sola fuerza de trabajo.** Omnicanal no tiene colas ni presencia propias: usa las del Contact Center a través de `contactcenter.api.ContactDesk`. El reparto ocurre cuando la bandeja pregunta, igual que con las llamadas.
+21. **Envíos.** El mensaje se guarda en la misma transacción que la respuesta y se envía después, fuera de toda transacción y en orden dentro de cada conversación. Se entrega **al menos una vez**: con reserva de 2 minutos, 5 intentos y una referencia estable para que el proveedor pueda descartar repetidos.
+22. **Lo que llega de fuera.** Chat web y avisos de proveedores entran sin token de Management. El espacio se deduce del canal con una función que solo devuelve su identificador; después rige RLS como siempre. Los avisos van firmados y son repetibles; del chat web se guarda solo la huella de la clave de cada sesión.
+23. **Identidad en los canales.** Un teléfono o un correo sugiere fichas, pero solo una persona dice de quién es. Desde entonces vale para las siguientes conversaciones de esa dirección.
 
 ## Vista
 ```

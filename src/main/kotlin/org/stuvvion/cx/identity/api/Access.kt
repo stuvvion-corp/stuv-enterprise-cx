@@ -32,7 +32,8 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_READ("telephony.read", "Ver carriers, troncales, números, rutas y el estado de la telefonía"),
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
-    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas");
+    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
+    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
