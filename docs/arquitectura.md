@@ -20,12 +20,16 @@
 16. **CX decide, el nodo ejecuta.** Las órdenes salen solo cuando la transacción se confirma y los eventos se pueden repetir sin efecto. Lo que se pierda en un reinicio lo cierra un repaso cada 30 segundos y al reconectar. La configuración vive en PostgreSQL, versionada: el nodo no guarda nada.
 17. **Conmutación.** Para llamadas nuevas: si una troncal falla (no si la persona está ocupada o no contesta) se prueba la siguiente de la ruta, y la que no responde se salta. Una llamada ya contestada no se mueve de carrier ni de nodo: si cae, se corta y se registra. Prometer otra cosa exigiría replicar el audio en curso.
 18. **Secretos y grabaciones.** Las contraseñas de los carriers se cifran (AES-256-GCM) con una clave que solo está en el servidor, y la aplicación nunca las devuelve. Las grabaciones están en disco, se escuchan con permiso propio, cada escucha se audita y se borran al cumplir el plazo configurado.
+19. **Archivos de instituciones.** El original se guarda en PostgreSQL por partes, con su huella, y la base impide cambiarlo. Así entra en la misma transacción, el mismo respaldo y el mismo aislamiento que el resto. Pasar a un almacén de objetos cuando el volumen lo justifique. Cada lote recuerda la versión de plantilla con que se leyó.
+20. **Proceso en segundo plano.** Los lotes se leen por partes, en pocos hilos aparte y con pocas conexiones, para no competir con las llamadas. Un proceso reserva el lote; si cae, otro lo retoma, y el que se quedó atrás no puede escribir. Con `CX_INGESTION_WORKERS=0` un nodo solo atiende peticiones.
+21. **Quién entrega un archivo.** La institución sale siempre del canal o de la persona, nunca del archivo. En el correo solo vale lo que comprobó el servidor propio (DMARC o DKIM del dominio del remitente); lo demás va a cuarentena. Si hay antivirus configurado y no responde, el archivo espera.
+22. **Portal bancario.** Usa las mismas operaciones que el equipo interno, con un alcance más estricto: quien solo tiene permisos `bank.*` ve lo de sus instituciones y nunca lo propio del espacio.
 
 ## Vista
 ```
 KMP (web · Android · iOS · escritorio)
    │ HTTPS, Bearer de Management
-Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)
+Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)   ◄─ Instituciones: portal, /intake, SFTP y correo
    │          │        └─ órdenes y eventos ─► Nodo de voz ◄─ SIP y audio ─► Carriers
    │          │ JWKS y /tenant/me                  ▲
    │          ▼                                    │ audio y wss

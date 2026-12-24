@@ -11,7 +11,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
-| 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
+| 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
 | 8 | Back office y conciliación | 7 | Pendiente |
 | 9 | Operaciones y workflow | 8 | Pendiente |
 | 10 | Revenue | 8, 9 | Pendiente |
@@ -43,7 +43,7 @@ Pendiente de las secciones 7 y 8 de la especificación:
 - Email marketing y automatización: necesitan proveedor de correo.
 - SEO, customer journey visual, atribución multicontacto (hoy cuenta la campaña de origen del lead) y retención.
 - Aviso de leads repetidos entre sí (hoy se comparan con los clientes al convertir) y deshacer una unión de fichas.
-- Importación de bases (Fase 7). Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
+- Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
 ## Fase 4: completado y pendiente
@@ -58,7 +58,7 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y flujos y casos a partir de una tipificación (Fase 9).
+- Otros canales (Fase 6), cargar una campaña directamente desde un archivo, y flujos y casos a partir de una tipificación (Fase 9).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
 - **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.
 
@@ -90,3 +90,30 @@ Pendiente de la sección 10 de la especificación:
 - Alertas de troncal caída por correo o mensaje (hoy se ven en Telefonía) y copia de las grabaciones fuera del servidor.
 - Límite de marcación por hora para evitar fraude; hoy limitan las llamadas simultáneas por troncal y los permisos.
 - Teléfono integrado en escritorio, Android e iPhone.
+
+## Fase 7: completado y pendiente
+Completado:
+- **Formatos:** Excel (XLSX y XLS), CSV y texto con separador, texto de posiciones fijas, JSON, XML y ZIP. Todo se lee como texto y se conservan los ceros iniciales; un número que Excel ya redondeó se rechaza. Los encabezados vacíos o repetidos se avisan y nunca se inventan.
+- **Plantillas por institución:** se empiezan con un archivo de muestra. Definen origen de cada columna, tipo, obligatoriedad, transformaciones y validaciones. Se prueban sin guardar nada, las publica otra persona si la hay, y se puede volver a una versión anterior. Una versión nueva no altera lo ya procesado.
+- **Lotes:** el original no se modifica nunca. Revisión, corrección con lo que había antes, aprobación, descarte, nuevo proceso, observaciones, historial y resultado en CSV.
+- **Destinos:** fichas de clientes, con los consentimientos que la institución certifique, o registros de operaciones que se buscan por su número.
+- **Canales:** aplicación, API con clave por canal, SFTP con clave pública y carpeta aislada, y buzón IMAP. Cada canal es de una sola institución.
+- **Cuarentena:** archivos repetidos, sospechosos, infectados o de un remitente que no demuestra quién es. Lo que llega por correo siempre lo aprueba una persona.
+- **Portal bancario:** cada institución ve solo sus archivos, registros, campañas y personas, y puede autorizar a su propia gente con permisos del portal.
+- Permisos `ingestion.*` y `bank.*`.
+
+Comprobado con archivos creados para las pruebas, un cliente SFTP real contra el servidor de CX, un buzón IMAP y un antivirus simulados.
+
+Depende de los bancos o de los servidores, y **no está probado**:
+- **Formatos reales.** No se conoce ninguno, así que CX no trae plantillas de ningún banco. Hay que crearlas con archivos de muestra.
+- **Un buzón real** y su cabecera `Authentication-Results`, y la conexión SFTP o API desde el sistema de un banco.
+- **Infraestructura:** antivirus ClamAV, puerto SFTP, publicar `/intake/` en Nginx, permitir ahí y en `/api/v1/ingestion/` cuerpos de 25 MB, y un disco que conserve la clave del servidor SFTP. Se declara en `stuvvion-infra`; aquí no se ha tocado.
+- **Volumen:** los topes (25 MB por archivo y 200 000 registros) son una protección, no una medida. Los originales están en PostgreSQL: hay que vigilar su tamaño.
+
+Pendiente de las secciones 12 a 14 de la especificación:
+- Contratos en el portal (Fase 10).
+- Conciliación, equivalencia de estados del banco y entregas (Fase 8). Hoy los registros se validan, se guardan y se consultan.
+- Que CX recoja archivos del SFTP de un banco; hoy el banco los entrega.
+- Crear un segmento con los clientes de un lote.
+- Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
+- Límite de peticiones por clave en `/intake/`.
