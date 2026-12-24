@@ -14,8 +14,8 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo la de telefonía cambia sus tareas periódicas. */
-@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h"])
+/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo las de telefonía y omnicanal cambian sus tareas periódicas. */
+@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=1h", "cx.omnichannel.sweep-interval=1h"])
 abstract class HttpIT {
     @Autowired lateinit var context: ApplicationContext
 
@@ -79,9 +79,13 @@ abstract class HttpIT {
             registry.add("spring.flyway.password") { TestDatabase.PASSWORD }
             registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
             registry.add("cx.management.url") { FakeManagement.url }
+            registry.add("cx.public.client-ip-header") { "X-Real-IP" }
             registry.add("cx.events.poll-interval") { "200ms" }
-            registry.add("cx.operations.sweep-interval") { "300ms" }
-            registry.add("cx.workflow.interval") { "200ms" }
+            registry.add("cx.mail.host") { "127.0.0.1" }
+            registry.add("cx.mail.port") { FakeSmtp.port }
+            registry.add("cx.mail.from") { "no-responder@andino.ec" }
+            registry.add("cx.mail.starttls") { false }
+            registry.add("cx.mail.app-url") { "https://cx.andino.ec" }
             registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
         }
     }

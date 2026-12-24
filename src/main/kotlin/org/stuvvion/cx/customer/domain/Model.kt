@@ -56,7 +56,10 @@ data class Relation(val companyId: UUID, val companyName: String, val personId: 
 
 data class TimelineEntry(val seq: Long, val type: String, val text: String, val occurredAt: Instant, val actorEmail: String)
 
-enum class MatchStatus { PENDING, MERGED, DISMISSED, SUPERSEDED }
+enum class MatchStatus { PENDING, MERGED, DISMISSED, SUPERSEDED, SEPARATED }
+/** Unión hecha, con lo que cambió: [moved] = fichas que ya estaban unidas a [source]; [documentTaken] = la que se conservó tomó su documento. */
+data class Merge(val matchId: UUID, val source: UUID, val survivor: UUID, val moved: Set<UUID>, val documentTaken: Boolean)
+
 data class Match(val id: UUID, val customerA: UUID, val customerB: UUID, val reasons: List<String>, val status: MatchStatus, val createdAt: Instant)
 
 /** Filtro guardado sobre los clientes. Se evalúa al consultarlo: siempre refleja los datos y consentimientos de hoy. */

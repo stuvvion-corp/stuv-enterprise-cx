@@ -105,6 +105,9 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
     override suspend fun seen(tenantId: UUID, memberId: UUID, now: Instant) =
         db.sql("UPDATE contact_agent SET seen_at = :now WHERE tenant_id = :tenant AND member_id = :member").bind("now", now.utc()).bind("tenant", tenantId).bind("member", memberId).await()
 
+    override suspend fun seenSince(tenantId: UUID, since: Instant): Set<UUID> =
+        db.sql("SELECT member_id FROM contact_agent WHERE tenant_id = :tenant AND seen_at >= :since").bind("tenant", tenantId).bind("since", since.utc()).map { r -> r.uuid("member_id") }.flow().toList().toSet()
+
     override suspend fun lockAbsent(tenantId: UUID, now: Instant): List<Agent> = db.sql(
         """SELECT a.* FROM contact_agent a WHERE a.tenant_id = :tenant AND a.state IN ('AVAILABLE','RINGING') AND (a.seen_at < :unseen OR (a.state = 'RINGING' AND EXISTS (
                SELECT 1 FROM interaction i WHERE i.tenant_id = a.tenant_id AND i.agent_id = a.member_id AND i.status = 'OFFERED'

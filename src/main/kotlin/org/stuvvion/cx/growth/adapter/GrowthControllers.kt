@@ -48,6 +48,7 @@ data class UpdateLeadRequest(
     val ownerId: UUID? = null, val version: Long,
 )
 data class LeadStatusRequest(val status: LeadStatus, val reason: String? = null, val version: Long)
+data class DuplicateRequest(val originalId: UUID, val version: Long)
 data class ConvertLeadRequest(val customerId: UUID? = null, val confirmedNew: Boolean = false, val opportunityName: String? = null, val amount: BigDecimal? = null, val version: Long)
 
 data class CreateStageRequest(val name: String, val position: Int, val probability: Int)
@@ -107,6 +108,12 @@ class LeadController(private val leads: LeadService) {
 
     @GetMapping("/{id}/similar-customers")
     suspend fun similarCustomers(caller: Caller, @PathVariable id: UUID) = leads.similarCustomers(caller, id)
+
+    @GetMapping("/{id}/similar-leads")
+    suspend fun similarLeads(caller: Caller, @PathVariable id: UUID) = leads.similarLeads(caller, id)
+
+    @PostMapping("/{id}/duplicate")
+    suspend fun markDuplicate(caller: Caller, @PathVariable id: UUID, @RequestBody body: DuplicateRequest) = leads.markDuplicate(caller, id, body.originalId, body.version)
 
     @PostMapping("/{id}/conversion")
     suspend fun convert(caller: Caller, @PathVariable id: UUID, @RequestBody b: ConvertLeadRequest) =

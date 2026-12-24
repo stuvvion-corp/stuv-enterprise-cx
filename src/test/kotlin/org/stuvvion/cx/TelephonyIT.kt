@@ -1,5 +1,7 @@
 package org.stuvvion.cx
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Base64
 import java.util.UUID
@@ -11,6 +13,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.stuvvion.cx.support.FakeManagement
@@ -149,7 +152,7 @@ class TelephonyIT : HttpIT() {
         b.admin.post("$phones/numbers", mapOf("plan" to mapOf("phone" to a.own, "trunkId" to b.first))).ok(409)
         b.admin.post("$phones/routes", mapOf("plan" to mapOf("name" to "Ajena", "trunkIds" to listOf(a.first), "numberId" to b.number))).ok(400)
         TestDatabase.connect(TestDatabase.APP).use { db ->
-            for (table in listOf("telecom_carrier", "telecom_trunk", "telecom_number", "telecom_route", "telecom_config_version", "telecom_call", "telecom_line", "telecom_device")) {
+            for (table in listOf("telecom_carrier", "telecom_trunk", "telecom_number", "telecom_route", "telecom_config_version", "telecom_call", "telecom_line", "telecom_device", "telecom_menu", "telecom_schedule", "telecom_audio")) {
                 assertEquals(0, db.createStatement().executeQuery("SELECT count(*) FROM $table").use { it.next(); it.getInt(1) }, table)
             }
         }
@@ -302,6 +305,120 @@ class TelephonyIT : HttpIT() {
         c.answersOn(c.inbound())
         for (channel in listOf(arrive(c.own, ip = "198.51.100.9"), arrive("+593200000000"), arrive("x"))) FakeNode.order("uuid_kill $channel NORMAL_TEMPORARY_FAILURE")
         FakeNode.order("uuid_transfer ${arrive(c.own, from = "anonymous", ip = "203.0.113.20")}") // el respaldo del mismo carrier
+    }
+
+    // ---- menús y horarios ----
+    private fun wav(seconds: Int = 1): ByteArray = ByteBuffer.allocate(44 + 16_000 * seconds).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray()).putInt(36 + 16_000 * seconds).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16).put("data".toByteArray()).putInt(16_000 * seconds).array()
+
+    private fun upload(who: Person, name: String, content: ByteArray = wav()): Pair<Int, JsonNode?> =
+        http.post().uri { it.path("$phones/audios").queryParam("name", name).build() }.header("Authorization", "Bearer ${FakeManagement.token(who)}").contentType(MediaType.APPLICATION_OCTET_STREAM).bodyValue(content)
+            .exchange().expectBody(JsonNode::class.java).returnResult().let { it.status.value() to it.responseBody }
+    private fun audio(c: Center, name: String) = upload(c.admin, name).let { (status, body) -> assertEquals(201, status, "$body"); body!!.text("id") }
+    private fun menu(c: Center, name: String, audio: String, vararg extra: Pair<String, Any?>) = c.admin.post("$phones/menus", mapOf("plan" to mapOf("name" to name, "audioId" to audio) + extra)).ok(201).text("id")
+    private fun number(c: Center, version: Int, vararg plan: Pair<String, Any?>) = c.admin.put("$phones/numbers/${c.number}", mapOf("plan" to mapOf("phone" to c.own, "trunkId" to c.first) + plan, "version" to version))
+    private fun chose(channel: UUID, step: Int, key: String?) = FakeNode.event("CHANNEL_PARK", channel, "variable_cx_role" to "customer", "variable_cx_step" to "$step", *listOfNotNull(key?.let { "variable_cx_key" to it }).toTypedArray())
+    private fun to(kind: String, id: String? = null) = mapOf("kind" to kind, "id" to id)
+    private fun ended(c: Center, channel: UUID, outcome: String) {
+        hangup(channel)
+        val attempt = eventually("el fin de $channel") { c.attempts().find { it["attempt"].text("channel") == "$channel" }?.takeIf { !it["outcome"].isNull } }
+        assertEquals(outcome, attempt.text("outcome"))
+        assertFalse(attempt["test"].booleanValue())
+    }
+
+    @Test fun `the caller goes through the menus to the queue, a message or the end`() {
+        val c = Center()
+        val sales = c.inbound()
+        val (hello, more, address) = listOf("Bienvenida", "Más opciones", "Dirección").map { audio(c, it) }
+        val second = menu(c, "Segundo", more, "options" to mapOf("9" to to("MESSAGE", address)))
+        val main = menu(c, "Principal", hello, "options" to mapOf("1" to to("CAMPAIGN", sales), "2" to to("MENU", second)), "attempts" to 2)
+        number(c, 1, "menuId" to main).ok()
+
+        val customer = arrive(c.own)
+        val path = FakeNode.order("uuid_transfer $customer").substringAfter("none ").substringBefore("/$hello")
+        assertContains(path, Regex("^/recordings/[0-9a-f-]{36}/audio$"))
+        FakeNode.order("uuid_transfer $customer 'm:^:answer:^set:cx_step=1^set:cx_key=^sleep:300^play_and_get_digits:1 1 2 5000 none $path/$hello.wav silence_stream://250 cx_key [12]^park:' inline")
+        assertTrue(Files.isRegularFile(recordings.resolve("$path/$hello.wav".removePrefix("/recordings/"))))
+        assertTrue(c.admin.get("$cc/interactions").ok().isEmpty) // todavía no ocupa ninguna cola
+        chose(customer, 1, "2")
+        FakeNode.order("$customer", "cx_step=2", "$more.wav", "[9]")
+        chose(customer, 1, "1") // un aviso atrasado del primer menú
+        chose(customer, 2, "9")
+        FakeNode.order("$customer", "playback:$path/$address.wav^hangup:NORMAL_CLEARING")
+        ended(c, customer, "INFORMED")
+
+        val buyer = arrive(c.own)
+        FakeNode.order("$buyer", "cx_step=1")
+        chose(buyer, 1, "1")
+        FakeNode.order("$buyer", "endless_playback")
+        val line = c.connect()
+        c.agent.available()
+        val id = c.agent.offered()
+        c.agent.post("$cc/desk/calls/$id/start").ok()
+        FakeNode.order("uuid_bridge $line $buyer")
+        hangup(buyer)
+        assertEquals("TALKED", c.agent.until("WRAP_UP")["voice"].text("outcome"))
+
+        val silent = arrive(c.own)
+        FakeNode.order("$silent", "cx_step=1")
+        chose(silent, 1, null)
+        FakeNode.order("uuid_kill $silent NORMAL_CLEARING")
+        ended(c, silent, "LEFT_MENU")
+
+        // Lo que está en uso no se apaga, ni se lleva a nadie a donde no hay nada.
+        val plan = mapOf("name" to "Segundo", "audioId" to more, "active" to false)
+        c.admin.put("$phones/menus/$second", mapOf("plan" to plan, "version" to 1)).ok(409)
+        for (bad in listOf(mapOf("1" to to("MENU", hello)), mapOf("1" to to("CAMPAIGN", c.outbound())), mapOf("12" to to("HANGUP")), mapOf("1" to to("MENU")))) {
+            c.admin.post("$phones/menus", mapOf("plan" to mapOf("name" to "Malo", "audioId" to hello, "options" to bad))).ok(400)
+        }
+        number(c, 2, "menuId" to main, "campaignId" to sales).ok(400)
+        assertTrue(actions(c.admin).containsAll(listOf("telephony_menu.created", "telephony_audio.created")))
+    }
+
+    @Test fun `out of hours the caller hears the notice, or is refused if there is none`() {
+        val c = Center()
+        val campaign = c.inbound()
+        val notice = audio(c, "Cerrado")
+        val always = (1..7).map { mapOf("day" to it, "from" to "00:00", "to" to "23:59") }
+        val days = java.time.LocalDate.now(java.time.ZoneId.of("America/Guayaquil")).let { listOf(it, it.plusDays(1)) }
+        val plan = mapOf("name" to "Oficina", "openings" to always, "closedDates" to days.map { "$it" })
+        val schedule = c.admin.post("$phones/schedules", mapOf("plan" to plan)).ok(201).text("id")
+
+        number(c, 1, "campaignId" to campaign, "scheduleId" to schedule).ok()
+        FakeNode.order("uuid_kill ${arrive(c.own)} NORMAL_TEMPORARY_FAILURE")
+        number(c, 2, "campaignId" to campaign, "scheduleId" to schedule, "closedAudioId" to notice).ok()
+        val late = arrive(c.own)
+        FakeNode.order("$late", "$notice.wav^hangup")
+        ended(c, late, "OUT_OF_HOURS")
+
+        c.admin.put("$phones/schedules/$schedule", mapOf("plan" to plan + ("closedDates" to emptyList<String>()), "version" to 1)).ok()
+        FakeNode.order("${arrive(c.own)}", "endless_playback")
+        c.admin.post("$cc/campaigns/$campaign/status", mapOf("status" to "PAUSED", "version" to 2)).ok()
+        FakeNode.order("${arrive(c.own)}", "$notice.wav") // abierto, pero la campaña no atiende
+        c.admin.put("$phones/schedules/$schedule", mapOf("plan" to plan + ("active" to false), "version" to 2)).ok(409)
+    }
+
+    @Test fun `audios are checked, private to the workspace and restored if the folder is lost`() {
+        val c = Center()
+        val id = audio(c, "Bienvenida")
+        assertEquals(409, upload(c.admin, "bienvenida").first)
+        assertEquals(400, upload(c.admin, "Texto", "esto no es un audio, aunque tenga más de cuarenta y cuatro letras".toByteArray()).first)
+        assertEquals(400, upload(c.admin, "Largo", wav(200)).first)
+        assertEquals(400, upload(c.admin, "Enorme", ByteArray(18_500_000)).first)
+        assertEquals(403, upload(c.agent, "Ajeno").first)
+        fun listen(who: Person) = http.get().uri("$phones/audios/$id/content").header("Authorization", "Bearer ${FakeManagement.token(who)}").exchange().expectBody(ByteArray::class.java).returnResult()
+        assertTrue(wav().contentEquals(listen(c.admin).responseBody))
+        val other = Center()
+        assertEquals(404, listen(other.admin).status.value())
+        other.admin.post("$phones/menus", mapOf("plan" to mapOf("name" to "Ajeno", "audioId" to id))).ok(400)
+
+        number(c, 1, "menuId" to menu(c, "Aviso", id, "otherwise" to to("CAMPAIGN", c.inbound()))).ok()
+        Files.walk(recordings).use { files -> files.filter { it.fileName.toString() == "$id.wav" }.toList() }.forEach(Files::delete)
+        val customer = arrive(c.own)
+        FakeNode.order("$customer", "^playback:", "$id.wav^park:") // sin opciones, es un aviso
+        assertEquals(1, Files.walk(recordings).use { files -> files.filter { it.fileName.toString() == "$id.wav" }.count() })
+        chose(customer, 1, null)
+        FakeNode.order("$customer", "endless_playback")
     }
 
     // ---- marcador ----

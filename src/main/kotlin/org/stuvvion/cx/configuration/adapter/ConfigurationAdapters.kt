@@ -20,6 +20,7 @@ import org.stuvvion.cx.configuration.api.MemberPolicy
 import org.stuvvion.cx.configuration.api.RecordingPolicy
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.configuration.api.ScoringPolicy
+import org.stuvvion.cx.configuration.api.WorkloadPolicy
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
 import org.stuvvion.cx.configuration.application.SettingRepository
@@ -41,7 +42,7 @@ import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, ApprovalPolicy {
+class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, WorkloadPolicy {
     override suspend fun current(tenantId: UUID): List<SettingVersion> = db.sql(
         "SELECT DISTINCT ON (key) * FROM setting_version WHERE tenant_id = :tenant ORDER BY key, version DESC",
     ).bind("tenant", tenantId).map { r -> r.toVersion() }.flow().toList()
@@ -67,7 +68,7 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
 
     override suspend fun recordingDays(): Int = value(SettingKey.RECORDING_DAYS) as Int
 
-    override suspend fun secondPersonRequired(): Boolean = value(SettingKey.APPROVAL_REQUIRED) == true
+    override suspend fun conversationsPerAgent(): Int = value(SettingKey.CONVERSATIONS_PER_AGENT) as Int
 
     private suspend fun texts(key: SettingKey): List<String> = (value(key) as? List<*>).orEmpty().filterIsInstance<String>()
 

@@ -12,6 +12,7 @@ import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.telecom.api.LineView

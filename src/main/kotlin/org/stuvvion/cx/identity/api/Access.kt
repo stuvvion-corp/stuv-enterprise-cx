@@ -22,7 +22,7 @@ enum class Permission(val code: String, val description: String) {
     CUSTOMERS_SENSITIVE("customers.sensitive", "Ver completos los documentos y números de cuenta"),
     CUSTOMERS_MERGE("customers.merge", "Resolver posibles clientes duplicados"),
     GROWTH_READ("growth.read", "Ver campañas, leads, oportunidades, ventas y actividades"),
-    CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas y las etapas de venta"),
+    CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas, páginas web, automatizaciones y etapas de venta"),
     LEADS_MANAGE("leads.manage", "Registrar, calificar y convertir leads"),
     SALES_MANAGE("sales.manage", "Gestionar oportunidades, ventas y actividades"),
     EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron"),
@@ -33,13 +33,7 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
     RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
-    TASKS_WORK("tasks.work", "Recibir tareas y trabajar las de sus colas"),
-    TASKS_SUPERVISE("tasks.supervise", "Ver todas las tareas, asignarlas, cambiar su prioridad y consultar la productividad"),
-    TASKS_MANAGE("tasks.manage", "Configurar las colas de trabajo, sus plazos y los feriados"),
-    WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
-    WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
-    WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
-    APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos");
+    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -64,8 +58,15 @@ data class Standing(val membership: Membership, val actor: Actor? = null)
 
 data class PersonRef(val id: UUID, val name: String)
 
+data class Invitee(val email: String, val displayName: String)
+
+/** Tipo del evento que pide avisar a una persona invitada. */
+const val INVITATION_EVENT = "member.invited"
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Directory {
+    /** La persona, solo mientras su invitación siga pendiente. */
+    suspend fun pendingInvitation(tenantId: UUID, memberId: UUID): Invitee?
     /** Personas activas, distintas de [except], que tienen [permission]. */
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     /** Permisos de la persona, o null si no existe o está suspendida. */

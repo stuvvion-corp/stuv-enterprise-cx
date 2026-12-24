@@ -19,7 +19,7 @@ class TimelineConsumer(private val customers: CustomerRepository) : EventConsume
         val TITLES = mapOf(
             "LeadConverted" to "Llegó como lead", "OpportunityOpened" to "Se abrió una oportunidad", "OpportunityWon" to "Oportunidad ganada",
             "OpportunityLost" to "Oportunidad perdida", "SaleRegistered" to "Venta registrada", "SaleCancelled" to "Venta anulada", "ActivityCompleted" to "Actividad realizada",
-            "InteractionClosed" to "Contacto", "WorkItemCompleted" to "Tarea realizada", "WorkflowNote" to "Nota",
+            "InteractionClosed" to "Contacto", "ConversationClosed" to "Conversación",
         )
     }
 }

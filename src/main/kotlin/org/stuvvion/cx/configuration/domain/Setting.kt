@@ -33,6 +33,9 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     RECORDING_DAYS("telephony.recordingDays", "Días que se conservan las grabaciones de las llamadas", 90, { value ->
         (value as? Int)?.takeIf { it in 1..3650 } ?: throw InvalidInputException("Escribe de 1 a 3650 días.")
     }),
+    CONVERSATIONS_PER_AGENT("omnichannel.conversationsPerAgent", "Conversaciones escritas que una persona recibe a la vez", 5, { value ->
+        (value as? Int)?.takeIf { it in 1..50 } ?: throw InvalidInputException("Escribe de 1 a 50 conversaciones.")
+    }),
     ALLOWED_EMAIL_DOMAINS("security.allowedEmailDomains", "Dominios de correo que pueden tener acceso (vacío = cualquiera)", emptyList<String>(), { value ->
         val list = value as? List<*> ?: throw InvalidInputException("Envía una lista de dominios.")
         if (list.size > 50) throw InvalidInputException("Máximo 50 dominios.")

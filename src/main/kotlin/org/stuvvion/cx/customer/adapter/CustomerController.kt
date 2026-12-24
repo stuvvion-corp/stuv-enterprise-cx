@@ -116,6 +116,13 @@ class CustomerMatchController(private val customers: CustomerService) {
     @PostMapping("/{id}/merge")
     suspend fun merge(caller: Caller, @PathVariable id: UUID, @RequestBody body: MergeRequest) = customers.merge(caller, id, body.survivorId).toResponse()
 
+    /** Uniones que se pueden deshacer. */
+    @GetMapping("/merged")
+    suspend fun merged(caller: Caller) = customers.merges(caller)
+
+    @PostMapping("/{id}/separation")
+    suspend fun separate(caller: Caller, @PathVariable id: UUID, @RequestBody body: DismissRequest) = customers.separate(caller, id, body.note).toResponse()
+
     @PostMapping("/{id}/dismissal") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun dismiss(caller: Caller, @PathVariable id: UUID, @RequestBody body: DismissRequest) = customers.dismiss(caller, id, body.note)
 }

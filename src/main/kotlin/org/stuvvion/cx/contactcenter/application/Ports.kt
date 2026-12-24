@@ -78,6 +78,7 @@ interface DeskRepository {
     /** Guarda el estado y, si cambió, lo añade al historial. */
     suspend fun saveState(tenantId: UUID, agent: Agent, by: String)
     suspend fun seen(tenantId: UUID, memberId: UUID, now: Instant)
+    suspend fun seenSince(tenantId: UUID, since: Instant): Set<UUID>
     /** Bloquea a quienes dejaron de responder o no aceptaron a tiempo lo que se les ofreció. */
     suspend fun lockAbsent(tenantId: UUID, now: Instant): List<Agent>
 

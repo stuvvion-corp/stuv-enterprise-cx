@@ -9,20 +9,27 @@ import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.normalizedPhone
+import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.shared.domain.staleVersion
 import org.stuvvion.cx.telecom.api.CallDesk
+import org.stuvvion.cx.telecom.domain.Audio
 import org.stuvvion.cx.telecom.domain.CarrierPlan
 import org.stuvvion.cx.telecom.domain.ConfigKind
 import org.stuvvion.cx.telecom.domain.ConfigVersion
 import org.stuvvion.cx.telecom.domain.Configured
+import org.stuvvion.cx.telecom.domain.MenuPlan
 import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.SchedulePlan
+import org.stuvvion.cx.telecom.domain.StepKind
 import org.stuvvion.cx.telecom.domain.TrunkPlan
+import org.stuvvion.cx.telecom.domain.wavSeconds
 
 /** [hasSecret] = tiene contraseña guardada. La contraseña no se devuelve nunca. */
 data class TrunkView(val trunk: Configured<TrunkPlan>, val hasSecret: Boolean)
@@ -37,6 +44,7 @@ data class TelephonyOverview(val now: Instant, val ready: Boolean, val nodes: Li
 class TelecomConfigService(
     private val config: TelecomConfigRepository, private val calls: CallRepository, private val telephony: TelephonyService, private val desk: CallDesk, private val switch: VoiceSwitch, private val box: SecretBox,
     private val directory: VoiceDirectory, private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock, private val allowPrivateCarriers: Boolean,
+    private val store: RecordingStore,
 ) {
     // ---- carriers ----
     suspend fun carriers(caller: Caller) = gate.allow(caller, Permission.TELEPHONY_READ) { config.carriers(caller.tenantId) }
@@ -100,6 +108,9 @@ class TelecomConfigService(
             if (before == null && directory.ofNumber(checked.phone) != null) throw ConflictException("Ese número ya está registrado en la plataforma.")
             if (config.trunks(caller.tenantId).none { it.id == checked.trunkId }) throw InvalidInputException("No existe esa troncal.")
             if (checked.active) checked.campaignId?.let { c -> desk.whyNotInbound(caller.tenantId, c)?.let { throw InvalidInputException(it) } }
+            if (checked.menuId != null && config.menus(caller.tenantId).none { it.id == checked.menuId && (it.plan.active || !checked.active) }) throw InvalidInputException("El menú no existe o está desactivado.")
+            if (checked.scheduleId != null && config.schedules(caller.tenantId).none { it.id == checked.scheduleId && (it.plan.active || !checked.active) }) throw InvalidInputException("El horario no existe o está desactivado.")
+            checked.closedAudioId?.let { requireAudio(caller.tenantId, it) }
             if (!checked.active && config.routes(caller.tenantId).any { it.plan.active && it.plan.numberId == id }) throw ConflictException("Hay rutas activas que llaman con este número.")
             checked
         },
@@ -122,6 +133,59 @@ class TelecomConfigService(
         },
         { it.name }, { config.insertRoute(caller.tenantId, it) }, { config.updateRoute(caller.tenantId, it) },
     )
+
+    // ---- menús, horarios y audios ----
+    suspend fun menus(caller: Caller) = gate.allow(caller, Permission.TELEPHONY_READ) { config.menus(caller.tenantId) }
+
+    suspend fun saveMenu(caller: Caller, id: UUID?, plan: MenuPlan, version: Long): Configured<MenuPlan> = save(
+        caller, ConfigKind.MENU, id, version, { config.menus(caller.tenantId) },
+        {
+            val checked = plan.checked()
+            val tenant = caller.tenantId
+            requireAudio(tenant, checked.audioId)
+            val menus = config.menus(tenant).filter { it.id != id }
+            if (checked.active) for (step in checked.steps.distinct()) when (step.kind) {
+                StepKind.CAMPAIGN -> desk.whyNotInbound(tenant, step.id!!)?.let { throw InvalidInputException(it) }
+                StepKind.MENU -> if (step.id != id && menus.none { it.id == step.id && it.plan.active }) throw InvalidInputException("Una opción lleva a un menú que no existe o está desactivado.")
+                StepKind.MESSAGE -> requireAudio(tenant, step.id!!)
+                StepKind.HANGUP -> Unit
+            }
+            if (!checked.active && (config.numbers(tenant).any { it.plan.active && it.plan.menuId == id } || menus.any { m -> m.plan.active && m.plan.steps.any { it.kind == StepKind.MENU && it.id == id } }))
+                throw ConflictException("Hay números u otros menús activos que llevan a este.")
+            checked
+        },
+        { it.name }, { config.insertMenu(caller.tenantId, it) }, { config.updateMenu(caller.tenantId, it) },
+    )
+
+    suspend fun schedules(caller: Caller) = gate.allow(caller, Permission.TELEPHONY_READ) { config.schedules(caller.tenantId) }
+
+    suspend fun saveSchedule(caller: Caller, id: UUID?, plan: SchedulePlan, version: Long): Configured<SchedulePlan> = save(
+        caller, ConfigKind.SCHEDULE, id, version, { config.schedules(caller.tenantId) },
+        {
+            val checked = plan.checked()
+            if (!checked.active && config.numbers(caller.tenantId).any { it.plan.active && it.plan.scheduleId == id }) throw ConflictException("Hay números activos con este horario.")
+            checked
+        },
+        { it.name }, { config.insertSchedule(caller.tenantId, it) }, { config.updateSchedule(caller.tenantId, it) },
+    )
+
+    suspend fun audios(caller: Caller): List<Audio> = gate.allow(caller, Permission.TELEPHONY_READ) { config.audios(caller.tenantId) }
+
+    suspend fun addAudio(caller: Caller, name: String, content: ByteArray): Audio = gate.allow(caller, Permission.TELEPHONY_MANAGE) { actor ->
+        if (!store.ready) throw ConflictException("El servidor no tiene la carpeta que comparte con el nodo de voz. Falta configurarla.")
+        val audio = Audio(UUID.randomUUID(), requiredText(name, "Nombre", 80), wavSeconds(content), actor.email, clock.instant())
+        config.lock(caller.tenantId)
+        val others = config.audios(caller.tenantId)
+        if (others.size >= MAX_AUDIOS) throw ConflictException("El espacio admite hasta $MAX_AUDIOS audios.")
+        if (others.any { it.name.equals(audio.name, ignoreCase = true) }) throw ConflictException("Ya hay un audio con ese nombre.")
+        config.insertAudio(caller.tenantId, audio, content)
+        record(caller, actor, "telephony_audio.created", "telephony_audio", audio.id, after = mapOf("name" to audio.name, "seconds" to audio.seconds))
+        audio
+    }
+
+    suspend fun audio(caller: Caller, id: UUID): ByteArray = gate.allow(caller, Permission.TELEPHONY_READ) { config.audioContent(caller.tenantId, id) ?: throw NotFoundException("No existe ese audio.") }
+
+    private suspend fun requireAudio(tenantId: UUID, id: UUID) { if (config.audios(tenantId).none { it.id == id }) throw InvalidInputException("No existe ese audio.") }
 
     // ---- estado ----
     suspend fun versions(caller: Caller, kind: ConfigKind, id: UUID): List<ConfigVersion> =
@@ -170,4 +234,6 @@ class TelecomConfigService(
 
     private suspend fun record(caller: Caller, actor: Actor, action: String, type: String, id: UUID, before: Map<String, Any?>? = null, after: Map<String, Any?>? = null) =
         audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, action, type, id.toString(), before, after))
+
+    private companion object { const val MAX_AUDIOS = 200 }
 }
