@@ -10,7 +10,7 @@ class TimelineConsumer(private val customers: CustomerRepository) : EventConsume
     override val types = TITLES.keys
 
     override suspend fun handle(event: DomainEvent) {
-        val customerId = UUID.fromString(event.payload.getValue("customerId") as String)
+        val customerId = UUID.fromString(event.payload["customerId"] as? String ?: return) // una tarea puede no ser de ningún cliente
         val detail = event.payload["detail"] as? String
         customers.append(event.tenantId, customerId, event.type, TITLES.getValue(event.type) + if (detail == null) "" else ": $detail", event.occurredAt!!, event.actorEmail)
     }

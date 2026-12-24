@@ -56,7 +56,7 @@ class ActivityService(
         val result = requiredText(outcome, "Resultado", 500)
         if (!activities.complete(caller.tenantId, id, result, clock.instant())) throw ConflictException("La actividad ya estaba completada.")
         journal.record(caller, actor, "activity.completed", "activity", id, null, mapOf("outcome" to result), "Se completó: $result")
-        before.customerId?.let { journal.publish(caller, actor, "ActivityCompleted", id, it, "${before.subject}. Resultado: $result") }
+        before.customerId?.let { journal.publish(caller, actor, "ActivityCompleted", id, before.institutionId, it, "${before.subject}. Resultado: $result") }
         activities.find(caller.tenantId, id)!!
     }
 

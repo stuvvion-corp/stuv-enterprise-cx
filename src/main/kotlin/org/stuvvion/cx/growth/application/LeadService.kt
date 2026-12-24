@@ -127,7 +127,7 @@ class LeadService(
         }
         val after = before.copy(status = LeadStatus.CONVERTED, customerId = customer.id, version = conversion.version)
         val view = save(caller, actor, before, after, "lead.converted", "Se convirtió en cliente")
-        journal.publish(caller, actor, "LeadConverted", id, customer.id, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
+        announce(caller, actor, "LeadConverted", view, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
         conversion.opportunityName?.let { opportunities.open(caller, actor, customer, it, conversion.amount ?: BigDecimal.ZERO, null, null, before.ownerId, view.lead) }
         view
     }
@@ -137,6 +137,10 @@ class LeadService(
         if (!leads.update(caller.tenantId, scored)) throw staleVersion()
         journal.record(caller, actor, action, "lead", after.id, snapshot(before), snapshot(scored), text)
         return reload(caller, after.id)
+    }
+
+    private suspend fun announce(caller: Caller, actor: Actor, type: String, view: LeadView, detail: String) = view.lead.let { l ->
+        journal.publish(caller, actor, type, l.id, l.institutionId, l.customerId, detail, mapOf("source" to l.source.name, "campaign" to view.campaignName, "interest" to l.interest, "score" to l.score))
     }
 
     private suspend fun reload(caller: Caller, id: UUID) = leads.find(caller.tenantId, id)!!

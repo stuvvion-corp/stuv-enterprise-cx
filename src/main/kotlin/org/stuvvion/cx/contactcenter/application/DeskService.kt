@@ -242,7 +242,12 @@ class DeskService(
             if (chosen.plan.result == DispositionResult.DO_NOT_CALL) {
                 customers.revokeCalls(caller, actor, customerId, setOf(Purpose.MARKETING, Purpose.SALES, campaign.plan.purpose), "Lo pidió en una llamada de la campaña «${campaign.plan.name}»")
             }
-            events.publish(DomainEvent(caller.tenantId, "InteractionClosed", id, actor.email, caller.correlationId, mapOf("customerId" to customerId, "detail" to "${campaign.plan.name}. $name")))
+            val parent = all.find { it.id == chosen.plan.parentId }?.plan?.name
+            val facts = mapOf(
+                "campaign" to campaign.plan.name, "product" to campaign.plan.product, "direction" to work.direction.name, "disposition" to (parent ?: chosen.plan.name),
+                "subdisposition" to chosen.plan.name.takeIf { parent != null }, "outcome" to chosen.plan.result.name,
+            )
+            events.publish(DomainEvent(caller.tenantId, "InteractionClosed", id, actor.email, caller.correlationId, facts + mapOf("institutionId" to work.institutionId, "customerId" to customerId, "detail" to "${campaign.plan.name}. $name")))
         }
         val pause = closing.pauseId?.let { pause(caller, it) }
         save(caller, agent.become(if (pause == null) AgentState.AVAILABLE else AgentState.PAUSED, pause, now), actor.email)

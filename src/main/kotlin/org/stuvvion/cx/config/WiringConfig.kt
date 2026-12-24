@@ -192,6 +192,23 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun callDesk(desk: DeskRepository, campaigns: ContactCampaignRepository, picker: ContactPicker, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService, telephony: Telephony, clock: Clock) =
         CallDeskService(desk, campaigns, picker, customers, settings, institutions, telephony, clock)
 
+    // ---- operaciones ----
+    @Bean fun workQueueService(queues: WorkQueueRepository, access: AccessService, audit: AuditRecorder, clock: Clock) = QueueService(queues, access, access, audit, clock)
+    @Bean fun taskService(
+        items: WorkItemRepository, queues: WorkQueueRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, audit: AuditRecorder,
+        events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = TaskService(items, queues, customers, institutions, access, settings, access, audit, events, tx, clock)
+
+    // ---- workflow ----
+    @Bean fun workflowStarter(workflows: WorkflowRepository, runs: RunRepository, clock: Clock) = WorkflowStarter(workflows, runs, clock)
+    @Bean fun workflowRunner(workflows: WorkflowRepository, runs: RunRepository, tasks: Tasks, events: EventPublisher, tx: TenantTransaction, clock: Clock) = WorkflowRunner(workflows, runs, tasks, events, tx, clock)
+    @Bean fun workflowService(
+        workflows: WorkflowRepository, starter: WorkflowStarter, tasks: Tasks, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
+        audit: AuditRecorder, clock: Clock,
+    ) = WorkflowService(workflows, starter, tasks, customers, institutions, access, settings, access, audit, clock)
+    @Bean fun runService(workflows: WorkflowRepository, runs: RunRepository, tasks: Tasks, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        RunService(workflows, runs, tasks, institutions, access, audit, clock)
+
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
     @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String): RecordingStore = DiskRecordingStore(directory)

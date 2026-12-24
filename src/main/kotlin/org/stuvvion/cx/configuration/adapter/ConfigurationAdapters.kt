@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.configuration.api.ApprovalPolicy
 import org.stuvvion.cx.configuration.api.MemberPolicy
 import org.stuvvion.cx.configuration.api.RecordingPolicy
 import org.stuvvion.cx.configuration.api.RegionalPolicy
