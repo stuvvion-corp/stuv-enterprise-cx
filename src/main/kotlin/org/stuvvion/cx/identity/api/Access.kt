@@ -22,7 +22,7 @@ enum class Permission(val code: String, val description: String) {
     CUSTOMERS_SENSITIVE("customers.sensitive", "Ver completos los documentos y números de cuenta"),
     CUSTOMERS_MERGE("customers.merge", "Resolver posibles clientes duplicados"),
     GROWTH_READ("growth.read", "Ver campañas, leads, oportunidades, ventas y actividades"),
-    CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas y las etapas de venta"),
+    CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas, páginas web, automatizaciones y etapas de venta"),
     LEADS_MANAGE("leads.manage", "Registrar, calificar y convertir leads"),
     SALES_MANAGE("sales.manage", "Gestionar oportunidades, ventas y actividades"),
     EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron"),

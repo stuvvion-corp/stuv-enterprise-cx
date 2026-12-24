@@ -40,12 +40,18 @@ import org.stuvvion.cx.events.application.FailedEventService
 import org.stuvvion.cx.events.application.OutboxPublisher
 import org.stuvvion.cx.growth.application.ActivityRepository
 import org.stuvvion.cx.growth.application.ActivityService
+import org.stuvvion.cx.growth.application.AutomationRepository
+import org.stuvvion.cx.growth.application.AutomationRunner
+import org.stuvvion.cx.growth.application.AutomationService
 import org.stuvvion.cx.growth.application.CampaignRepository
 import org.stuvvion.cx.growth.application.CampaignService
 import org.stuvvion.cx.growth.application.GrowthJournal
 import org.stuvvion.cx.growth.application.HistoryRepository
+import org.stuvvion.cx.growth.application.LandingRepository
+import org.stuvvion.cx.growth.application.LandingService
 import org.stuvvion.cx.growth.application.LeadRepository
 import org.stuvvion.cx.growth.application.LeadService
+import org.stuvvion.cx.growth.application.PublicLandingService
 import org.stuvvion.cx.growth.application.SalesRepository
 import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
@@ -132,6 +138,15 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = ActivityService(activities, leads, sales, customers, institutions, access, journal, clock)
     @Bean fun summaryService(repository: SummaryRepository, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, clock: Clock) =
         SummaryService(repository, settings, institutions, access, clock)
+    @Bean fun landingService(pages: LandingRepository, campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
+        LandingService(pages, campaigns, institutions, access, journal, clock)
+    @Bean fun publicLandingService(pages: LandingRepository, leads: LeadRepository, settings: R2dbcSettingRepository, journal: GrowthJournal, tx: TenantTransaction, clock: Clock) =
+        PublicLandingService(pages, leads, settings, settings, journal, tx, clock)
+    @Bean fun automationService(rules: AutomationRepository, campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
+        AutomationService(rules, campaigns, institutions, access, journal, clock)
+    @Bean fun automationRunner(
+        rules: AutomationRepository, leads: LeadRepository, sales: SalesRepository, activities: ActivityRepository, institutions: OrganizationService, settings: R2dbcSettingRepository, journal: GrowthJournal, clock: Clock,
+    ) = AutomationRunner(rules, leads, sales, activities, institutions, settings, journal, clock)
 
     // ---- contact center ----
     @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)

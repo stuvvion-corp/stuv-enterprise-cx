@@ -79,6 +79,7 @@ abstract class HttpIT {
             registry.add("spring.flyway.password") { TestDatabase.PASSWORD }
             registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
             registry.add("cx.management.url") { FakeManagement.url }
+            registry.add("cx.public.client-ip-header") { "X-Real-IP" }
             registry.add("cx.events.poll-interval") { "200ms" }
             registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
         }
