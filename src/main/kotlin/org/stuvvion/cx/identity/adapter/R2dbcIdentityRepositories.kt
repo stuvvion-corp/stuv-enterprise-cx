@@ -1,0 +1,122 @@
+package org.stuvvion.cx.identity.adapter
+
+import io.r2dbc.spi.Readable
+import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.r2dbc.core.await
+import org.springframework.r2dbc.core.awaitOne
+import org.springframework.r2dbc.core.awaitRowsUpdated
+import org.springframework.r2dbc.core.awaitSingleOrNull
+import org.springframework.r2dbc.core.flow
+import org.springframework.stereotype.Repository
+import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.application.MemberRepository
+import org.stuvvion.cx.identity.application.RoleRepository
+import org.stuvvion.cx.identity.domain.Member
+import org.stuvvion.cx.identity.domain.MemberStatus
+import org.stuvvion.cx.identity.domain.Role
+import org.stuvvion.cx.shared.adapter.bindOrNull
+import org.stuvvion.cx.shared.adapter.bool
+import org.stuvvion.cx.shared.adapter.instant
+import org.stuvvion.cx.shared.adapter.instantOrNull
+import org.stuvvion.cx.shared.adapter.int
+import org.stuvvion.cx.shared.adapter.long
+import org.stuvvion.cx.shared.adapter.text
+import org.stuvvion.cx.shared.adapter.texts
+import org.stuvvion.cx.shared.adapter.utc
+import org.stuvvion.cx.shared.adapter.uuid
+import org.stuvvion.cx.shared.adapter.uuidOrNull
+import java.time.OffsetDateTime
+
+private fun Readable.toRole() = Role(uuid("id"), text("name"), text("description"), bool("system"), texts("permissions").mapNotNullTo(mutableSetOf(), Permission::of), long("version"))
+
+@Repository
+class R2dbcRoleRepository(private val db: DatabaseClient) : RoleRepository {
+    override suspend fun all(tenantId: UUID): List<Role> =
+        db.sql("SELECT * FROM role WHERE tenant_id = :tenant ORDER BY system DESC, lower(name)").bind("tenant", tenantId).map { r -> r.toRole() }.flow().toList()
+
+    override suspend fun find(tenantId: UUID, id: UUID): Role? =
+        db.sql("SELECT * FROM role WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toRole() }.awaitSingleOrNull()
+
+    override suspend fun insert(tenantId: UUID, role: Role) = db.sql(
+        "INSERT INTO role (id, tenant_id, name, description, system, permissions) VALUES (:id, :tenant, :name, :description, :system, :permissions)",
+    ).bind("id", role.id).bind("tenant", tenantId).bind("name", role.name).bind("description", role.description).bind("system", role.system)
+        .bind("permissions", role.codes()).await()
+
+    override suspend fun update(tenantId: UUID, role: Role): Boolean = db.sql(
+        """UPDATE role SET name = :name, description = :description, permissions = :permissions, version = version + 1
+           WHERE tenant_id = :tenant AND id = :id AND version = :version AND NOT system""",
+    ).bind("name", role.name).bind("description", role.description).bind("permissions", role.codes())
+        .bind("tenant", tenantId).bind("id", role.id).bind("version", role.version).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun assignments(tenantId: UUID, id: UUID): Int =
+        db.sql("SELECT count(*)::int AS n FROM member_role WHERE tenant_id = :tenant AND role_id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.int("n") }.awaitOne()
+
+    override suspend fun delete(tenantId: UUID, id: UUID) =
+        db.sql("DELETE FROM role WHERE tenant_id = :tenant AND id = :id AND NOT system").bind("tenant", tenantId).bind("id", id).await()
+
+    private fun Role.codes() = storedPermissions.map { it.code }.sorted().toTypedArray()
+}
+
+@Repository
+class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R2dbcRoleRepository) : MemberRepository {
+    override suspend fun find(tenantId: UUID, id: UUID) = select(tenantId, "m.id = :v", id)
+    override suspend fun findBySubject(tenantId: UUID, subject: UUID) = select(tenantId, "m.subject = :v", subject)
+    override suspend fun findByEmail(tenantId: UUID, email: String) = select(tenantId, "m.email = :v", email)
+
+    private suspend fun select(tenantId: UUID, condition: String, value: Any): Member? =
+        db.sql("SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND $condition").bind("tenant", tenantId).bind("v", value)
+            .map { r -> r.toMember() to r.roleIds() }.awaitSingleOrNull()?.let { (member, ids) -> withRoles(tenantId, listOf(member to ids)).single() }
+
+    override suspend fun page(tenantId: UUID, search: String?, afterEmail: String?, limit: Int): List<Member> = withRoles(
+        tenantId,
+        db.sql(
+            """SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND (:after::text IS NULL OR m.email > :after)
+               AND (:search::text IS NULL OR position(:search in m.email) > 0 OR position(:search in lower(m.display_name)) > 0) ORDER BY m.email LIMIT :limit""",
+        ).bind("tenant", tenantId).bindOrNull("after", afterEmail).bindOrNull("search", search).bind("limit", limit).map { r -> r.toMember() to r.roleIds() }.flow().toList(),
+    )
+
+    private suspend fun withRoles(tenantId: UUID, rows: List<Pair<Member, Set<UUID>>>): List<Member> {
+        if (rows.isEmpty()) return emptyList()
+        val all = roles.all(tenantId)
+        return rows.map { (member, ids) -> member.copy(roles = all.filter { it.id in ids }) }
+    }
+
+    override suspend fun insert(tenantId: UUID, member: Member) = db.sql(
+        """INSERT INTO member (id, tenant_id, email, display_name, subject, status, created_at, activated_at)
+           VALUES (:id, :tenant, :email, :name, :subject, :status, :created, :activated)""",
+    ).bind("id", member.id).bind("tenant", tenantId).bind("email", member.email).bind("name", member.displayName).bindOrNull("subject", member.subject)
+        .bind("status", member.status.name).bind("created", member.createdAt.utc()).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).await()
+
+    override suspend fun update(tenantId: UUID, member: Member): Boolean = db.sql(
+        """UPDATE member SET display_name = :name, subject = :subject, status = :status, activated_at = :activated, version = version + 1
+           WHERE tenant_id = :tenant AND id = :id AND version = :version""",
+    ).bind("name", member.displayName).bindOrNull("subject", member.subject).bind("status", member.status.name).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc())
+        .bind("tenant", tenantId).bind("id", member.id).bind("version", member.version).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun replaceRoles(tenantId: UUID, memberId: UUID, roleIds: Set<UUID>) {
+        db.sql("DELETE FROM member_role WHERE tenant_id = :tenant AND member_id = :member").bind("tenant", tenantId).bind("member", memberId).await()
+        db.sql("INSERT INTO member_role (tenant_id, member_id, role_id) SELECT :tenant, :member, unnest(:roles::uuid[])")
+            .bind("tenant", tenantId).bind("member", memberId).bind("roles", roleIds.toTypedArray()).await()
+    }
+
+    override suspend fun activeAdministrators(tenantId: UUID): Int = db.sql(
+        """SELECT count(*)::int AS n FROM member m JOIN member_role mr ON mr.tenant_id = m.tenant_id AND mr.member_id = m.id
+           JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND r.system""",
+    ).bind("tenant", tenantId).map { r -> r.int("n") }.awaitOne()
+
+    override suspend fun lockAdministration(tenantId: UUID) {
+        db.sql("SELECT id FROM tenant WHERE id = :tenant FOR UPDATE").bind("tenant", tenantId).map { r -> r.uuid("id") }.awaitOne()
+    }
+
+    private fun Readable.roleIds() = get("role_ids", Array<UUID>::class.java)!!.toSet()
+    private fun Readable.toMember() = Member(
+        uuid("id"), text("email"), text("display_name"), uuidOrNull("subject"), MemberStatus.valueOf(text("status")),
+        instant("created_at"), instantOrNull("activated_at"), long("version"), emptyList(),
+    )
+
+    private companion object {
+        const val ROLE_IDS = "ARRAY(SELECT mr.role_id FROM member_role mr WHERE mr.tenant_id = m.tenant_id AND mr.member_id = m.id) AS role_ids"
+    }
+}

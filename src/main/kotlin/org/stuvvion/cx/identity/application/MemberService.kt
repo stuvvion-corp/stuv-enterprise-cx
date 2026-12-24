@@ -1,0 +1,128 @@
+package org.stuvvion.cx.identity.application
+
+import java.time.Clock
+import java.util.UUID
+import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.identity.api.AccessGate
+import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.domain.Member
+import org.stuvvion.cx.identity.domain.MemberStatus
+import org.stuvvion.cx.identity.domain.Role
+import org.stuvvion.cx.shared.application.ProfileDirectory
+import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.ForbiddenOperationException
+import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.NotFoundException
+import org.stuvvion.cx.shared.domain.requiredText
+import org.stuvvion.cx.shared.domain.staleVersion
+
+class MemberService(
+    private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
+    private val gate: AccessGate, private val audit: AuditTrail, private val tx: TenantTransaction, private val clock: Clock,
+) {
+    suspend fun page(caller: Caller, search: String?, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
+        members.page(caller.tenantId, search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }, after, limit.coerceIn(1, 200))
+    }
+
+    /** Deja preparados los roles. La persona se activa sola al entrar con ese correo verificado: no espera a otro administrador. */
+    suspend fun invite(caller: Caller, email: String, displayName: String, roleIds: Set<UUID>): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        val address = email.trim().lowercase()
+        if (address.length > 254 || !EMAIL.matches(address)) throw InvalidInputException("El correo no es válido.")
+        requireAllowedDomain(address)
+        val name = requiredText(displayName, "Nombre")
+        val granted = grantable(caller, actor, roleIds)
+        if (members.findByEmail(caller.tenantId, address) != null) throw ConflictException("Ya existe una persona con ese correo.")
+        val member = Member(UUID.randomUUID(), address, name, null, MemberStatus.INVITED, clock.instant(), null, 1, granted)
+        members.insert(caller.tenantId, member)
+        members.replaceRoles(caller.tenantId, member.id, roleIds)
+        audit.record(actor.entry(caller, "member.invited", "member", member.id, after = snapshot(member)))
+        member
+    }
+
+    suspend fun changeRoles(caller: Caller, id: UUID, roleIds: Set<UUID>, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        members.lockAdministration(caller.tenantId)
+        val before = manageable(caller, actor, id)
+        val granted = grantable(caller, actor, roleIds)
+        val after = save(caller, before.copy(roles = granted, version = version))
+        members.replaceRoles(caller.tenantId, id, roleIds)
+        requireAdministrator(caller)
+        audit.record(actor.entry(caller, "member.roles_changed", "member", id, snapshot(before), snapshot(after)))
+        after
+    }
+
+    suspend fun suspendAccess(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        members.lockAdministration(caller.tenantId)
+        val before = manageable(caller, actor, id)
+        if (id == actor.memberId) throw ConflictException("No puedes suspender tu propio acceso.")
+        if (before.status == MemberStatus.SUSPENDED) throw ConflictException("El acceso ya está suspendido.")
+        val after = save(caller, before.copy(status = MemberStatus.SUSPENDED, version = version))
+        requireAdministrator(caller)
+        audit.record(actor.entry(caller, "member.suspended", "member", id, snapshot(before), snapshot(after)))
+        after
+    }
+
+    suspend fun reactivate(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        val before = manageable(caller, actor, id)
+        if (before.status != MemberStatus.SUSPENDED) throw ConflictException("El acceso no está suspendido.")
+        requireAllowedDomain(before.email)
+        // Quien nunca llegó a entrar vuelve a quedar invitado.
+        val after = save(caller, before.copy(status = if (before.subject == null) MemberStatus.INVITED else MemberStatus.ACTIVE, version = version))
+        audit.record(actor.entry(caller, "member.reactivated", "member", id, snapshot(before), snapshot(after)))
+        after
+    }
+
+    /** La invitada demuestra con Management que el correo es suyo. Las políticas se vuelven a comprobar: pudieron cambiar desde la invitación. */
+    suspend fun activate(caller: Caller): Member {
+        val profile = profiles.profileOf(caller)
+        if (!profile.emailVerified) throw ForbiddenOperationException("Verifica tu correo en tu cuenta STUVVION antes de entrar.")
+        val email = profile.email.trim().lowercase()
+        return tx.inTenant(caller.tenantId) {
+            val invited = members.findByEmail(caller.tenantId, email)?.takeIf { it.status == MemberStatus.INVITED }
+                ?: throw ForbiddenOperationException("No hay una invitación pendiente para tu correo.")
+            requireAllowedDomain(email)
+            val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = caller.subject, activatedAt = clock.instant()))
+            audit.record(after.toActor().entry(caller, "member.activated", "member", after.id, snapshot(invited), snapshot(after)))
+            after
+        }
+    }
+
+    private suspend fun save(caller: Caller, member: Member): Member {
+        if (!members.update(caller.tenantId, member)) throw staleVersion()
+        return member.copy(version = member.version + 1)
+    }
+
+    private suspend fun requireAllowedDomain(email: String) {
+        val allowed = policy.allowedEmailDomains()
+        if (allowed.isNotEmpty() && email.substringAfterLast('@') !in allowed) throw InvalidInputException("El dominio del correo no está permitido por la configuración del espacio.")
+    }
+
+    /** Nadie administra a quien puede más que él. */
+    private suspend fun manageable(caller: Caller, actor: Actor, id: UUID): Member {
+        val member = members.find(caller.tenantId, id) ?: throw NotFoundException("No existe esa persona.")
+        if (!actor.permissions.containsAll(member.permissions)) throw ForbiddenOperationException("Esa persona tiene permisos que tú no tienes.")
+        return member
+    }
+
+    /** Nadie concede permisos que no tiene. */
+    private suspend fun grantable(caller: Caller, actor: Actor, ids: Set<UUID>): List<Role> {
+        if (ids.isEmpty()) throw InvalidInputException("Elige al menos un rol.")
+        val chosen = roles.all(caller.tenantId).filter { it.id in ids }
+        if (chosen.size != ids.size) throw InvalidInputException("Alguno de los roles no existe.")
+        // El rol Administrador recibirá también los permisos futuros: solo lo concede otro administrador.
+        val administrator = chosen.any { it.system } && members.find(caller.tenantId, actor.memberId)?.administrator != true
+        if (administrator || !actor.permissions.containsAll(chosen.flatMap { it.permissions })) throw ForbiddenOperationException("No puedes conceder permisos que tú no tienes.")
+        return chosen
+    }
+
+    private suspend fun requireAdministrator(caller: Caller) {
+        if (members.activeAdministrators(caller.tenantId) == 0) throw ConflictException("El espacio debe conservar al menos una persona administradora activa.")
+    }
+
+    private fun snapshot(m: Member) = mapOf("email" to m.email, "status" to m.status.name, "roles" to m.roles.map { it.name }.sorted())
+
+    private companion object { val EMAIL = Regex("[^\\s@]+@[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\.[a-z]{2,}") }
+}

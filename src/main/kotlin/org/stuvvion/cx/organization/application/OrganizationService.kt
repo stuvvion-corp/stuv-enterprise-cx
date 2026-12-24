@@ -1,0 +1,101 @@
+package org.stuvvion.cx.organization.application
+
+import java.util.UUID
+import org.stuvvion.cx.audit.api.AuditEntry
+import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.identity.api.AccessGate
+import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.organization.domain.Institution
+import org.stuvvion.cx.organization.domain.InstitutionKind
+import org.stuvvion.cx.organization.domain.OrgUnit
+import org.stuvvion.cx.organization.domain.UnitKind
+import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.NotFoundException
+import org.stuvvion.cx.shared.domain.requiredText
+import org.stuvvion.cx.shared.domain.staleVersion
+
+interface OrganizationRepository {
+    suspend fun units(tenantId: UUID): List<OrgUnit>
+    suspend fun insert(tenantId: UUID, unit: OrgUnit)
+    suspend fun update(tenantId: UUID, unit: OrgUnit): Boolean
+    suspend fun replaceMembers(tenantId: UUID, unitId: UUID, memberIds: Set<UUID>)
+    suspend fun membersExist(tenantId: UUID, memberIds: Set<UUID>): Boolean
+    suspend fun institutions(tenantId: UUID): List<Institution>
+    suspend fun insert(tenantId: UUID, institution: Institution)
+    suspend fun update(tenantId: UUID, institution: Institution): Boolean
+}
+
+/** Las unidades e instituciones no se borran: se desactivan, para que su historia siga teniendo sentido. */
+class OrganizationService(private val repository: OrganizationRepository, private val gate: AccessGate, private val audit: AuditTrail) {
+    suspend fun units(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.units(caller.tenantId) }
+
+    suspend fun createUnit(caller: Caller, parentId: UUID?, kind: UnitKind, name: String): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+        val units = repository.units(caller.tenantId)
+        if (parentId != null) {
+            val parent = units.find { it.id == parentId && it.active } ?: throw InvalidInputException("La unidad superior no existe o está inactiva.")
+            if (!parent.canContain(kind)) throw InvalidInputException("Ese tipo de unidad no puede ir dentro de la unidad elegida.")
+        }
+        val unit = OrgUnit(UUID.randomUUID(), parentId, kind, requiredText(name, "Nombre"), true, 1, emptyList())
+        requireFreeName(units, unit)
+        repository.insert(caller.tenantId, unit)
+        record(caller, actor, "org_unit.created", "org_unit", unit.id, after = snapshot(unit))
+        unit
+    }
+
+    suspend fun updateUnit(caller: Caller, id: UUID, name: String, active: Boolean, version: Long): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+        val units = repository.units(caller.tenantId)
+        val before = units.find { it.id == id } ?: throw NotFoundException("No existe esa unidad.")
+        val after = before.copy(name = requiredText(name, "Nombre"), active = active, version = version)
+        requireFreeName(units, after)
+        if (!active && units.any { it.parentId == id && it.active }) throw ConflictException("Desactiva primero las unidades que dependen de ella.")
+        if (active && units.any { it.id == before.parentId && !it.active }) throw ConflictException("Activa primero la unidad superior.")
+        if (!repository.update(caller.tenantId, after)) throw staleVersion()
+        record(caller, actor, "org_unit.updated", "org_unit", id, snapshot(before), snapshot(after))
+        after.copy(version = version + 1)
+    }
+
+    suspend fun assignMembers(caller: Caller, id: UUID, memberIds: Set<UUID>): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+        val unit = repository.units(caller.tenantId).find { it.id == id && it.active } ?: throw NotFoundException("No existe esa unidad activa.")
+        if (!repository.membersExist(caller.tenantId, memberIds)) throw InvalidInputException("Alguna de las personas no existe.")
+        repository.replaceMembers(caller.tenantId, id, memberIds)
+        record(caller, actor, "org_unit.members_changed", "org_unit", id, mapOf("memberIds" to unit.memberIds), mapOf("memberIds" to memberIds.toList()))
+        unit.copy(memberIds = memberIds.toList())
+    }
+
+    suspend fun institutions(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.institutions(caller.tenantId) }
+
+    suspend fun createInstitution(caller: Caller, code: String, name: String, kind: InstitutionKind): Institution = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+        val normalized = code.trim().uppercase()
+        if (!CODE.matches(normalized)) throw InvalidInputException("El código admite de 2 a 30 letras, números, guion o guion bajo.")
+        if (repository.institutions(caller.tenantId).any { it.code == normalized }) throw ConflictException("Ya existe una institución con ese código.")
+        val institution = Institution(UUID.randomUUID(), normalized, requiredText(name, "Nombre"), kind, true, 1)
+        repository.insert(caller.tenantId, institution)
+        record(caller, actor, "institution.created", "institution", institution.id, after = snapshot(institution))
+        institution
+    }
+
+    /** El código no cambia: es la referencia estable para archivos y contratos. */
+    suspend fun updateInstitution(caller: Caller, id: UUID, name: String, kind: InstitutionKind, active: Boolean, version: Long): Institution =
+        gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+            val before = repository.institutions(caller.tenantId).find { it.id == id } ?: throw NotFoundException("No existe esa institución.")
+            val after = before.copy(name = requiredText(name, "Nombre"), kind = kind, active = active, version = version)
+            if (!repository.update(caller.tenantId, after)) throw staleVersion()
+            record(caller, actor, "institution.updated", "institution", id, snapshot(before), snapshot(after))
+            after.copy(version = version + 1)
+        }
+
+    private fun requireFreeName(units: List<OrgUnit>, unit: OrgUnit) {
+        if (units.any { it.id != unit.id && it.parentId == unit.parentId && it.name.equals(unit.name, ignoreCase = true) }) throw ConflictException("Ya existe una unidad con ese nombre en el mismo nivel.")
+    }
+
+    private suspend fun record(caller: Caller, actor: Actor, action: String, type: String, id: UUID, before: Map<String, Any?>? = null, after: Map<String, Any?>? = null) =
+        audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, action, type, id.toString(), before, after))
+
+    private fun snapshot(u: OrgUnit) = mapOf("kind" to u.kind.name, "name" to u.name, "active" to u.active, "parentId" to u.parentId)
+    private fun snapshot(i: Institution) = mapOf("code" to i.code, "name" to i.name, "kind" to i.kind.name, "active" to i.active)
+
+    private companion object { val CODE = Regex("[A-Z0-9_-]{2,30}") }
+}
