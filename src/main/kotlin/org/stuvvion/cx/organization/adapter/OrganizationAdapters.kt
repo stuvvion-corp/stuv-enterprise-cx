@@ -39,16 +39,21 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
         """SELECT u.*, ARRAY(SELECT m.member_id FROM org_unit_member m WHERE m.tenant_id = u.tenant_id AND m.unit_id = u.id) AS member_ids
            FROM org_unit u WHERE u.tenant_id = :tenant ORDER BY lower(u.name)""",
     ).bind("tenant", tenantId).map { r ->
-        OrgUnit(r.uuid("id"), r.uuidOrNull("parent_id"), UnitKind.valueOf(r.text("kind")), r.text("name"), r.bool("active"), r.long("version"), r.uuids("member_ids"))
+        OrgUnit(r.uuid("id"), r.uuidOrNull("parent_id"), UnitKind.valueOf(r.text("kind")), r.text("name"), r.bool("active"), r.long("version"), r.uuids("member_ids"), r.uuidOrNull("leader_id"))
     }.flow().toList()
+
+    override suspend fun lockStructure(tenantId: UUID) {
+        db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))").bind("key", "org:$tenantId").fetch().awaitRowsUpdated()
+    }
 
     override suspend fun insert(tenantId: UUID, unit: OrgUnit) = db.sql(
         "INSERT INTO org_unit (id, tenant_id, parent_id, kind, name, active) VALUES (:id, :tenant, :parent, :kind, :name, :active)",
     ).bind("id", unit.id).bind("tenant", tenantId).bindOrNull("parent", unit.parentId).bind("kind", unit.kind.name).bind("name", unit.name).bind("active", unit.active).await()
 
     override suspend fun update(tenantId: UUID, unit: OrgUnit): Boolean = db.sql(
-        "UPDATE org_unit SET name = :name, active = :active, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version",
-    ).bind("name", unit.name).bind("active", unit.active).bind("tenant", tenantId).bind("id", unit.id).bind("version", unit.version).fetch().awaitRowsUpdated() == 1L
+        "UPDATE org_unit SET name = :name, active = :active, parent_id = :parent, leader_id = :leader, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version",
+    ).bind("name", unit.name).bind("active", unit.active).bindOrNull("parent", unit.parentId).bindOrNull("leader", unit.leaderId)
+        .bind("tenant", tenantId).bind("id", unit.id).bind("version", unit.version).fetch().awaitRowsUpdated() == 1L
 
     override suspend fun replaceMembers(tenantId: UUID, unitId: UUID, memberIds: Set<UUID>) {
         db.sql("DELETE FROM org_unit_member WHERE tenant_id = :tenant AND unit_id = :unit").bind("tenant", tenantId).bind("unit", unitId).await()
@@ -77,7 +82,7 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
 }
 
 data class CreateUnitRequest(val parentId: UUID? = null, val kind: UnitKind, val name: String)
-data class UpdateUnitRequest(val name: String, val active: Boolean, val version: Long)
+data class UpdateUnitRequest(val name: String, val active: Boolean, val parentId: UUID? = null, val leaderId: UUID? = null, val version: Long)
 data class UnitMembersRequest(val memberIds: Set<UUID>)
 data class CreateInstitutionRequest(val code: String, val name: String, val kind: InstitutionKind)
 data class UpdateInstitutionRequest(val name: String, val kind: InstitutionKind, val active: Boolean, val version: Long)
@@ -92,7 +97,7 @@ class OrganizationController(private val organization: OrganizationService) {
     suspend fun createUnit(caller: Caller, @RequestBody body: CreateUnitRequest) = organization.createUnit(caller, body.parentId, body.kind, body.name)
 
     @PutMapping("/org-units/{id}")
-    suspend fun updateUnit(caller: Caller, @PathVariable id: UUID, @RequestBody body: UpdateUnitRequest) = organization.updateUnit(caller, id, body.name, body.active, body.version)
+    suspend fun updateUnit(caller: Caller, @PathVariable id: UUID, @RequestBody body: UpdateUnitRequest) = organization.updateUnit(caller, id, body.name, body.active, body.parentId, body.leaderId, body.version)
 
     @PutMapping("/org-units/{id}/members")
     suspend fun assignMembers(caller: Caller, @PathVariable id: UUID, @RequestBody body: UnitMembersRequest) = organization.assignMembers(caller, id, body.memberIds)

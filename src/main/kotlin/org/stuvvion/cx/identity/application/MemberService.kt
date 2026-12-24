@@ -24,8 +24,16 @@ class MemberService(
     private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
     private val gate: AccessGate, private val audit: AuditTrail, private val tx: TenantTransaction, private val clock: Clock,
 ) {
-    suspend fun page(caller: Caller, search: String?, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
-        members.page(caller.tenantId, search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }, after, limit.coerceIn(1, 200))
+    suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
+        members.page(caller.tenantId, filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
+    }
+
+    /** El nombre con el que se la ve en CX; el de su cuenta STUVVION no cambia. */
+    suspend fun rename(caller: Caller, id: UUID, displayName: String, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        val before = manageable(caller, actor, id)
+        val after = save(caller, before.copy(displayName = requiredText(displayName, "Nombre"), version = version))
+        audit.record(actor.entry(caller, "member.renamed", "member", id, mapOf("displayName" to before.displayName), mapOf("displayName" to after.displayName)))
+        after
     }
 
     /** Deja preparados los roles. La persona se activa sola al entrar con ese correo verificado: no espera a otro administrador. */

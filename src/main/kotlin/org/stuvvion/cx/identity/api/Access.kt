@@ -14,6 +14,7 @@ enum class Permission(val code: String, val description: String) {
     ORGANIZATION_MANAGE("organization.manage", "Editar la estructura, los equipos y las instituciones"),
     CONFIGURATION_READ("configuration.read", "Ver la configuración y su historial"),
     CONFIGURATION_MANAGE("configuration.manage", "Cambiar y revertir la configuración"),
+    CONFIGURATION_APPROVE("configuration.approve", "Aprobar o rechazar cambios de configuración de otras personas"),
     AUDIT_READ("audit.read", "Consultar la auditoría");
 
     companion object {
@@ -34,6 +35,14 @@ enum class Membership { NONE, INVITED, ACTIVE, SUSPENDED }
 
 /** [actor] solo existe cuando la persona está activa. */
 data class Standing(val membership: Membership, val actor: Actor? = null)
+
+/** Para otros contextos. Se llaman dentro de la transacción del tenant. */
+interface Directory {
+    /** Personas activas, distintas de [except], que tienen [permission]. */
+    suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
+    /** La persona existe y no está suspendida. */
+    suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
+}
 
 /** Para el contexto de tenants. Se llama dentro de su transacción. */
 interface Memberships {

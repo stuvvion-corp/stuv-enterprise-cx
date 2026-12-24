@@ -278,6 +278,87 @@ class PlatformCoreIT {
         }
     }
 
+    // ---- administración ----
+    @Test fun `with approval required a change waits for a second person`() {
+        val admin = workspace()
+        val gate = "/api/v1/settings/configuration.approvalRequired"
+        val zone = "/api/v1/settings/platform.timezone"
+        admin.put(gate, mapOf("value" to true, "expectedVersion" to 0)).ok(409) // no hay quien apruebe
+        val (other, _) = join(admin, role(admin, "Aprobador", "configuration.read", "configuration.manage", "configuration.approve"))
+        admin.put(gate, mapOf("value" to true, "expectedVersion" to 0)).ok()
+
+        val proposed = admin.put(zone, mapOf("value" to "America/Lima", "expectedVersion" to 0)).ok()
+        assertEquals("America/Guayaquil", proposed.text("value"))
+        val id = proposed["pending"].text("id")
+        admin.put(zone, mapOf("value" to "America/Bogota", "expectedVersion" to 0)).ok(409) // ya hay una pendiente
+        admin.post("/api/v1/config-changes/$id/approval").ok(403)
+        other.post("/api/v1/config-changes/$id/approval").ok()
+        other.post("/api/v1/config-changes/$id/approval").ok(409)
+        val version = admin.get("$zone/history").ok().toList().single()
+        assertEquals(admin.email, version.text("createdBy"))
+        assertEquals(other.email, version.text("approvedBy"))
+
+        // Quitar la exigencia también necesita aprobación.
+        val off = admin.put(gate, mapOf("value" to false, "expectedVersion" to 1)).ok()["pending"].text("id")
+        other.post("/api/v1/config-changes/$off/rejection", mapOf("note" to "Aún no")).ok()
+        val again = admin.put(gate, mapOf("value" to false, "expectedVersion" to 1)).ok()["pending"].text("id")
+        other.post("/api/v1/config-changes/$again/withdrawal").ok(403)
+        admin.post("/api/v1/config-changes/$again/withdrawal").ok()
+        val statuses = admin.get("/api/v1/config-changes").ok().toList().map { it.text("status") }.sorted()
+        assertEquals(listOf("APPROVED", "REJECTED", "WITHDRAWN"), statuses)
+        assertContains(actions(admin), "setting.change_approved")
+        TestDatabase.connect(TestDatabase.APP).use { c ->
+            c.createStatement().execute("SELECT set_config('app.tenant_id', '${admin.organization}', false)")
+            assertContains(assertFailsWith<SQLException> { c.createStatement().execute("UPDATE config_change SET status = 'PENDING'") }.message.orEmpty(), "append-only")
+        }
+    }
+
+    @Test fun `teams can move and have a leader, never an invalid one`() {
+        val admin = workspace()
+        val (_, leader) = join(admin, role(admin, "Supervisor", "organization.read"))
+        val area = admin.post("/api/v1/org-units", mapOf("kind" to "DEPARTMENT", "name" to "Cobranza")).ok(201).text("id")
+        val team = admin.post("/api/v1/org-units", mapOf("kind" to "TEAM", "name" to "Mora temprana")).ok(201).text("id")
+        val path = "/api/v1/org-units/$team"
+        val moved = admin.put(path, mapOf("name" to "Mora temprana", "active" to true, "parentId" to area, "leaderId" to leader, "version" to 1)).ok()
+        assertEquals(area, moved.text("parentId"))
+        assertEquals(leader, moved.text("leaderId"))
+        admin.put("/api/v1/org-units/$area", mapOf("name" to "Cobranza", "active" to true, "parentId" to team, "version" to 1)).ok(400)
+        admin.put(path, mapOf("name" to "Mora temprana", "active" to true, "leaderId" to UUID.randomUUID(), "version" to 2)).ok(400)
+        admin.post("/api/v1/members/$leader/suspension", mapOf("version" to member(admin, leader)["version"].longValue())).ok()
+        val other = admin.post("/api/v1/org-units", mapOf("kind" to "TEAM", "name" to "Otro")).ok(201).text("id")
+        admin.put("/api/v1/org-units/$other", mapOf("name" to "Otro", "active" to true, "leaderId" to leader, "version" to 1)).ok(400)
+    }
+
+    @Test fun `people can be renamed and filtered, and the workspace renamed`() {
+        val admin = workspace()
+        val roleId = role(admin, "Agente", "members.read")
+        val (agent, id) = join(admin, roleId)
+        invite(admin, "pendiente@andino.ec", roleId)
+        val renamed = admin.put("/api/v1/members/$id", mapOf("displayName" to "Ana Vera", "version" to member(admin, id)["version"].longValue())).ok()
+        assertEquals("Ana Vera", renamed.text("displayName"))
+        assertEquals(listOf("members.read"), renamed.texts("permissions"))
+        agent.put("/api/v1/members/$id", mapOf("displayName" to "Otra", "version" to 1)).ok(403)
+        assertEquals(1, admin.get("/api/v1/members?status=INVITED").ok().size())
+        assertEquals(2, admin.get("/api/v1/members?roleId=$roleId").ok().size())
+        agent.put("/api/v1/tenant", mapOf("name" to "Mío")).ok(403)
+        assertEquals("Andino CX", admin.put("/api/v1/tenant", mapOf("name" to "Andino CX")).ok().text("tenantName"))
+    }
+
+    @Test fun `audit can be filtered and exported without formulas`() {
+        val admin = workspace()
+        role(admin, "=HYPERLINK(1)", "members.read")
+        assertEquals(listOf("role.created"), admin.get("/api/v1/audit-events?entityType=role").ok().toList().map { it.text("action") })
+        assertEquals(0, admin.get("/api/v1/audit-events?actor=nadie").ok().size())
+        assertEquals(0, admin.get("/api/v1/audit-events?to=2000-01-01T00:00:00Z").ok().size())
+        val csv = http.get().uri("/api/v1/audit-events/export?entityType=role").header("Authorization", "Bearer ${FakeManagement.token(admin)}").accept(MediaType.APPLICATION_JSON)
+            .exchange().expectStatus().isOk.expectBody(String::class.java).returnResult().responseBody!!
+        assertTrue(csv.startsWith("seq,fecha,actor"))
+        assertEquals(2, csv.trim().lines().size)
+        assertContains(actions(admin), "audit.exported")
+        val (agent, _) = join(admin, role(admin, "Sin auditoría", "members.read"))
+        agent.get("/api/v1/audit-events/export").ok(403)
+    }
+
     @Test fun `health is public and the rest is closed`() {
         assertEquals("UP", call(null, HttpMethod.GET, "/actuator/health/readiness").ok().text("status"))
         assertEquals(401, call(null, HttpMethod.GET, "/actuator/prometheus").status)
@@ -285,7 +366,7 @@ class PlatformCoreIT {
 
     companion object {
         private val JSON = JsonMapper.builder().build()
-        private val TABLES = listOf("tenant", "member", "role", "member_role", "org_unit", "org_unit_member", "institution", "setting_version", "audit_event")
+        private val TABLES = listOf("tenant", "member", "role", "member_role", "org_unit", "org_unit_member", "institution", "setting_version", "audit_event", "config_change")
         private val enabled = List(60) { UUID.randomUUID() }
         private val next = java.util.concurrent.atomic.AtomicInteger()
         private fun newOrganization() = enabled[next.getAndIncrement()]
