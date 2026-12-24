@@ -23,7 +23,7 @@ data class CarrierPlan(val name: String, val notes: String? = null, val active: 
     }
 }
 
-enum class Transport { UDP, TCP, TLS }
+enum class Transport { UDP, TCP }
 
 /** Cómo quiere el carrier los números: +593991234567, 593991234567 o 0991234567. */
 enum class NumberFormat { E164, DIGITS, NATIONAL }

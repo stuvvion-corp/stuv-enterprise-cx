@@ -18,13 +18,13 @@ end
 local section = XML_REQUEST["section"]
 if section == "directory" then
   local user = params:getHeader("user") or ""
-  local purpose = params:getHeader("action") or ""
   if user:match("^[%w%.%-_]+$") and #user <= 120 then
     local found = ask("lines/" .. user)
     if found then document("directory", '<domain name="cx"><user id="' .. user .. '">' .. found .. "</user></domain>") end
   end
 elseif section == "configuration" and XML_REQUEST["key_value"] == "sofia.conf" then
-  local common = '<param name="rtp-ip" value="' .. env("bind_ip") .. '"/><param name="sip-ip" value="' .. env("bind_ip") .. '"/><param name="ext-rtp-ip" value="' .. env("public_ip")
+  -- El temporizador marca el ritmo del audio: sin él, tonos, música y grabaciones irían a la velocidad de lo que llega.
+  local common = '<param name="rtp-timer-name" value="soft"/><param name="rtp-ip" value="' .. env("bind_ip") .. '"/><param name="sip-ip" value="' .. env("bind_ip") .. '"/><param name="ext-rtp-ip" value="' .. env("public_ip")
     .. '"/><param name="ext-sip-ip" value="' .. env("public_ip") .. '"/><param name="dialplan" value="XML"/><param name="dtmf-type" value="rfc2833"/><param name="user-agent-string" value="STUV CX"/>'
     .. '<param name="rtp-timeout-sec" value="60"/><param name="rtp-hold-timeout-sec" value="1800"/><param name="manage-presence" value="false"/><param name="nonce-ttl" value="60"/>'
     .. '<param name="inbound-codec-prefs" value="PCMU,PCMA,G722,opus"/><param name="outbound-codec-prefs" value="PCMU,PCMA"/><param name="inbound-codec-negotiation" value="generous"/>'

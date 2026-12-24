@@ -162,26 +162,26 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
     override suspend fun exists(node: String, channel: UUID): Boolean? =
         withTimeoutOrNull(ANSWER_MILLIS) { links.find { it.address.name == node }?.send("api uuid_exists $channel")?.await() }?.trim()?.let { it == "true" }
 
-    /** Todos los datos son UUID, teléfonos normalizados o dígitos ya comprobados: nada de lo que escribe una persona llega sin filtrar. */
+    /** Donde hay tonos, las acciones se separan con ^ y no con comas, que forman parte del tono. Todos los datos son UUID, teléfonos normalizados o dígitos ya comprobados: nada de lo que escribe una persona llega sin filtrar. */
     private fun command(order: Order): String = when (order) {
         is Order.Dial -> "bgapi originate {origination_uuid=${order.channel},cx_out=true,hangup_after_bridge=true,ignore_early_media=true,originate_timeout=${order.timeout.seconds}," +
             "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
         is Order.Ringback -> "bgapi uuid_broadcast ${order.line} tone_stream://%(1200,4600,425);loops=-1 aleg"
         is Order.Connect -> "bgapi uuid_bridge ${order.line} ${order.channel}\nJob-UUID: ${order.channel}"
-        is Order.Music -> "bgapi uuid_transfer ${order.channel} 'answer:,endless_playback:$music' inline"
+        is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline"
         is Order.Hangup -> "bgapi uuid_kill ${order.channel} ${if (order.refuse) "NORMAL_TEMPORARY_FAILURE" else "NORMAL_CLEARING"}"
         is Order.Record -> "bgapi uuid_record ${order.channel} start $recordings/${order.file}"
         is Order.PauseRecording -> "bgapi uuid_record ${order.channel} ${if (order.paused) "mask" else "unmask"} $recordings/${order.file}"
         is Order.StopRecording -> "bgapi uuid_record ${order.channel} stop $recordings/${order.file}"
         is Order.Digits -> "bgapi uuid_send_dtmf ${order.channel} ${order.digits}"
         is Order.Spy -> "bgapi uuid_transfer ${order.line} '" + when (order.mode) {
-            MonitorMode.LISTEN -> "set:eavesdrop_whisper_bleg=false,eavesdrop:${order.channel},park:"
+            MonitorMode.LISTEN -> "eavesdrop:${order.channel},park:"
             // El canal vigilado es el del cliente; «bleg» es quien habla con él: la persona que atiende.
-            MonitorMode.WHISPER -> "set:eavesdrop_whisper_bleg=true,eavesdrop:${order.channel},park:"
+            MonitorMode.WHISPER -> "set:eavesdrop_whisper_aleg=true,eavesdrop:${order.channel},park:"
             MonitorMode.BARGE -> "three_way:${order.channel},park:"
         } + "' inline"
         is Order.Rest -> "bgapi uuid_transfer ${order.line} park: inline"
-        is Order.TestTone -> "bgapi uuid_transfer ${order.channel} 'playback:tone_stream://%(800,400,600);loops=3,hangup:NORMAL_CLEARING' inline"
+        is Order.TestTone -> "bgapi uuid_transfer ${order.channel} 'm:^:playback:tone_stream://%(800,400,600);loops=3^hangup:NORMAL_CLEARING' inline"
         is Order.ReloadTrunks -> "bgapi " + if (order.dropped.isEmpty()) "sofia profile carriers rescan" else "sofia profile carriers killgw ${order.dropped.single()}"
     }
 
@@ -252,9 +252,11 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
             while (true) {
                 val xml = withTimeoutOrNull(ANSWER_MILLIS) { send("api sofia xmlstatus gateway")?.await() }.orEmpty()
                 for (g in GATEWAY.findAll(xml)) {
-                    val (name, state, status) = g.destructured
+                    val (name, answered, state, status) = g.destructured
                     val trunk = uuid(name.substringBefore('.')) ?: continue
                     val up = status == "UP" && (state == "REGED" || state == "NOREG")
+                    // El nodo da por buena una troncal nueva antes de preguntarle: todavía no se sabe.
+                    if (up && answered.toDoubleOrNull() == 0.0) continue
                     if (trunks.put(trunk, up) != up) emit(SwitchEvent.TrunkState(address.name, trunk, up))
                 }
                 delay(TRUNKS_MILLIS)
@@ -303,7 +305,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
         const val RETRY_MILLIS = 2_000L
         const val ANSWER_MILLIS = 5_000L
         const val TRUNKS_MILLIS = 5_000L
-        val GATEWAY = Regex("<name>([^<]+)</name>.*?<state>([^<]+)</state>\\s*<status>([^<]+)</status>", RegexOption.DOT_MATCHES_ALL)
+        val GATEWAY = Regex("<name>([^<]+)</name>.*?<pingtime>([^<]+)</pingtime>.*?<state>([^<]+)</state>\\s*<status>([^<]+)</status>", RegexOption.DOT_MATCHES_ALL)
         fun uuid(text: String?): UUID? = text?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     }
 }

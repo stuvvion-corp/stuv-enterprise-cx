@@ -78,7 +78,10 @@ class TelecomConfigService(
     suspend fun testTrunk(caller: Caller, id: UUID, phone: String): AttemptView = gate.allow(caller, Permission.TELEPHONY_MANAGE) { actor ->
         val trunk = config.trunks(caller.tenantId).find { it.id == id } ?: throw NotFoundException("No existe esa troncal.")
         if (!trunk.plan.active) throw ConflictException("Activa la troncal para probarla.")
-        val own = config.numbers(caller.tenantId).find { it.plan.trunkId == id && it.plan.active } ?: throw ConflictException("La troncal necesita un número activo con el que llamar.")
+        // Una troncal de respaldo no suele tener números propios: usa el de una ruta que pasa por ella.
+        val numbers = config.numbers(caller.tenantId).filter { it.plan.active }
+        val borrowed = config.routes(caller.tenantId).filter { it.plan.active && id in it.plan.trunkIds }.map { it.plan.numberId }
+        val own = numbers.find { it.plan.trunkId == id } ?: numbers.find { it.id in borrowed } ?: throw ConflictException("La troncal necesita un número activo, propio o de una de sus rutas, con el que llamar.")
         val number = normalizedPhone(phone)
         val call = telephony.test(caller.tenantId, trunk, own.plan.phone, number)
         record(caller, actor, "telephony_trunk.tested", "telephony_trunk", id, after = mapOf("callId" to call.id))

@@ -64,7 +64,7 @@ abstract class HttpIT {
 
     companion object {
         val JSON: JsonMapper = JsonMapper.builder().build()
-        private val enabled = List(60) { UUID.randomUUID() }
+        private val enabled = List(100) { UUID.randomUUID() }
         private val next = java.util.concurrent.atomic.AtomicInteger()
         private fun newOrganization() = enabled[next.getAndIncrement()]
 

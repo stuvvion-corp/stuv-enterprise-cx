@@ -106,6 +106,8 @@ class SwitchEvents(
         tx.inTenant(tenant) {
             if (call.interactionId != null) desk.ended(tenant, call.interactionId, outcome, call.state == CallState.ANSWERED)
             calls.lockByChannel(tenant, event.channel)?.let { last ->
+                // La pasaron a otra campaña justo ahora: el aviso se repite y termina la que corresponde.
+                check(last.id == call.id) { "call was transferred" }
                 calls.update(tenant, last.copy(state = CallState.ENDED, endedAt = now, outcome = outcome))
                 last.memberId?.let { m -> telephony.channelOf(tenant, m) }?.takeIf { last.state != CallState.ANSWERED }?.let { switch.order(last.node, Order.Rest(it)) }
             }
@@ -119,8 +121,9 @@ class SwitchEvents(
         eachTenant(VoiceWork.OPEN) { tenant ->
             val open = tx.inTenant(tenant) { calls.lines(tenant).map { Triple(it.node, it.channel, it.since) } + calls.open(tenant).map { Triple(it.node, it.channel, it.createdAt) } }
             for ((name, channel, since) in open) {
-                if (Duration.between(since, now) < SETTLING) continue
                 val node = nodes[name]
+                // Lo recién abierto puede no verse todavía en la central, salvo que el nodo haya reiniciado después.
+                if (Duration.between(since, now) < SETTLING && (node?.since == null || since >= node.since)) continue
                 val gone = if (node == null || !node.up) node?.since == null || Duration.between(node.since, now) > UNREACHABLE else switch.exists(name, channel) == false
                 if (gone) hungUp(SwitchEvent.HungUp(channel, "NETWORK_OUT_OF_ORDER", null))
             }

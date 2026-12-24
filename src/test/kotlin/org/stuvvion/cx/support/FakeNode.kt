@@ -29,7 +29,7 @@ object FakeNode {
             when {
                 command.startsWith("auth ") -> send(socket, "Content-Type: command/reply\nReply-Text: ${if (command == "auth $PASSWORD") "+OK accepted" else "-ERR invalid"}\n\n")
                 command.startsWith("api ") -> {
-                    val body = if ("xmlstatus" in command) "<gateways>${gateways.map { (name, up) -> "<gateway><name>$name</name><state>NOREG</state><status>${if (up) "UP" else "DOWN"}</status></gateway>" }.joinToString("")}</gateways>" else "true"
+                    val body = if ("xmlstatus" in command) "<gateways>${gateways.map { (name, up) -> "<gateway><name>$name</name><pingtime>${if (up) "0.80" else "0.00"}</pingtime><state>NOREG</state><status>${if (up) "UP" else "DOWN"}</status></gateway>" }.joinToString("")}</gateways>" else "true"
                     send(socket, "Content-Type: api/response\nContent-Length: ${body.toByteArray().size}\n\n$body")
                 }
                 else -> { if (command.startsWith("bgapi ")) orders += command.removePrefix("bgapi "); send(socket, "Content-Type: command/reply\nReply-Text: +OK\n\n") }

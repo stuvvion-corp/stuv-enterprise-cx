@@ -1,0 +1,21 @@
+# Nodo de voz y carrier simulado, solo para desarrollo y solo en 127.0.0.1. Las claves son de laboratorio.
+# CX se arranca con:
+#   CX_TELEPHONY_NODES='voz-1|127.0.0.1|8021|ws://127.0.0.1:8081|127.0.0.1:5070'
+#   CX_TELEPHONY_ESL_PASSWORD=solo-laboratorio  CX_TELEPHONY_NODE_KEY=clave-de-laboratorio  CX_TELEPHONY_KEY=$(openssl rand -base64 32)
+#   CX_TELEPHONY_ALLOW_PRIVATE_CARRIERS=true
+name: stuv-cx-voice-lab
+services:
+  node:
+    image: stuv-cx-voice
+    network_mode: host
+    tty: true
+    environment: { FS_ESL_PASSWORD: solo-laboratorio, FS_BIND_IP: 127.0.0.1, FS_PUBLIC_IP: 127.0.0.1, CX_URL: "http://127.0.0.1:8083", CX_NODE_KEY: clave-de-laboratorio }
+    volumes: [recordings:/recordings]
+  carrier:
+    image: stuv-cx-voice
+    network_mode: host
+    tty: true
+    environment: { FS_ESL_PASSWORD: solo-laboratorio, FS_BIND_IP: 127.0.0.1, FS_ESL_PORT: 8121 }
+    volumes: ["./carrier.xml:/etc/voice/conf/freeswitch.xml:ro"]
+volumes:
+  recordings:

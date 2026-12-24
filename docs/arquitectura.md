@@ -10,19 +10,27 @@
 7. **Eventos.** Outbox e inbox en PostgreSQL (contexto `events`). El evento se guarda en la misma transacción que el cambio y se entrega **al menos una vez**; la bandeja de entrada evita aplicarlo dos veces. Tras 8 intentos queda como fallido hasta que una persona lo reintente. Broker cuando el volumen lo pida.
 8. **Frontera por institución.** Cada cliente, lead, campaña, oportunidad y venta es propio del espacio o de una institución. Los de una institución solo los ven las personas autorizadas en ella (o con `institutions.all`), y los duplicados nunca se buscan entre instituciones: una misma persona atendida para dos bancos tiene dos fichas. La auditoría sí es de todo el espacio.
 9. **Identidad del cliente.** Las coincidencias por documento, correo o teléfono van a revisión humana; nada se une solo. Unir enlaza una ficha a la otra sin mover ni borrar datos.
-10. **Telefonía aparte.** Señalización y medios en componentes especializados (candidatos: Kamailio, RTPengine, a validar con pruebas). Kotlin orquesta. Nada de audio en los event loops.
+10. **Telefonía aparte.** Señalización y medios en un nodo especializado; Kotlin orquesta y ningún audio pasa por sus event loops. Detalle en las decisiones 14 a 18.
 11. **Reparto del Contact Center.** El trabajo se entrega cuando el escritorio pregunta (`desk/sync`, cada pocos segundos); no hay procesos en memoria, así que cualquier réplica puede atender y un reinicio no pierde llamadas. PostgreSQL impide dos llamadas abiertas por persona y repartir dos veces el mismo contacto. Sin señal durante 90 s la persona queda desconectada y una llamada de entrada sin contestar vuelve a la cola a los 45 s. Pasar a WebSocket cuando la latencia o el número de agentes lo justifiquen.
 12. **Permiso para llamar.** Las campañas de venta y publicidad solo llaman a quien autorizó llamadas para esa finalidad; las de atención, a quien no las rechazó. Se comprueba al cargar la base y otra vez al entregar cada contacto. «No volver a llamar» revoca el consentimiento.
 13. **Configuración del Contact Center.** Colas, tipificaciones, formularios, pausas y campañas se versionan y no se borran, solo se desactivan. Restaurar guarda el contenido antiguo como versión nueva. Una llamada cerrada no se modifica y conserva la versión del formulario con que se respondió.
+
+14. **Motor de voz: FreeSWITCH.** Un solo componente cubre lo que pide la fase: SIP con carriers, teléfonos SIP, WebRTC, espera, grabación, escucha y susurro. Se probó en laboratorio con llamadas reales entre un navegador, el nodo y un carrier simulado. Kamailio y RTPengine reparten señalización y audio entre varios nodos, pero no graban ni mezclan: harían falta además de FreeSWITCH, no en su lugar. Se añadirán cuando un nodo no baste.
+15. **Línea abierta.** El teléfono de cada persona hace una sola llamada al nodo al conectarse y queda abierto; CX le une cada cliente. Así contestar es inmediato, vale igual para navegador y teléfono SIP, y quien llama nunca depende de que suene otro aparato.
+16. **CX decide, el nodo ejecuta.** Las órdenes salen solo cuando la transacción se confirma y los eventos se pueden repetir sin efecto. Lo que se pierda en un reinicio lo cierra un repaso cada 30 segundos y al reconectar. La configuración vive en PostgreSQL, versionada: el nodo no guarda nada.
+17. **Conmutación.** Para llamadas nuevas: si una troncal falla (no si la persona está ocupada o no contesta) se prueba la siguiente de la ruta, y la que no responde se salta. Una llamada ya contestada no se mueve de carrier ni de nodo: si cae, se corta y se registra. Prometer otra cosa exigiría replicar el audio en curso.
+18. **Secretos y grabaciones.** Las contraseñas de los carriers se cifran (AES-256-GCM) con una clave que solo está en el servidor, y la aplicación nunca las devuelve. Las grabaciones están en disco, se escuchan con permiso propio, cada escucha se audita y se borran al cumplir el plazo configurado.
 
 ## Vista
 ```
 KMP (web · Android · iOS · escritorio)
    │ HTTPS, Bearer de Management
 Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)
-              │ JWKS y /tenant/me
-              ▼
-          Management
+   │          │        └─ órdenes y eventos ─► Nodo de voz ◄─ SIP y audio ─► Carriers
+   │          │ JWKS y /tenant/me                  ▲
+   │          ▼                                    │ audio y wss
+   │      Management                               │
+   └───────────────────────────────────────────────┘
 ```
 
 ## Cuándo pasar de etapa

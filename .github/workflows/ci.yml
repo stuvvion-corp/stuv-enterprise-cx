@@ -29,3 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --build-arg JAVA_VERSION=${{ env.JAVA_VERSION }} -t stuv-enterprise-cx:ci .
+
+  # El nodo tiene que arrancar con su configuración, aunque no haya CX.
+  voice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t stuv-cx-voice telephony
+      - run: |
+          docker run -d --name voice --network host -e FS_ESL_PASSWORD=ci -e FS_BIND_IP=127.0.0.1 -e FS_PUBLIC_IP=127.0.0.1 -e CX_URL=http://127.0.0.1:9 -e CX_NODE_KEY=ci stuv-cx-voice
+          for i in $(seq 30); do docker exec voice /opt/freeswitch/bin/fs_cli -H 127.0.0.1 -p ci -x "sofia status" | grep -q "carriers.*RUNNING" && docker exec voice test -s /var/lib/voice/dtls-srtp.pem && exit 0; sleep 1; done
+          docker logs voice; exit 1

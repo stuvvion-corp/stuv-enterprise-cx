@@ -12,7 +12,7 @@
       <param name="listen-ip" value="127.0.0.1"/><param name="listen-port" value="8121"/><param name="password" value="solo-laboratorio"/>
     </settings></configuration>
     <configuration name="sofia.conf"><profiles><profile name="lab"><settings>
-      <param name="context" value="lab"/><param name="sip-ip" value="127.0.0.1"/><param name="rtp-ip" value="127.0.0.1"/><param name="sip-port" value="6060"/><param name="dialplan" value="XML"/>
+      <param name="context" value="lab"/><param name="rtp-timer-name" value="soft"/><param name="sip-ip" value="127.0.0.1"/><param name="rtp-ip" value="127.0.0.1"/><param name="sip-port" value="6060"/><param name="dialplan" value="XML"/>
       <param name="auth-calls" value="false"/><param name="inbound-codec-prefs" value="PCMU"/><param name="outbound-codec-prefs" value="PCMU"/>
     </settings></profile></profiles></configuration>
   </section>
@@ -24,7 +24,7 @@
       <action application="pre_answer"/><action application="playback" data="tone_stream://%(1500,0,425)"/><action application="answer"/><action application="playback" data="tone_stream://%(1000,0,600);loops=-1"/>
     </condition></extension>
     <extension name="talk"><condition field="destination_number" expression=".*">
-      <action application="ring_ready"/><action application="sleep" data="800"/><action application="answer"/><action application="playback" data="tone_stream://%(1000,0,600);loops=-1"/>
+      <action application="set_global" data="last_call=${uuid}"/><action application="ring_ready"/><action application="sleep" data="800"/><action application="answer"/><action application="playback" data="tone_stream://%(1000,0,600);loops=-1"/>
     </condition></extension>
   </context></section>
 </document>

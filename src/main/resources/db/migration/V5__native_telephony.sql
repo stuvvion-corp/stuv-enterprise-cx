@@ -39,7 +39,7 @@ CREATE TABLE telecom_trunk (
     name          text NOT NULL,
     host          text NOT NULL,
     port          int NOT NULL CHECK (port BETWEEN 1 AND 65535),
-    transport     text NOT NULL CHECK (transport IN ('UDP','TCP','TLS')),
+    transport     text NOT NULL CHECK (transport IN ('UDP','TCP')),
     domain        text,
     username      text,
     secret        bytea,
