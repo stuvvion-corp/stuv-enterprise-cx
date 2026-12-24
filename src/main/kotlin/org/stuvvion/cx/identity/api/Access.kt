@@ -32,7 +32,8 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_READ("telephony.read", "Ver carriers, troncales, números, rutas y el estado de la telefonía"),
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
-    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas");
+    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
+    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -57,8 +58,15 @@ data class Standing(val membership: Membership, val actor: Actor? = null)
 
 data class PersonRef(val id: UUID, val name: String)
 
+data class Invitee(val email: String, val displayName: String)
+
+/** Tipo del evento que pide avisar a una persona invitada. */
+const val INVITATION_EVENT = "member.invited"
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Directory {
+    /** La persona, solo mientras su invitación siga pendiente. */
+    suspend fun pendingInvitation(tenantId: UUID, memberId: UUID): Invitee?
     /** Personas activas, distintas de [except], que tienen [permission]. */
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     /** Permisos de la persona, o null si no existe o está suspendida. */

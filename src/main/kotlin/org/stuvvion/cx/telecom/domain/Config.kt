@@ -8,7 +8,7 @@ import org.stuvvion.cx.shared.domain.normalizedPhone
 import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 
-enum class ConfigKind { CARRIER, TRUNK, NUMBER, ROUTE }
+enum class ConfigKind { CARRIER, TRUNK, NUMBER, ROUTE, MENU, SCHEDULE }
 
 /** [plan] es el contenido completo de la versión vigente. */
 data class Configured<P>(val id: UUID, val plan: P, val version: Long)
@@ -64,9 +64,20 @@ data class TrunkPlan(
     }
 }
 
-/** [phone] es de un solo espacio. [campaignId] = campaña de entrada que contesta; sin ella solo sirve para identificar las llamadas de salida. */
-data class NumberPlan(val phone: String, val label: String? = null, val trunkId: UUID, val campaignId: UUID? = null, val active: Boolean = true) {
-    fun checked() = copy(phone = normalizedPhone(phone), label = optionalText(label, "Etiqueta", 80))
+/**
+ * [phone] es de un solo espacio. Contesta una campaña de entrada ([campaignId]) o un menú ([menuId]); sin ninguno solo sirve para identificar las llamadas de salida.
+ * Fuera del horario ([scheduleId]), o si la campaña no atiende, suena [closedAudioId]; sin audio, la llamada se rechaza sin contestar.
+ */
+data class NumberPlan(
+    val phone: String, val label: String? = null, val trunkId: UUID, val campaignId: UUID? = null, val active: Boolean = true, val menuId: UUID? = null, val scheduleId: UUID? = null, val closedAudioId: UUID? = null,
+) {
+    fun checked(): NumberPlan {
+        if (campaignId != null && menuId != null) throw InvalidInputException("Contesta una campaña o un menú, no los dos.")
+        if (campaignId == null && menuId == null && (scheduleId != null || closedAudioId != null)) throw InvalidInputException("El horario solo sirve si el número contesta llamadas.")
+        return copy(phone = normalizedPhone(phone), label = optionalText(label, "Etiqueta", 80))
+    }
+
+    val answer: Step? get() = campaignId?.let { Step(StepKind.CAMPAIGN, it) } ?: menuId?.let { Step(StepKind.MENU, it) }
 }
 
 /** Por dónde salen las llamadas a los destinos que empiezan por [prefixes] (vacío = todos), en el orden de [trunkIds]. [numberId] = el número que ve quien recibe la llamada. */

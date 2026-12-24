@@ -8,11 +8,11 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.telecom.api.CallDesk
 import org.stuvvion.cx.telecom.api.CallOutcome
 import org.stuvvion.cx.telecom.api.CallState
-import org.stuvvion.cx.telecom.api.IncomingCall
 import org.stuvvion.cx.telecom.domain.Attempt
 import org.stuvvion.cx.telecom.domain.Call
 import org.stuvvion.cx.telecom.domain.Failure
 import org.stuvvion.cx.telecom.domain.Line
+import org.stuvvion.cx.telecom.domain.Stage
 import org.stuvvion.cx.telecom.domain.arrivingPhone
 
 /**
@@ -21,13 +21,14 @@ import org.stuvvion.cx.telecom.domain.arrivingPhone
  */
 class SwitchEvents(
     private val calls: CallRepository, private val config: TelecomConfigRepository, private val directory: VoiceDirectory, private val telephony: TelephonyService, private val desk: CallDesk,
-    private val switch: VoiceSwitch, private val tx: TenantTransaction, private val clock: Clock,
+    private val switch: VoiceSwitch, private val journey: CallerJourney, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     suspend fun handle(event: SwitchEvent) {
         when (event) {
             is SwitchEvent.Online -> { switch.order(event.node, Order.ReloadTrunks(emptySet())); sweep() }
             is SwitchEvent.LineOpened -> lineOpened(event)
             is SwitchEvent.Arrived -> arrived(event)
+            is SwitchEvent.Chose -> directory.ofChannel(event.channel)?.let { t -> tx.inTenant(t) { journey.chose(t, event.channel, event.step, event.key) } }
             is SwitchEvent.Ringing -> inTenantOf(event.channel) { t -> calls.lockByChannel(t, event.channel)?.takeIf { it.state == CallState.DIALING }?.let { calls.update(t, it.copy(state = CallState.RINGING)) } }
             is SwitchEvent.Answered -> answered(event.channel)
             is SwitchEvent.HungUp -> hungUp(event)
@@ -50,21 +51,19 @@ class SwitchEvents(
 
     private suspend fun accept(tenant: UUID, phone: String, event: SwitchEvent.Arrived): Boolean {
         val number = config.numbers(tenant).find { it.plan.phone == phone && it.plan.active }?.plan ?: return false
-        val campaign = number.campaignId ?: return false
         val trunk = config.trunks(tenant).find { it.id == number.trunkId && it.plan.active } ?: return false
         // Otra troncal del mismo carrier también vale: es por donde entrega las llamadas cuando la principal falla.
         val source = config.trunks(tenant).filter { it.plan.active && it.plan.carrierId == trunk.plan.carrierId && it.plan.accepts(event.sourceIp) }.minByOrNull { it.id != trunk.id } ?: return false
         if (config.carriers(tenant).none { it.id == trunk.plan.carrierId && it.plan.active }) return false
         if ((calls.openByTrunk(tenant)[source.id] ?: 0) >= source.plan.maxCalls) return false
         val from = event.from?.let(::arrivingPhone)
-        val interaction = desk.arrived(tenant, IncomingCall(campaign, from, event.node)) ?: return false
         val now = clock.instant()
-        val call = Call(
-            UUID.randomUUID(), interaction, true, from ?: HIDDEN, phone, null, event.node, event.channel, null, CallState.ANSWERED, held = false, recorded = false, recordingPaused = false, createdAt = now, answeredAt = now,
+        val arrived = Call(
+            UUID.randomUUID(), null, true, from ?: HIDDEN, phone, null, event.node, event.channel, null, CallState.ANSWERED, held = false, recorded = false, recordingPaused = false, createdAt = now, answeredAt = now,
         )
+        val call = journey.begin(tenant, arrived, from, number) ?: return false
         calls.insert(tenant, call)
         calls.insert(tenant, Attempt(event.channel, call.id, source.id, 1, now, now))
-        switch.order(event.node, Order.Music(event.channel))
         return true
     }
 
@@ -102,12 +101,17 @@ class SwitchEvents(
             if (call.state != CallState.ANSWERED && failure.tryNextTrunk && telephony.tryAgain(tenant, call)) null else call to failure
         } ?: return
         val (call, failure) = ended
-        val outcome = if (call.state != CallState.ANSWERED) failure.outcome else if (call.memberId == null && call.interactionId != null) CallOutcome.NOT_ATTENDED else CallOutcome.TALKED
+        val outcome = when {
+            call.state != CallState.ANSWERED -> failure.outcome
+            call.interactionId != null -> if (call.memberId == null) CallOutcome.NOT_ATTENDED else CallOutcome.TALKED
+            !call.inbound -> CallOutcome.TALKED
+            else -> when (call.stage) { Stage.CLOSED -> CallOutcome.OUT_OF_HOURS; Stage.MESSAGE -> CallOutcome.INFORMED; else -> CallOutcome.LEFT_MENU }
+        }
         tx.inTenant(tenant) {
             if (call.interactionId != null) desk.ended(tenant, call.interactionId, outcome, call.state == CallState.ANSWERED)
             calls.lockByChannel(tenant, event.channel)?.let { last ->
-                // La pasaron a otra campaña justo ahora: el aviso se repite y termina la que corresponde.
-                check(last.id == call.id) { "call was transferred" }
+                // La pasaron a otra campaña, o llegó a la cola, justo ahora: el aviso se repite y termina la que corresponde.
+                check(last.id == call.id && last.interactionId == call.interactionId) { "call was transferred" }
                 calls.update(tenant, last.copy(state = CallState.ENDED, endedAt = now, outcome = outcome))
                 last.memberId?.let { m -> telephony.channelOf(tenant, m) }?.takeIf { last.state != CallState.ANSWERED }?.let { switch.order(last.node, Order.Rest(it)) }
             }

@@ -7,10 +7,10 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 0 | Diagnóstico, arquitectura, plan | — | Hecha (lo desplegado sin verificar) |
 | 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
-| 3 | Customer 360 y Growth | 2 | Primera entrega fusionada; segunda en revisión |
-| 4 | Contact Center | 3; decisión de capacidad | Fusionada (capacidad sin medir) |
-| 5 | Telefonía nativa | 4; carrier, puertos | Fusionada (probada en laboratorio; sin carrier real) |
-| 6 | Omnicanal | 4; proveedores de canal | Pendiente |
+| 3 | Customer 360 y Growth | 2 | En revisión |
+| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
+| 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
+| 6 | Omnicanal | 4; proveedores de canal | En revisión (chat web propio; WhatsApp, SMS, correo y redes, solo simulados) |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
 | 8 | Back office y conciliación | 7 | Pendiente |
 | 9 | Operaciones y workflow | 8 | Pendiente |
@@ -24,12 +24,14 @@ Gestiones que conviene iniciar ya por su plazo externo: carrier SIP, WhatsApp Bu
 ## Fase 1: completado y pendiente
 Completado: alta del espacio, invitaciones y activación sin SQL, roles y permisos, estructura e instituciones, configuración versionada, auditoría, aislamiento por RLS, pruebas.
 
-Pendiente: correo de invitación; contratos, colas y campañas (llegan con sus fases); registro de integraciones, notificaciones, feature flags, gestión de archivos y claves de API; límite de peticiones; MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
+Completado después: límite de peticiones por persona (en memoria, para una instancia) y correo de invitación con reenvío (sin probar con un proveedor real).
+
+Pendiente: contratos, colas y campañas (llegan con sus fases); registro de integraciones, notificaciones, feature flags, gestión de archivos y claves de API; límite de peticiones para formularios públicos sin sesión; MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
 
 ## Fase 2: completado y pendiente
 Completado: renombrar el espacio y a las personas; filtrar personas por estado y rol; mover unidades y asignarles responsable; aprobación opcional de cambios de configuración (quien propone no aprueba); auditoría filtrable y exportable.
 
-Pendiente: alta masiva de personas, correo de invitación y aprobación para cambios de roles. El resto de entidades del centro de administración (sección 19) llega con la fase que las introduce.
+Pendiente: alta masiva de personas y aprobación para cambios de roles. El resto de entidades del centro de administración (sección 19) llega con la fase que las introduce.
 
 ## Fase 3: completado y pendiente
 Completado:
@@ -73,6 +75,7 @@ Completado:
 - **Estado:** vigilancia de cada troncal, historial de caídas, intentos con los códigos del carrier, totales y llamada de prueba.
 - **Teléfono** en el navegador, o SIP para las demás plataformas.
 - **Llamadas:** marcar, contestar, espera, dígitos, silencio, paso a otra campaña y resultado real de la red. Las de entrada llegan solas a la cola.
+- **Menús de voz y horarios por número:** la tecla lleva a una cola, a otro menú, a un mensaje o cuelga; fuera del horario suena un aviso o se rechaza la llamada. Sin teclas, un menú sirve de aviso previo.
 - **Marcación power y predictiva**, con máximo de abandono por campaña.
 - **Supervisión:** escucha, susurro e intervención; grabación con pausa, reproducción auditada y borrado por plazo.
 - **Fallos:** paso a la siguiente troncal, reconexión del teléfono y cierre de llamadas perdidas. Se admiten nodos de reserva, sin probar todavía con dos nodos reales.
@@ -88,10 +91,34 @@ Depende de carriers o servidores reales, y **no está probado**:
 - **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
 
 Pendiente de la sección 10 de la especificación:
-- Transferencia a una persona concreta, conferencia, llamadas entre compañeros, buzón de voz, menú de voz (IVR) y horarios por número.
+- Transferencia a una persona concreta, conferencia, llamadas entre compañeros y buzón de voz.
+- Voz sintética para los menús: hoy se suben audios grabados. Informe de qué opciones se eligen.
 - Detección de contestador: hoy un buzón cuenta como contestada.
 - Los avisos de la red («el número no existe») no se oyen; se ve su resultado.
 - SIP sobre TLS y audio cifrado (SRTP) con el carrier.
 - Alertas de troncal caída por correo o mensaje (hoy se ven en Telefonía) y copia de las grabaciones fuera del servidor.
 - Límite de marcación por hora para evitar fraude; hoy limitan las llamadas simultáneas por troncal y los permisos.
 - Teléfono integrado en escritorio, Android e iPhone.
+
+## Fase 6: completado y pendiente
+Completado:
+- **Canales desde la aplicación:** WhatsApp, SMS, correo, chat web, redes y video, cada uno con su adaptador y su versión, cola, reglas por palabras, horario, plazos, bienvenida, cierre automático y clave cifrada. Todo versionado, restaurable y auditado.
+- **Bandeja:** reparto automático a quien está disponible en el Contact Center, hasta un máximo por persona (`omnichannel.conversationsPerAgent`); tomar, transferir, notas internas, adjuntos, plantillas, videollamada, tipificación y cierre.
+- **Plazos y escalamiento:** primera respuesta y siguientes, en horario de atención; al vencer se pasa a la cola de escalamiento y se avisa a supervisión. Lo que deja sin contestar quien se desconecta vuelve a la cola.
+- **Permiso de la persona:** escribir primero exige consentimiento por canal y finalidad; «BAJA» lo revoca; fuera de 24 horas WhatsApp solo admite plantillas aprobadas.
+- **Historial:** la conversación cerrada se suma al del cliente. Identificar a quien escribe lo decide siempre una persona.
+- **Supervisión:** canales en vivo, historial de conversaciones y reporte por canal y por persona.
+- **Chat web propio**, probado en Chromium, con páginas autorizadas y límite de solicitudes.
+- Permiso nuevo `channels.manage`; atender y supervisar usan los del Contact Center.
+
+Depende de proveedores, y **no está integrado ni probado**:
+- **WhatsApp Business, SMS, correo y redes sociales.** Hacen falta contrato, cuenta y su documentación para escribir cada adaptador. Hasta entonces solo existe el simulado, que en producción no aparece.
+- **Servicio de video:** basta la dirección de uno que cree la sala al abrir el enlace. No se ha probado con un servidor real.
+
+Pendiente de la sección 11 de la especificación:
+- Análisis antivirus de los adjuntos: hoy se comprueba el tipo por contenido, el tamaño, y se entregan siempre como descarga. Imprescindible antes de recibir archivos de proveedores reales.
+- Plazo de conservación y borrado de mensajes y adjuntos, con asesoría legal.
+- Que quien escribe por el chat web pueda enviar archivos; elegir archivos en Android e iPhone.
+- Formularios al cerrar una conversación, envíos masivos y respuestas automáticas (Fase 11).
+- WebSocket en lugar de consultas periódicas, cuando la latencia o el volumen lo justifiquen; y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
+- Prueba de carga.

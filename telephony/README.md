@@ -55,3 +55,7 @@ El último dígito del número marcado decide qué pasa: `2` ocupado, `3` no con
 ## Varios nodos
 `CX_TELEPHONY_NODES` admite varios en orden de preferencia. Las personas abren su teléfono en el primero que responde; si cae, sus llamadas en curso se pierden, el teléfono se reconecta solo y las siguientes salen por otro nodo.
 Repartir llamadas entre nodos a la vez necesitará un proxy SIP delante (Kamailio es el candidato). No se incluye porque con un nodo no aporta nada.
+
+## Audios de los menús
+
+Se guardan en la base y CX los copia a `<espacio>/audio/` dentro de la carpeta de grabaciones, que comparte con el nodo. CX necesita permiso de escritura en ella. Si un archivo falta, se repone con la siguiente llamada. Si hay varios nodos, todos deben ver la misma carpeta.

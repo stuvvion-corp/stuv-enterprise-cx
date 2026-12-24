@@ -130,6 +130,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
             is SwitchEvent.Online -> event.node
             is SwitchEvent.LineOpened -> event.channel
             is SwitchEvent.Arrived -> event.channel
+            is SwitchEvent.Chose -> event.channel
             is SwitchEvent.Ringing -> event.channel
             is SwitchEvent.Answered -> event.channel
             is SwitchEvent.HungUp -> event.channel
@@ -169,6 +170,11 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
         is Order.Ringback -> "bgapi uuid_broadcast ${order.line} tone_stream://%(1200,4600,425);loops=-1 aleg"
         is Order.Connect -> "bgapi uuid_bridge ${order.line} ${order.channel}\nJob-UUID: ${order.channel}"
         is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline"
+        is Order.Menu -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:cx_step=${order.step}^set:cx_key=^sleep:300^" + (
+            if (order.keys.isEmpty()) "playback:$recordings/${order.file}"
+            else "play_and_get_digits:1 1 ${order.attempts} ${order.seconds * 1000} none $recordings/${order.file} silence_stream://250 cx_key [${order.keys.joinToString("")}]"
+        ) + "^park:' inline"
+        is Order.Announce -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^sleep:300^playback:$recordings/${order.file}^hangup:NORMAL_CLEARING' inline"
         is Order.Hangup -> "bgapi uuid_kill ${order.channel} ${if (order.refuse) "NORMAL_TEMPORARY_FAILURE" else "NORMAL_CLEARING"}"
         is Order.Record -> "bgapi uuid_record ${order.channel} start $recordings/${order.file}"
         is Order.PauseRecording -> "bgapi uuid_record ${order.channel} ${if (order.paused) "mask" else "unmask"} $recordings/${order.file}"
@@ -283,6 +289,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
                 "CHANNEL_PARK" -> when {
                     h["variable_cx_role"] == "line" -> emit(SwitchEvent.LineOpened(address.name, channel, uuid(h["variable_cx_tenant"]) ?: return, uuid(h["variable_cx_member"]) ?: return))
                     h["variable_cx_out"] == "true" -> emit(SwitchEvent.Answered(channel))
+                    h["variable_cx_role"] == "customer" && h["variable_cx_step"] != null -> emit(SwitchEvent.Chose(channel, h["variable_cx_step"]?.toIntOrNull() ?: return, h["variable_cx_key"]?.takeIf { it.isNotBlank() }))
                     h["variable_cx_role"] == "customer" ->
                         emit(SwitchEvent.Arrived(address.name, channel, h["Caller-Destination-Number"].orEmpty(), h["Caller-Caller-ID-Number"], h["variable_sip_network_ip"] ?: h["Caller-Network-Addr"].orEmpty()))
                 }

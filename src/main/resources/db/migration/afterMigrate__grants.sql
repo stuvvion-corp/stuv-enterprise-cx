@@ -6,10 +6,17 @@ GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO stuvcx_app;
 GRANT UPDATE ON tenant, member, role, org_unit, institution, config_change TO stuvcx_app;
 GRANT UPDATE ON customer, customer_contact, customer_product, customer_match, campaign, lead, pipeline_stage, opportunity, sale, sales_activity, landing_page, landing_visit, automation_rule TO stuvcx_app;
 GRANT UPDATE ON contact_queue, contact_form, disposition, pause_reason, contact_campaign, contact_agent, campaign_contact, interaction TO stuvcx_app;
-GRANT UPDATE ON telecom_carrier, telecom_trunk, telecom_number, telecom_route, telecom_trunk_health, telecom_device, telecom_line, telecom_call, telecom_attempt, telecom_recording TO stuvcx_app;
+GRANT UPDATE ON telecom_carrier, telecom_trunk, telecom_number, telecom_route, telecom_menu, telecom_schedule, telecom_trunk_health, telecom_device, telecom_line, telecom_call, telecom_attempt, telecom_recording TO stuvcx_app;
 -- El contenido de un evento no cambia; solo su entrega.
 GRANT UPDATE (status, attempts, next_attempt_at, published_at, last_error) ON outbox_event TO stuvcx_app;
 GRANT DELETE ON role, member_role, org_unit_member, institution_member, customer_relation, segment, contact_queue_agent, contact_campaign_disposition, telecom_route_trunk, telecom_line TO stuvcx_app;
 REVOKE ALL ON flyway_schema_history FROM stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_pending_events(), landing_page_tenant(text) TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION voice_channel_tenant(uuid), voice_number_tenant(text), voice_trunk_tenant(uuid), voice_device_tenant(text), voice_tenants(text) TO stuvcx_app;
+-- Omnicanal. De un mensaje cambia su entrega, nunca su contenido.
+GRANT UPDATE ON channel_account, message_template, channel_contact, conversation TO stuvcx_app;
+GRANT UPDATE (status, attempts, next_attempt_at, error, external_id, sent_at) ON conversation_message TO stuvcx_app;
+GRANT UPDATE (message_id) ON message_attachment TO stuvcx_app;
+GRANT UPDATE (read_at) ON member_notice TO stuvcx_app;
+GRANT DELETE ON message_attachment TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION channel_tenant(uuid), conversation_tenants(text) TO stuvcx_app;

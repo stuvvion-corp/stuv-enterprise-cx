@@ -12,6 +12,7 @@ import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.NewCustomer
 import org.stuvvion.cx.customer.api.SimilarCustomer
+import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
 import org.stuvvion.cx.customer.domain.ContactType
@@ -260,6 +261,17 @@ class CustomerService(
 
     override suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String) =
         purposes.forEach { append(caller, actor, customerId, Consent(ContactChannel.VOICE, it, false, evidence, clock.instant(), actor.email)) }
+
+    override suspend fun writable(tenantId: UUID, id: UUID, channel: ContactChannel, purpose: Purpose): Writable? {
+        val customer = current(tenantId, id) ?: return null
+        val family = customers.family(tenantId, customer.id)
+        val type = if (channel == ContactChannel.EMAIL) ContactType.EMAIL else ContactType.PHONE
+        val addresses = customers.contacts(tenantId, family).filter { it.active && it.type == type }.sortedBy { it.label != "Principal" }.map { it.value }.distinct()
+        return Writable(CustomerRef(customer.id, customer.name, customer.institutionId), addresses, customers.consents(tenantId, family).find { it.channel == channel && it.purpose == purpose }?.granted)
+    }
+
+    override suspend fun optOut(tenantId: UUID, customerId: UUID, channel: ContactChannel, purposes: Set<Purpose>, evidence: String, by: String) =
+        purposes.forEach { customers.append(tenantId, customerId, Consent(channel, it, false, evidence, clock.instant(), by)) }
 
     // ---- interno ----
     private suspend fun add(caller: Caller, actor: Actor, draft: CustomerDraft): Customer {
