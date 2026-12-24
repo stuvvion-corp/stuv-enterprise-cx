@@ -1,0 +1,98 @@
+package org.stuvvion.cx.config
+
+import java.util.UUID
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.annotation.Order
+import org.springframework.http.HttpMethod
+import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
+import org.springframework.security.config.web.server.ServerHttpSecurity
+import org.springframework.security.core.userdetails.MapReactiveUserDetailsService
+import org.springframework.security.core.userdetails.User
+import org.springframework.security.authentication.UserDetailsRepositoryReactiveAuthenticationManager
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator
+import org.springframework.security.oauth2.core.OAuth2Error
+import org.springframework.security.oauth2.core.OAuth2TokenValidator
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.security.oauth2.jwt.JwtValidators
+import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder
+import org.springframework.security.web.server.SecurityWebFilterChain
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers
+import org.springframework.web.cors.CorsConfiguration
+import org.springframework.web.cors.reactive.CorsConfigurationSource
+import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
+
+/**
+ * Además de la cadena de métricas:
+ *  - rutas /api → JWT de cliente emitido por Management (se valida con su JWKS, sin secreto compartido).
+ *  - resto     → solo salud; todo lo demás denegado.
+ * Los permisos de CX no van en el token: los comprueba cada operación contra la base.
+ */
+@Configuration
+@EnableWebFluxSecurity
+class SecurityConfig {
+
+    @Bean @Order(0)
+    fun metricsChain(
+        http: ServerHttpSecurity,
+        @Value("\${cx.metrics.username:prometheus}") username: String,
+        @Value("\${cx.metrics.password:}") password: String,
+    ): SecurityWebFilterChain {
+        val encoder = BCryptPasswordEncoder()
+        val users = MapReactiveUserDetailsService(User.withUsername(username).password(encoder.encode(password.ifBlank { UUID.randomUUID().toString() })).roles("METRICS").build())
+        val manager = UserDetailsRepositoryReactiveAuthenticationManager(users).apply { setPasswordEncoder(encoder) }
+        return http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/actuator/prometheus"))
+            .csrf { it.disable() }.formLogin { it.disable() }.logout { it.disable() }
+            .authenticationManager(manager).httpBasic { }
+            .authorizeExchange { it.anyExchange().hasRole("METRICS") }.build()
+    }
+
+    @Bean @Order(1)
+    fun apiChain(http: ServerHttpSecurity, decoder: ReactiveJwtDecoder, @Value("\${cx.cors.allowed-origins:}") origins: List<String>): SecurityWebFilterChain {
+        // Para la web del panel, que se sirve desde otro origen. Sin cookies: solo Bearer.
+        val cors = CorsConfiguration().apply {
+            allowedOrigins = origins.filter { it.isNotBlank() }
+            allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+            allowedHeaders = listOf("Authorization", "Content-Type", "X-Correlation-Id")
+            maxAge = 600
+        }
+        val source: CorsConfigurationSource = UrlBasedCorsConfigurationSource().apply { registerCorsConfiguration("/api/**", cors) }
+        return http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/api/**"))
+            .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
+            .cors { it.configurationSource(source) }
+            .oauth2ResourceServer { rs -> rs.jwt { it.jwtDecoder(decoder) } }
+            .authorizeExchange { it.pathMatchers(HttpMethod.OPTIONS).permitAll().anyExchange().authenticated() }.build()
+    }
+
+    /**
+     * El contrato OpenAPI y Swagger UI solo existen si `API_DOCS_ENABLED=true` (springdoc responde 404 si no); aquí solo se deja de
+     * bloquearlos para que esa opción funcione en desarrollo y staging. En producción sigue desactivado por defecto.
+     */
+    @Bean @Order(2)
+    fun defaultChain(http: ServerHttpSecurity): SecurityWebFilterChain =
+        http.csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
+            .authorizeExchange {
+                it.pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                    .pathMatchers(HttpMethod.GET, "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**").permitAll()
+                    .anyExchange().denyAll()
+            }.build()
+
+    /** Valida firma (JWKS de Management), caducidad e issuer; exige `org_id` y `sub` UUID y `role`. No acepta tokens de administradores ni de cuentas de servicio (issuer distinto). */
+    @Bean
+    fun tenantJwtDecoder(@Value("\${cx.security.jwks-uri}") jwksUri: String, @Value("\${cx.security.tenant-issuer:stuvvion-management-tenant}") issuer: String): ReactiveJwtDecoder {
+        val decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwksUri).build()
+        val claims = OAuth2TokenValidator<Jwt> { jwt ->
+            val org = jwt.getClaimAsString("org_id")
+            val ok = isUuid(org) && isUuid(jwt.subject) && !jwt.getClaimAsString("role").isNullOrBlank()
+            if (ok) OAuth2TokenValidatorResult.success() else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "missing organization or role", null))
+        }
+        decoder.setJwtValidator(DelegatingOAuth2TokenValidator(JwtValidators.createDefaultWithIssuer(issuer), claims))
+        return decoder
+    }
+
+    private fun isUuid(value: String?) = value != null && runCatching { UUID.fromString(value) }.isSuccess
+}

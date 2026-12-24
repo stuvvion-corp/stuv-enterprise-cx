@@ -1,0 +1,20 @@
+# Desarrollo local: solo PostgreSQL. El despliegue vive en stuvvion-infra, no aquí.
+name: stuv-enterprise-cx-dev
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-solo-local}
+      DB_PASSWORD: ${DB_PASSWORD:-solo-local}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:-solo-local}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d stuvcx"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+volumes:
+  pg:

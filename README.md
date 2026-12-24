@@ -1,3 +1,30 @@
-# STUV Enterprise CX
+# STUV Enterprise CX — backend
 
-Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION.
+Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. Kotlin + Spring Boot (WebFlux) + PostgreSQL.
+El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
+
+## Estado
+Fase 1 (núcleo de plataforma). El plan completo y lo pendiente están en `docs/`.
+
+| Contexto | Qué hace |
+|---|---|
+| `tenancy` | Espacio de cada organización de Management; alta por su propietaria. |
+| `identity` | Personas, invitaciones, roles y permisos comprobados en cada petición. |
+| `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
+| `configuration` | Ajustes versionados y reversibles. |
+| `audit` | Auditoría de solo inserción, incluidos los accesos denegados. |
+
+El aislamiento entre tenants lo impone PostgreSQL (Row-Level Security) además del código.
+
+## Desarrollo
+Requiere Java 25 (o `-PjavaVersion=21`), Docker y Management en local.
+
+```bash
+docker compose up -d                 # PostgreSQL con los dos roles
+cp .env.example .env                 # ajusta CX_ALLOWED_ORGANIZATIONS
+set -a; . ./.env; set +a
+./gradlew bootRun
+```
+
+Pruebas: `./gradlew test integrationTest` (las de integración levantan su propio PostgreSQL).
+Con `API_DOCS_ENABLED=true`, la API se explora en `/swagger-ui.html`.
