@@ -1,0 +1,37 @@
+package org.stuvvion.cx.growth.domain
+
+import java.util.UUID
+import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.requiredText
+
+/** Lo que pone en marcha una regla. [event] es el evento de negocio que lo anuncia. */
+enum class RuleTrigger(val event: String) {
+    LEAD_CREATED("LeadCreated"), LEAD_QUALIFIED("LeadQualified"), OPPORTUNITY_LOST("OpportunityLost"), SALE_REGISTERED("SaleRegistered");
+
+    val aboutLead get() = this == LEAD_CREATED || this == LEAD_QUALIFIED
+}
+
+/** Actividad que la regla programa para dentro de [days] días. */
+data class RuleTask(val type: ActivityType, val subject: String, val days: Int)
+
+/**
+ * Cuando ocurre [trigger] y se cumplen las condiciones, asigna responsable, programa una actividad, o ambas cosas.
+ * [assignees] se turnan; quien ya es responsable no se cambia.
+ */
+data class RulePlan(
+    val name: String, val trigger: RuleTrigger, val campaignId: UUID?, val minScore: Int?, val assignees: List<UUID>, val assignOwner: Boolean, val task: RuleTask?, val active: Boolean,
+) {
+    fun checked(): RulePlan {
+        if (!assignOwner && task == null) throw InvalidInputException("Elige qué hace la regla: asignar responsable, programar una actividad o ambas.")
+        if (assignOwner && !trigger.aboutLead) throw InvalidInputException("Solo se asigna responsable a los leads.")
+        if (minScore != null && (!trigger.aboutLead || minScore !in 0..100)) throw InvalidInputException("El puntaje mínimo va de 0 a 100 y solo vale para leads.")
+        if (assignees.isEmpty() || assignees.size > 50) throw InvalidInputException("Elige entre 1 y 50 personas.")
+        if (task != null && task.days !in 0..730) throw InvalidInputException("La actividad se programa para dentro de 0 a 730 días.")
+        return copy(name = requiredText(name, "Nombre"), assignees = assignees.distinct(), task = task?.copy(subject = requiredText(task.subject, "Asunto", 200)))
+    }
+
+    fun matches(campaign: UUID?, score: Int?) = (campaignId == null || campaignId == campaign) && (minScore == null || (score != null && score >= minScore))
+}
+
+/** [institutionId] null = solo datos propios del espacio. [runs] = veces que se aplicó. */
+data class AutomationRule(val id: UUID, val institutionId: UUID?, val plan: RulePlan, val runs: Long, val version: Long)

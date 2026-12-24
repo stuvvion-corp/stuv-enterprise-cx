@@ -10,6 +10,7 @@ import org.stuvvion.cx.customer.domain.ContactPoint
 import org.stuvvion.cx.customer.domain.Customer
 import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
+import org.stuvvion.cx.customer.domain.Merge
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
@@ -49,6 +50,8 @@ interface CustomerRepository {
     suspend fun append(tenantId: UUID, customerId: UUID, type: String, text: String, at: Instant, actorEmail: String)
 }
 
+data class MergeView(val id: UUID, val survivorId: UUID, val survivorName: String, val mergedName: String, val mergedAt: Instant, val mergedBy: String)
+
 interface MatchRepository {
     /** Fichas vigentes de la misma institución que comparten correo, teléfono o documento equivalente. */
     suspend fun similar(tenantId: UUID, institutionId: UUID?, email: String?, phone: String?, cedula: String?, except: UUID?): List<SimilarCustomer>
@@ -60,7 +63,12 @@ interface MatchRepository {
     /** Pone en fila las uniones del tenant. */
     suspend fun lock(tenantId: UUID)
     /** Une [source] a [survivor], junto con las que ya se habían unido a ella, y traslada sus otros pares pendientes. */
-    suspend fun merge(tenantId: UUID, source: UUID, survivor: UUID, at: Instant)
+    suspend fun merge(tenantId: UUID, match: UUID, source: UUID, survivor: UUID, documentTaken: Boolean, by: String, at: Instant)
+    /** Las que se pueden deshacer, de la más reciente a la más antigua. */
+    suspend fun merged(tenantId: UUID, scope: InstitutionScope, limit: Int): List<MergeView>
+    suspend fun mergeOf(tenantId: UUID, matchId: UUID): Merge?
+    /** Devuelve [merge].source y las que llegaron con ella a como estaban. */
+    suspend fun separate(tenantId: UUID, merge: Merge, by: String, at: Instant, note: String)
 }
 
 interface SegmentRepository {

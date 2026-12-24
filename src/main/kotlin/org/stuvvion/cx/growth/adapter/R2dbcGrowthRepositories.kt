@@ -38,6 +38,7 @@ import org.stuvvion.cx.growth.domain.CampaignResults
 import org.stuvvion.cx.growth.domain.CampaignStatus
 import org.stuvvion.cx.growth.domain.HistoryEntry
 import org.stuvvion.cx.growth.domain.Lead
+import org.stuvvion.cx.growth.domain.LeadOrigin
 import org.stuvvion.cx.growth.domain.LeadSource
 import org.stuvvion.cx.growth.domain.LeadStatus
 import org.stuvvion.cx.growth.domain.Opportunity
@@ -70,11 +71,13 @@ private fun customerJoin(column: String) =
 @Repository
 class R2dbcCampaignRepository(private val db: DatabaseClient) : CampaignRepository {
     override suspend fun all(tenantId: UUID, scope: InstitutionScope): List<CampaignView> = db.sql(
-        """SELECT t.*, l.leads, l.converted, s.sales, s.revenue FROM campaign t
+        """SELECT t.*, l.leads, l.converted, h.assisted, s.sales, s.revenue FROM campaign t
            CROSS JOIN LATERAL (SELECT count(*) AS leads, count(*) FILTER (WHERE status = 'CONVERTED') AS converted FROM lead WHERE tenant_id = t.tenant_id AND campaign_id = t.id) l
+           CROSS JOIN LATERAL (SELECT count(DISTINCT o.id) AS assisted FROM lead d JOIN lead o ON o.tenant_id = d.tenant_id AND o.id = d.duplicate_of
+               WHERE d.tenant_id = t.tenant_id AND d.campaign_id = t.id AND o.status = 'CONVERTED' AND o.campaign_id IS DISTINCT FROM t.id) h
            CROSS JOIN LATERAL (SELECT count(*) AS sales, coalesce(sum(amount), 0)::numeric(20,2) AS revenue FROM sale WHERE tenant_id = t.tenant_id AND campaign_id = t.id AND status = 'REGISTERED') s
            WHERE t.tenant_id = :tenant AND ${inScope("t.institution_id")} ORDER BY t.status = 'FINISHED', lower(t.name)""",
-    ).bind("tenant", tenantId).bindScope(scope).map { r -> CampaignView(r.toCampaign(), CampaignResults(r.long("leads"), r.long("converted"), r.long("sales"), r.decimal("revenue"))) }.flow().toList()
+    ).bind("tenant", tenantId).bindScope(scope).map { r -> CampaignView(r.toCampaign(), CampaignResults(r.long("leads"), r.long("converted"), r.long("assisted"), r.long("sales"), r.decimal("revenue"))) }.flow().toList()
 
     override suspend fun find(tenantId: UUID, id: UUID): Campaign? =
         db.sql("SELECT * FROM campaign WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toCampaign() }.awaitSingleOrNull()
@@ -111,33 +114,51 @@ class R2dbcLeadRepository(private val db: DatabaseClient) : LeadRepository {
     override suspend fun find(tenantId: UUID, id: UUID): LeadView? =
         db.sql("$SELECT WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toView() }.awaitSingleOrNull()
 
-    override suspend fun insert(tenantId: UUID, lead: Lead) = db.sql(
-        """INSERT INTO lead (id, tenant_id, institution_id, name, email, phone, company, interest, source, campaign_id, consent_channels, status, score, score_factors, owner_id, created_at)
-           VALUES (:id, :tenant, :institution, :name, :email, :phone, :company, :interest, :source, :campaign, :consents, :status, :score, :factors, :owner, :at)""",
+    override suspend fun insert(tenantId: UUID, lead: Lead): Boolean = db.sql(
+        """INSERT INTO lead (id, tenant_id, institution_id, name, email, phone, company, interest, source, campaign_id, consent_channels, status, score, score_factors, owner_id, created_at,
+               page_id, utm_source, utm_medium, utm_campaign, consent_evidence)
+           VALUES (:id, :tenant, :institution, :name, :email, :phone, :company, :interest, :source, :campaign, :consents, :status, :score, :factors, :owner, :at,
+               :page, :utm_source, :utm_medium, :utm_campaign, :evidence) ON CONFLICT (id) DO NOTHING""",
     ).bind("id", lead.id).bind("tenant", tenantId).bindOrNull("institution", lead.institutionId).bind("source", lead.source.name).bindOrNull("campaign", lead.campaignId).bind("at", lead.createdAt.utc())
-        .bindData(lead).await()
+        .bindOrNull("page", lead.origin?.pageId).bindOrNull("utm_source", lead.origin?.utmSource).bindOrNull("utm_medium", lead.origin?.utmMedium).bindOrNull("utm_campaign", lead.origin?.utmCampaign)
+        .bindData(lead).fetch().awaitRowsUpdated() == 1L
 
     override suspend fun update(tenantId: UUID, lead: Lead): Boolean = db.sql(
         """UPDATE lead SET name = :name, email = :email, phone = :phone, company = :company, interest = :interest, consent_channels = :consents, status = :status, score = :score,
-           score_factors = :factors, owner_id = :owner, discard_reason = :discard, customer_id = :customer, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version""",
-    ).bindData(lead).bindOrNull("discard", lead.discardReason).bindOrNull("customer", lead.customerId)
+           score_factors = :factors, owner_id = :owner, discard_reason = :discard, customer_id = :customer, duplicate_of = :duplicate, consent_evidence = :evidence, version = version + 1
+           WHERE tenant_id = :tenant AND id = :id AND version = :version""",
+    ).bindData(lead).bindOrNull("discard", lead.discardReason).bindOrNull("customer", lead.customerId).bindOrNull("duplicate", lead.duplicateOf)
         .bind("tenant", tenantId).bind("id", lead.id).bind("version", lead.version).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun similar(tenantId: UUID, lead: Lead): List<LeadView> = db.sql(
+        """$SELECT WHERE t.tenant_id = :tenant AND t.id <> :id AND t.status <> 'DISCARDED' AND t.institution_id IS NOT DISTINCT FROM :institution AND (t.email = :email OR t.phone = :phone)
+           ORDER BY t.created_at, t.id LIMIT 20""",
+    ).bind("tenant", tenantId).bind("id", lead.id).bindOrNull("institution", lead.institutionId).bindOrNull("email", lead.email).bindOrNull("phone", lead.phone).map { r -> r.toView() }.flow().toList()
+
+    override suspend fun moveDuplicates(tenantId: UUID, from: UUID, to: UUID) =
+        db.sql("UPDATE lead SET duplicate_of = :to, version = version + 1 WHERE tenant_id = :tenant AND duplicate_of = :from").bind("to", to).bind("tenant", tenantId).bind("from", from).await()
 
     private fun DatabaseClient.GenericExecuteSpec.bindData(lead: Lead) = bind("name", lead.name).bindOrNull("email", lead.email).bindOrNull("phone", lead.phone).bindOrNull("company", lead.company)
         .bindOrNull("interest", lead.interest).bind("consents", lead.consentChannels.map { it.name }.sorted().toTypedArray()).bind("status", lead.status.name)
         .bind("score", lead.score).bind("factors", lead.scoreFactors.toTypedArray()).bindOrNull("owner", lead.ownerId)
+        .bindOrNull("evidence", lead.consentEvidence)
 
     private fun Readable.toView() = LeadView(
         Lead(
             uuid("id"), uuidOrNull("institution_id"), text("name"), textOrNull("email"), textOrNull("phone"), textOrNull("company"), textOrNull("interest"), LeadSource.valueOf(text("source")),
             uuidOrNull("campaign_id"), texts("consent_channels").map(ContactChannel::valueOf).toSet(), LeadStatus.valueOf(text("status")), textOrNull("discard_reason"), int("score"),
             texts("score_factors"), uuidOrNull("owner_id"), uuidOrNull("customer_id"), instant("created_at"), long("version"),
+            LeadOrigin(uuidOrNull("page_id"), textOrNull("utm_source"), textOrNull("utm_medium"), textOrNull("utm_campaign")).takeIf { it != LeadOrigin(null, null, null, null) },
+            textOrNull("consent_evidence"), uuidOrNull("duplicate_of"),
         ),
-        textOrNull("campaign_name"), textOrNull("owner_name"),
+        textOrNull("campaign_name"), textOrNull("owner_name"), textOrNull("page_title"), int("similar"),
     )
 
     private companion object {
-        const val SELECT = """SELECT t.*, k.name AS campaign_name, m.display_name AS owner_name FROM lead t LEFT JOIN campaign k ON k.tenant_id = t.tenant_id AND k.id = t.campaign_id
+        const val SELECT = """SELECT t.*, k.name AS campaign_name, m.display_name AS owner_name, p.title AS page_title,
+            (SELECT count(*)::int FROM lead x WHERE x.tenant_id = t.tenant_id AND x.id <> t.id AND x.status <> 'DISCARDED' AND x.institution_id IS NOT DISTINCT FROM t.institution_id
+                AND (x.email = t.email OR x.phone = t.phone)) AS similar
+            FROM lead t LEFT JOIN campaign k ON k.tenant_id = t.tenant_id AND k.id = t.campaign_id LEFT JOIN landing_page p ON p.tenant_id = t.tenant_id AND p.id = t.page_id
             LEFT JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.owner_id"""
     }
 }

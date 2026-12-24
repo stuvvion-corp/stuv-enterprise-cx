@@ -173,17 +173,36 @@ class CustomerService(
         if (survivor.kind != source.kind) throw ConflictException("Una persona y una empresa no se pueden unir. Descarta la coincidencia o corrige la ficha.")
         val (kept, other) = survivor.document to source.document
         if (kept != null && other != null && kept.type == other.type && kept != other) throw ConflictException("Tienen documentos distintos del mismo tipo: no son el mismo cliente.")
-        matches.merge(caller.tenantId, source.id, survivor.id, clock.instant())
+        val takesDocument = kept == null && other != null
+        matches.merge(caller.tenantId, matchId, source.id, survivor.id, takesDocument, actor.email, clock.instant())
         var merged = survivor
-        if (kept == null && other != null) {
+        if (takesDocument) {
             merged = survivor.copy(document = other)
             if (!customers.update(caller.tenantId, merged)) throw staleVersion()
             merged = merged.copy(version = survivor.version + 1)
         }
-        matches.decide(caller.tenantId, matchId, MatchStatus.MERGED, actor.email, clock.instant(), null)
         customers.append(caller.tenantId, survivor.id, "MERGED", "Se unió con la ficha duplicada «${source.name}»", clock.instant(), actor.email)
         record(caller, actor, "customer.merged", survivor.id, snapshot(source), snapshot(merged) + ("mergedId" to source.id))
         profileOf(caller, actor, merged)
+    }
+
+    suspend fun merges(caller: Caller): List<MergeView> = gate.allow(caller, Permission.CUSTOMERS_MERGE) { actor -> matches.merged(caller.tenantId, institutions.scope(caller, actor), 50) }
+
+    /** Deshace una unión. Lo que se registró después de unirlas se queda en la ficha que se conservó: no hay forma de saber de quién era. */
+    suspend fun separate(caller: Caller, matchId: UUID, note: String): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MERGE) { actor ->
+        matches.lock(caller.tenantId)
+        val merge = matches.mergeOf(caller.tenantId, matchId) ?: throw NotFoundException("No existe esa unión o ya no se puede deshacer.")
+        val source = customers.find(caller.tenantId, merge.source)!!
+        val survivor = visible(caller, actor, merge.survivor)
+        if (survivor.id != merge.survivor || source.mergedInto != survivor.id) throw ConflictException("La ficha que se conservó se unió después a otra. Separa primero esa unión.")
+        val reason = requiredText(note, "Motivo", 300)
+        // Antes de devolver la ficha, para que el documento no esté en las dos.
+        if (merge.documentTaken && survivor.document == source.document && !customers.update(caller.tenantId, survivor.copy(document = null))) throw staleVersion()
+        matches.separate(caller.tenantId, merge, actor.email, clock.instant(), reason)
+        customers.append(caller.tenantId, survivor.id, "SEPARATED", "Se separó de la ficha «${source.name}»: $reason", clock.instant(), actor.email)
+        customers.append(caller.tenantId, source.id, "SEPARATED", "Se separó de la ficha «${survivor.name}»: $reason", clock.instant(), actor.email)
+        record(caller, actor, "customer.separated", survivor.id, after = mapOf("separatedId" to source.id, "note" to reason))
+        profileOf(caller, actor, visible(caller, actor, source.id))
     }
 
     suspend fun dismiss(caller: Caller, matchId: UUID, note: String) = gate.allow(caller, Permission.CUSTOMERS_MERGE) { actor ->

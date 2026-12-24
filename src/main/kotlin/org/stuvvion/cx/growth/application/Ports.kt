@@ -17,7 +17,8 @@ import org.stuvvion.cx.growth.domain.Stage
 import org.stuvvion.cx.shared.domain.InstitutionScope
 
 data class CampaignView(val campaign: Campaign, val results: CampaignResults)
-data class LeadView(val lead: Lead, val campaignName: String?, val ownerName: String?)
+/** [similar] = otros leads sin descartar de la misma institución con el mismo correo o teléfono. */
+data class LeadView(val lead: Lead, val campaignName: String?, val ownerName: String?, val pageTitle: String?, val similar: Int)
 data class OpportunityView(val opportunity: Opportunity, val customerName: String, val ownerName: String?)
 data class SaleView(val sale: Sale, val customerName: String, val campaignName: String?)
 data class ActivityView(val activity: Activity, val ownerName: String, val about: String)
@@ -36,8 +37,12 @@ interface CampaignRepository {
 interface LeadRepository {
     suspend fun page(tenantId: UUID, scope: InstitutionScope, filter: LeadFilter, after: UUID?, limit: Int): List<LeadView>
     suspend fun find(tenantId: UUID, id: UUID): LeadView?
-    suspend fun insert(tenantId: UUID, lead: Lead)
+    /** false si ese id ya existía: el mismo envío llegó dos veces. */
+    suspend fun insert(tenantId: UUID, lead: Lead): Boolean
     suspend fun update(tenantId: UUID, lead: Lead): Boolean
+    suspend fun similar(tenantId: UUID, lead: Lead): List<LeadView>
+    /** Los repetidos de [from] pasan a serlo de [to]. */
+    suspend fun moveDuplicates(tenantId: UUID, from: UUID, to: UUID)
 }
 
 interface SalesRepository {
