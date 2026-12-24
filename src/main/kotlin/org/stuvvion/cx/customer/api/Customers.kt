@@ -19,6 +19,9 @@ data class SimilarCustomer(val id: UUID, val name: String, val reasons: List<Str
 /** Cómo se puede llamar a un cliente. [consent] = lo último que dijo sobre esa finalidad; null si nunca se registró. */
 data class Reach(val customer: CustomerRef, val phones: List<String>, val consent: Boolean?)
 
+/** Cómo se puede escribir a un cliente por un canal. [consent] = como en [Reach]. */
+data class Writable(val customer: CustomerRef, val addresses: List<String>, val consent: Boolean?)
+
 /** [marketingConsents] son los canales que la persona aceptó en [consentAt]. */
 data class NewCustomer(
     val institutionId: UUID?, val kind: CustomerKind, val name: String, val email: String?, val phone: String?,
@@ -56,4 +59,8 @@ interface Customers {
     suspend fun segmentReach(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
     /** El cliente pidió que no le llamen para [purposes]. */
     suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String)
+    /** Como [reach], para escribirle por [channel]: sus teléfonos o sus correos. */
+    suspend fun writable(tenantId: UUID, id: UUID, channel: ContactChannel, purpose: Purpose): Writable?
+    /** El propio cliente pidió por [channel] que no le escriban para [purposes]. [evidence] es lo que escribió. */
+    suspend fun optOut(tenantId: UUID, customerId: UUID, channel: ContactChannel, purposes: Set<Purpose>, evidence: String, by: String)
 }

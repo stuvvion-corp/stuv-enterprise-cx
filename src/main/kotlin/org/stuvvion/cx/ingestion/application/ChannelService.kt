@@ -29,7 +29,7 @@ data class ChannelSupport(val sftpAddress: String?, val sftpFingerprint: String?
 
 /** Canales por los que una institución entrega archivos sin entrar a la aplicación. Cada uno pertenece a una sola institución: un archivo nunca dice de quién es. */
 class ChannelService(
-    private val channels: ChannelRepository, private val batches: BatchRepository, private val templates: TemplateRepository, private val directory: IngestionDirectory, private val intake: IntakeService, private val spool: Spool, private val secrets: ChannelSecrets,
+    private val channels: IntakeChannelRepository, private val batches: BatchRepository, private val templates: TemplateRepository, private val directory: IngestionDirectory, private val intake: IntakeService, private val spool: Spool, private val secrets: ChannelSecrets,
     private val keys: PublicKeyCheck, private val institutions: Institutions, private val gate: AccessGate, private val tx: TenantTransaction, private val audit: AuditTrail, private val clock: Clock,
 ) {
     private val random = SecureRandom()

@@ -16,7 +16,7 @@ import org.stuvvion.cx.ingestion.application.AcceptedRecord
 import org.stuvvion.cx.ingestion.application.BatchFilter
 import org.stuvvion.cx.ingestion.application.BatchRepository
 import org.stuvvion.cx.ingestion.application.BatchSummary
-import org.stuvvion.cx.ingestion.application.ChannelRepository
+import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
 import org.stuvvion.cx.ingestion.application.Claim
 import org.stuvvion.cx.ingestion.application.DataView
 import org.stuvvion.cx.ingestion.application.IngestionDirectory
@@ -247,7 +247,7 @@ class R2dbcBatchRepository(private val db: DatabaseClient, private val mapper: J
 }
 
 @Repository
-class R2dbcChannelRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ChannelRepository {
+class R2dbcIntakeChannelRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : IntakeChannelRepository {
     override suspend fun all(tenantId: UUID): List<IntakeChannel> =
         db.sql("SELECT * FROM intake_channel WHERE tenant_id = :tenant ORDER BY active DESC, kind, id").bind("tenant", tenantId).map { r -> r.toChannel() }.flow().toList()
 

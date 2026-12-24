@@ -47,7 +47,7 @@ import org.apache.sshd.sftp.server.Handle
 import org.apache.sshd.sftp.server.SftpEventListener
 import org.apache.sshd.sftp.server.SftpSubsystemFactory
 import org.slf4j.LoggerFactory
-import org.stuvvion.cx.ingestion.application.ChannelRepository
+import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
 import org.stuvvion.cx.ingestion.application.ChannelSecrets
 import org.stuvvion.cx.ingestion.application.ChannelService
 import org.stuvvion.cx.ingestion.application.IngestionDirectory
@@ -209,7 +209,7 @@ internal fun distrust(plan: ChannelPlan, from: List<String>, authentication: Lis
 
 /** Revisa los buzones y entrega los adjuntos. [insecure] permite IMAP sin cifrar y direcciones internas: solo para desarrollo y pruebas. */
 class MailIntake(
-    private val channels: ChannelService, private val repository: ChannelRepository, private val directory: IngestionDirectory, private val secrets: ChannelSecrets, private val spool: Spool, private val tx: TenantTransaction,
+    private val channels: ChannelService, private val repository: IntakeChannelRepository, private val directory: IngestionDirectory, private val secrets: ChannelSecrets, private val spool: Spool, private val tx: TenantTransaction,
     private val clock: Clock, private val interval: Duration, private val insecure: Boolean,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)

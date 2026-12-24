@@ -127,7 +127,7 @@ class IngestionController(private val batches: BatchService, private val templat
 
 @RestController
 @RequestMapping("/api/v1/ingestion/channels")
-class ChannelController(
+class IntakeChannelController(
     private val channels: ChannelService, private val secrets: ChannelSecrets, private val sftp: SftpIntake, @Value("\${cx.ingestion.sftp-address}") private val address: String, @Value("\${cx.ingestion.clamav}") private val antivirus: String,
 ) {
     @GetMapping suspend fun all(caller: Caller) = channels.all(caller)

@@ -33,6 +33,7 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
     RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
+    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas"),
     INGESTION_READ("ingestion.read", "Ver los lotes de archivos, sus registros y las plantillas"),
     INGESTION_OPERATE("ingestion.operate", "Subir archivos, corregir registros y aprobar o descartar lotes"),
     INGESTION_TEMPLATES("ingestion.templates", "Crear y editar plantillas de importación"),

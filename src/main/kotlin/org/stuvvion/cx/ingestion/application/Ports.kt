@@ -98,7 +98,7 @@ interface BatchRepository {
     suspend fun history(tenantId: UUID, batchId: UUID): List<LogEntry>
 }
 
-interface ChannelRepository {
+interface IntakeChannelRepository {
     suspend fun all(tenantId: UUID): List<IntakeChannel>
     suspend fun find(tenantId: UUID, id: UUID): IntakeChannel?
     suspend fun insert(tenantId: UUID, channel: IntakeChannel, secret: ByteArray?)
