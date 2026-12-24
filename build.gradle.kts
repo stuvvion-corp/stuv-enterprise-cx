@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.boot.security)
     implementation(libs.boot.oauth2.resource.server)
     implementation(libs.boot.actuator)
+    implementation(libs.boot.mail)
     implementation(libs.springdoc.webflux.ui)
 
     // Persistencia reactiva: R2DBC. JDBC existe SOLO para que Flyway migre.

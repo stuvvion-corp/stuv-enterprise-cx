@@ -17,6 +17,7 @@ boot-security = { module = "org.springframework.boot:spring-boot-starter-securit
 boot-oauth2-resource-server = { module = "org.springframework.boot:spring-boot-starter-oauth2-resource-server" }
 boot-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
 boot-data-r2dbc = { module = "org.springframework.boot:spring-boot-starter-data-r2dbc" }
+boot-mail = { module = "org.springframework.boot:spring-boot-starter-mail" }
 boot-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
 flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql-jdbc = { module = "org.postgresql:postgresql" }

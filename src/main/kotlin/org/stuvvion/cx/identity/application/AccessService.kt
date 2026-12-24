@@ -8,6 +8,7 @@ import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
+import org.stuvvion.cx.identity.api.Invitee
 import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Memberships
 import org.stuvvion.cx.identity.api.Permission
@@ -30,6 +31,9 @@ class AccessService(
     private val members: MemberRepository, private val roles: RoleRepository, private val audit: AuditTrail,
     private val tx: TenantTransaction, private val clock: Clock,
 ) : AccessGate, Memberships, Directory {
+
+    override suspend fun pendingInvitation(tenantId: UUID, memberId: UUID) =
+        members.find(tenantId, memberId)?.takeIf { it.status == MemberStatus.INVITED }?.let { Invitee(it.email, it.displayName) }
 
     override suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID) = members.othersWith(tenantId, permission, except)
 
