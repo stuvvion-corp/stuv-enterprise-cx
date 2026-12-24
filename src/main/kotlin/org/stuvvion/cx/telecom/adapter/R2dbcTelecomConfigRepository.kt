@@ -1,5 +1,6 @@
 package org.stuvvion.cx.telecom.adapter
 
+import io.r2dbc.postgresql.codec.Json
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
@@ -26,13 +27,16 @@ import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.telecom.application.TelecomConfigRepository
 import org.stuvvion.cx.telecom.application.VoiceDirectory
 import org.stuvvion.cx.telecom.application.VoiceWork
+import org.stuvvion.cx.telecom.domain.Audio
 import org.stuvvion.cx.telecom.domain.CarrierPlan
 import org.stuvvion.cx.telecom.domain.ConfigKind
 import org.stuvvion.cx.telecom.domain.ConfigVersion
 import org.stuvvion.cx.telecom.domain.Configured
+import org.stuvvion.cx.telecom.domain.MenuPlan
 import org.stuvvion.cx.telecom.domain.NumberFormat
 import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.Transport
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 import tools.jackson.databind.json.JsonMapper
@@ -82,16 +86,17 @@ class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val m
 
     // ---- números ----
     override suspend fun numbers(tenantId: UUID): List<Configured<NumberPlan>> = db.sql("SELECT * FROM telecom_number WHERE tenant_id = :tenant ORDER BY active DESC, phone").bind("tenant", tenantId)
-        .map { r -> Configured(r.uuid("id"), NumberPlan(r.text("phone"), r.textOrNull("label"), r.uuid("trunk_id"), r.uuidOrNull("campaign_id"), r.bool("active")), r.long("version")) }.flow().toList()
+        .map { r -> Configured(r.uuid("id"), NumberPlan(r.text("phone"), r.textOrNull("label"), r.uuid("trunk_id"), r.uuidOrNull("campaign_id"), r.bool("active"), r.uuidOrNull("menu_id"), r.uuidOrNull("schedule_id"), r.uuidOrNull("closed_audio_id")), r.long("version")) }.flow().toList()
 
     override suspend fun insertNumber(tenantId: UUID, number: Configured<NumberPlan>) =
-        db.sql("INSERT INTO telecom_number (id, tenant_id, phone, label, trunk_id, campaign_id, active) VALUES (:id, :tenant, :phone, :label, :trunk, :campaign, :active)")
+        db.sql("INSERT INTO telecom_number (id, tenant_id, phone, label, trunk_id, campaign_id, active, menu_id, schedule_id, closed_audio_id) VALUES (:id, :tenant, :phone, :label, :trunk, :campaign, :active, :menu, :schedule, :closed)")
             .bind("id", number.id).bind("tenant", tenantId).bind("phone", number.plan.phone).bindNumber(number.plan).await()
 
     override suspend fun updateNumber(tenantId: UUID, number: Configured<NumberPlan>): Boolean =
-        db.sql("UPDATE telecom_number SET label = :label, trunk_id = :trunk, campaign_id = :campaign, active = :active, $VERSIONED").bindNumber(number.plan).bindVersion(tenantId, number)
+        db.sql("UPDATE telecom_number SET label = :label, trunk_id = :trunk, campaign_id = :campaign, active = :active, menu_id = :menu, schedule_id = :schedule, closed_audio_id = :closed, $VERSIONED").bindNumber(number.plan).bindVersion(tenantId, number)
 
     private fun DatabaseClient.GenericExecuteSpec.bindNumber(p: NumberPlan) = bindOrNull("label", p.label).bind("trunk", p.trunkId).bindOrNull("campaign", p.campaignId).bind("active", p.active)
+        .bindOrNull("menu", p.menuId).bindOrNull("schedule", p.scheduleId).bindOrNull("closed", p.closedAudioId)
 
     // ---- rutas ----
     override suspend fun routes(tenantId: UUID): List<Configured<RoutePlan>> = db.sql(
@@ -122,6 +127,36 @@ class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val m
         db.sql("INSERT INTO telecom_route_trunk (tenant_id, route_id, position, trunk_id) SELECT :tenant, :route, t.n, t.id FROM unnest(:trunks::uuid[]) WITH ORDINALITY AS t(id, n)")
             .bind("tenant", tenantId).bind("route", route.id).bind("trunks", route.plan.trunkIds.toTypedArray()).await()
     }
+
+    // ---- menús, horarios y audios ----
+    override suspend fun menus(tenantId: UUID) = plans(tenantId, "telecom_menu", MenuPlan::class.java)
+    override suspend fun insertMenu(tenantId: UUID, menu: Configured<MenuPlan>) = insertPlan(tenantId, "telecom_menu", menu, menu.plan.name, menu.plan.active)
+    override suspend fun updateMenu(tenantId: UUID, menu: Configured<MenuPlan>) = updatePlan(tenantId, "telecom_menu", menu, menu.plan.name, menu.plan.active)
+
+    override suspend fun schedules(tenantId: UUID) = plans(tenantId, "telecom_schedule", SchedulePlan::class.java)
+    override suspend fun insertSchedule(tenantId: UUID, schedule: Configured<SchedulePlan>) = insertPlan(tenantId, "telecom_schedule", schedule, schedule.plan.name, schedule.plan.active)
+    override suspend fun updateSchedule(tenantId: UUID, schedule: Configured<SchedulePlan>) = updatePlan(tenantId, "telecom_schedule", schedule, schedule.plan.name, schedule.plan.active)
+
+    /** [table] es siempre una de las dos de arriba. */
+    private suspend fun <P : Any> plans(tenantId: UUID, table: String, type: Class<P>): List<Configured<P>> = db.sql("SELECT * FROM $table WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId)
+        .map { r -> Configured(r.uuid("id"), mapper.readValue(r.get("plan", Json::class.java)!!.asString(), type), r.long("version")) }.flow().toList()
+
+    private suspend fun insertPlan(tenantId: UUID, table: String, item: Configured<out Any>, name: String, active: Boolean) =
+        db.sql("INSERT INTO $table (id, tenant_id, name, active, plan) VALUES (:id, :tenant, :name, :active, :plan)")
+            .bind("id", item.id).bind("tenant", tenantId).bind("name", name).bind("active", active).bind("plan", mapper.toJson(item.plan)).await()
+
+    private suspend fun updatePlan(tenantId: UUID, table: String, item: Configured<out Any>, name: String, active: Boolean): Boolean =
+        db.sql("UPDATE $table SET name = :name, active = :active, plan = :plan, $VERSIONED").bind("name", name).bind("active", active).bind("plan", mapper.toJson(item.plan)).bindVersion(tenantId, item)
+
+    override suspend fun audios(tenantId: UUID): List<Audio> = db.sql("SELECT id, name, seconds, created_by, created_at FROM telecom_audio WHERE tenant_id = :tenant ORDER BY lower(name)").bind("tenant", tenantId)
+        .map { r -> Audio(r.uuid("id"), r.text("name"), r.int("seconds"), r.text("created_by"), r.instant("created_at")) }.flow().toList()
+
+    override suspend fun insertAudio(tenantId: UUID, audio: Audio, content: ByteArray) =
+        db.sql("INSERT INTO telecom_audio (id, tenant_id, name, seconds, content, created_by, created_at) VALUES (:id, :tenant, :name, :seconds, :content, :by, :at)").bind("id", audio.id).bind("tenant", tenantId)
+            .bind("name", audio.name).bind("seconds", audio.seconds).bind("content", content).bind("by", audio.createdBy).bind("at", audio.createdAt.utc()).await()
+
+    override suspend fun audioContent(tenantId: UUID, id: UUID): ByteArray? =
+        db.sql("SELECT content FROM telecom_audio WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.get("content", ByteArray::class.java)!! }.awaitSingleOrNull()
 
     // ---- versiones ----
     override suspend fun appendVersion(tenantId: UUID, kind: ConfigKind, id: UUID, version: Long, plan: Any, by: String, at: Instant) = db.sql(

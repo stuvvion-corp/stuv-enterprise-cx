@@ -34,6 +34,7 @@ import org.stuvvion.cx.telecom.domain.Attempt
 import org.stuvvion.cx.telecom.domain.Call
 import org.stuvvion.cx.telecom.domain.Failure
 import org.stuvvion.cx.telecom.domain.Line
+import org.stuvvion.cx.telecom.domain.Stage
 
 @Repository
 class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
@@ -41,18 +42,19 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
 
     // ---- llamadas ----
     override suspend fun insert(tenantId: UUID, call: Call) = query(
-        """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, route_id, node, created_at, channel, member_id, status, held, recorded, muted_recording, answered_at, ended_at, outcome)
-           VALUES (:id, :tenant, :interaction, :direction, :phone, :own, :route, :node, :created, :channel, :member, :status, :held, :recorded, :paused, :answered, :ended, :outcome)""", tenantId,
-    ).bindOrNull("interaction", call.interactionId).bind("direction", if (call.inbound) "INBOUND" else "OUTBOUND").bind("phone", call.phone).bind("own", call.ownNumber).bindOrNull("route", call.routeId)
+        """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, route_id, node, created_at, channel, member_id, status, held, recorded, muted_recording, answered_at, ended_at, outcome, stage, menu_id, steps)
+           VALUES (:id, :tenant, :interaction, :direction, :phone, :own, :route, :node, :created, :channel, :member, :status, :held, :recorded, :paused, :answered, :ended, :outcome, :stage, :menu, :steps)""", tenantId,
+    ).bind("direction", if (call.inbound) "INBOUND" else "OUTBOUND").bind("phone", call.phone).bind("own", call.ownNumber).bindOrNull("route", call.routeId)
         .bind("node", call.node).bind("created", call.createdAt.utc()).bindProgress(call).await()
 
     override suspend fun update(tenantId: UUID, call: Call) = query(
-        """UPDATE telecom_call SET channel = :channel, member_id = :member, status = :status, held = :held, recorded = :recorded, muted_recording = :paused, answered_at = :answered, ended_at = :ended,
-           outcome = :outcome WHERE tenant_id = :tenant AND id = :id""", tenantId,
+        """UPDATE telecom_call SET interaction_id = :interaction, channel = :channel, member_id = :member, status = :status, held = :held, recorded = :recorded, muted_recording = :paused, answered_at = :answered, ended_at = :ended,
+           outcome = :outcome, stage = :stage, menu_id = :menu, steps = :steps WHERE tenant_id = :tenant AND id = :id""", tenantId,
     ).bindProgress(call).await()
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(c: Call) = bind("id", c.id).bind("channel", c.channel).bindOrNull("member", c.memberId).bind("status", c.state.name).bind("held", c.held)
         .bind("recorded", c.recorded).bind("paused", c.recordingPaused).bindOrNull("answered", c.answeredAt?.utc()).bindOrNull("ended", c.endedAt?.utc()).bindOrNull("outcome", c.outcome?.name)
+        .bindOrNull("interaction", c.interactionId).bindOrNull("stage", c.stage?.name).bindOrNull("menu", c.menuId).bind("steps", c.steps)
 
     override suspend fun lockOpen(tenantId: UUID, interactionId: UUID): Call? =
         query("SELECT * FROM telecom_call WHERE tenant_id = :tenant AND interaction_id = :id AND status <> 'ENDED' FOR UPDATE", tenantId).bind("id", interactionId).map { r -> r.toCall() }.awaitSingleOrNull()
@@ -73,7 +75,7 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
     private fun Readable.toCall() = Call(
         uuid("id"), uuidOrNull("interaction_id"), text("direction") == "INBOUND", text("phone"), text("own_number"), uuidOrNull("route_id"), text("node"), uuid("channel"), uuidOrNull("member_id"),
         CallState.valueOf(text("status")), bool("held"), bool("recorded"), bool("muted_recording"), instant("created_at"), instantOrNull("answered_at"), instantOrNull("ended_at"),
-        textOrNull("outcome")?.let(CallOutcome::valueOf),
+        textOrNull("outcome")?.let(CallOutcome::valueOf), textOrNull("stage")?.let(Stage::valueOf), uuidOrNull("menu_id"), int("steps"),
     )
 
     // ---- intentos ----
@@ -100,7 +102,7 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
         val attempt = r.toAttempt()
         // Lo que pasó en este camino, aunque la llamada siguiera por otro.
         val outcome = if (attempt.answeredAt != null) r.textOrNull("outcome")?.let(CallOutcome::valueOf) else attempt.cause?.let { Failure(it, attempt.sipStatus).outcome }
-        AttemptView(attempt, r.text("phone"), r.text("direction") == "INBOUND", r.uuidOrNull("interaction_id") == null, r.text("trunk_name"), outcome)
+        AttemptView(attempt, r.text("phone"), r.text("direction") == "INBOUND", r.uuidOrNull("interaction_id") == null && r.text("direction") == "OUTBOUND", r.text("trunk_name"), outcome)
     }.flow().toList()
 
     override suspend fun totals(tenantId: UUID, since: Instant): List<TrunkTotals> = query(

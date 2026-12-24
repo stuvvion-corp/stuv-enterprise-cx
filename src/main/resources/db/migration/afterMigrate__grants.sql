@@ -6,7 +6,7 @@ GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO stuvcx_app;
 GRANT UPDATE ON tenant, member, role, org_unit, institution, config_change TO stuvcx_app;
 GRANT UPDATE ON customer, customer_contact, customer_product, customer_match, campaign, lead, pipeline_stage, opportunity, sale, sales_activity TO stuvcx_app;
 GRANT UPDATE ON contact_queue, contact_form, disposition, pause_reason, contact_campaign, contact_agent, campaign_contact, interaction TO stuvcx_app;
-GRANT UPDATE ON telecom_carrier, telecom_trunk, telecom_number, telecom_route, telecom_trunk_health, telecom_device, telecom_line, telecom_call, telecom_attempt, telecom_recording TO stuvcx_app;
+GRANT UPDATE ON telecom_carrier, telecom_trunk, telecom_number, telecom_route, telecom_menu, telecom_schedule, telecom_trunk_health, telecom_device, telecom_line, telecom_call, telecom_attempt, telecom_recording TO stuvcx_app;
 GRANT UPDATE ON import_template, intake_channel, import_batch TO stuvcx_app;
 -- Ni el contenido de una plantilla ni lo que decía el archivo se pueden cambiar.
 GRANT UPDATE (status, decided_by, decided_email, decided_at, note) ON import_template_version TO stuvcx_app;

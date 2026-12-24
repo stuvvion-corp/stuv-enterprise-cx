@@ -70,6 +70,7 @@ Completado:
 - **Estado:** vigilancia de cada troncal, historial de caídas, intentos con los códigos del carrier, totales y llamada de prueba.
 - **Teléfono** en el navegador, o SIP para las demás plataformas.
 - **Llamadas:** marcar, contestar, espera, dígitos, silencio, paso a otra campaña y resultado real de la red. Las de entrada llegan solas a la cola.
+- **Menús de voz y horarios por número:** la tecla lleva a una cola, a otro menú, a un mensaje o cuelga; fuera del horario suena un aviso o se rechaza la llamada. Sin teclas, un menú sirve de aviso previo.
 - **Marcación power y predictiva**, con máximo de abandono por campaña.
 - **Supervisión:** escucha, susurro e intervención; grabación con pausa, reproducción auditada y borrado por plazo.
 - **Fallos:** paso a la siguiente troncal, reconexión del teléfono y cierre de llamadas perdidas. Se admiten nodos de reserva, sin probar todavía con dos nodos reales.
@@ -85,7 +86,8 @@ Depende de carriers o servidores reales, y **no está probado**:
 - **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
 
 Pendiente de la sección 10 de la especificación:
-- Transferencia a una persona concreta, conferencia, llamadas entre compañeros, buzón de voz, menú de voz (IVR) y horarios por número.
+- Transferencia a una persona concreta, conferencia, llamadas entre compañeros y buzón de voz.
+- Voz sintética para los menús: hoy se suben audios grabados. Informe de qué opciones se eligen.
 - Detección de contestador: hoy un buzón cuenta como contestada.
 - Los avisos de la red («el número no existe») no se oyen; se ve su resultado.
 - SIP sobre TLS y audio cifrado (SRTP) con el carrier.
