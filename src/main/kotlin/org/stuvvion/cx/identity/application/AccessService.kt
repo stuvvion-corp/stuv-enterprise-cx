@@ -7,6 +7,7 @@ import org.stuvvion.cx.audit.api.AuditOutcome
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Memberships
 import org.stuvvion.cx.identity.api.Permission
@@ -28,7 +29,11 @@ fun Actor.entry(caller: Caller, action: String, type: String, id: Any, before: M
 class AccessService(
     private val members: MemberRepository, private val roles: RoleRepository, private val audit: AuditTrail,
     private val tx: TenantTransaction, private val clock: Clock,
-) : AccessGate, Memberships {
+) : AccessGate, Memberships, Directory {
+
+    override suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID) = members.othersWith(tenantId, permission, except)
+
+    override suspend fun canLead(tenantId: UUID, memberId: UUID) = members.find(tenantId, memberId)?.let { it.status != MemberStatus.SUSPENDED } == true
 
     override suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T {
         var actor: Actor? = null

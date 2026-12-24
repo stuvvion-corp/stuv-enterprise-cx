@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.toList
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
+import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
@@ -15,12 +16,17 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
 import org.stuvvion.cx.configuration.application.SettingRepository
+import org.stuvvion.cx.configuration.domain.ChangeStatus
+import org.stuvvion.cx.configuration.domain.ConfigChange
 import org.stuvvion.cx.configuration.domain.SettingKey
 import org.stuvvion.cx.configuration.domain.SettingVersion
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
+import org.stuvvion.cx.shared.adapter.instantOrNull
+import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.int
 import org.stuvvion.cx.shared.adapter.intOrNull
 import org.stuvvion.cx.shared.adapter.jsonOrNull
@@ -41,10 +47,10 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
             .bind("tenant", tenantId).bind("key", key).map { r -> r.toVersion() }.flow().toList()
 
     override suspend fun append(tenantId: UUID, version: SettingVersion) = db.sql(
-        """INSERT INTO setting_version (tenant_id, key, version, value, restored_from, created_by, created_at)
-           VALUES (:tenant, :key, :version, :value, :restored, :by, :at)""",
+        """INSERT INTO setting_version (tenant_id, key, version, value, restored_from, created_by, created_at, approved_by)
+           VALUES (:tenant, :key, :version, :value, :restored, :by, :at, :approver)""",
     ).bind("tenant", tenantId).bind("key", version.key).bind("version", version.version).bind("value", mapper.toJson(version.value))
-        .bindOrNull("restored", version.restoredFrom).bind("by", version.createdBy).bind("at", version.createdAt.utc()).await()
+        .bindOrNull("restored", version.restoredFrom).bind("by", version.createdBy).bind("at", version.createdAt.utc()).bindOrNull("approver", version.approvedBy).await()
 
     /** Sin filtro por tenant a propósito: la política RLS de la transacción ya limita las filas. */
     override suspend fun allowedEmailDomains(): Set<String> {
@@ -54,8 +60,62 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
     }
 
     private fun io.r2dbc.spi.Readable.toVersion() = SettingVersion(
-        text("key"), int("version"), jsonOrNull("value", mapper)!!, intOrNull("restored_from"), text("created_by"), instant("created_at"),
+        text("key"), int("version"), jsonOrNull("value", mapper)!!, intOrNull("restored_from"), text("created_by"), instant("created_at"), get("approved_by", String::class.java),
     )
+}
+
+@Repository
+class R2dbcConfigChangeRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ConfigChangeRepository {
+    override suspend fun find(tenantId: UUID, id: UUID): ConfigChange? =
+        db.sql("SELECT * FROM config_change WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toChange() }.awaitSingleOrNull()
+
+    override suspend fun pending(tenantId: UUID): List<ConfigChange> =
+        db.sql("SELECT * FROM config_change WHERE tenant_id = :tenant AND status = 'PENDING'").bind("tenant", tenantId).map { r -> r.toChange() }.flow().toList()
+
+    override suspend fun recent(tenantId: UUID, limit: Int): List<ConfigChange> =
+        db.sql("SELECT * FROM config_change WHERE tenant_id = :tenant ORDER BY (status = 'PENDING') DESC, requested_at DESC LIMIT :limit")
+            .bind("tenant", tenantId).bind("limit", limit).map { r -> r.toChange() }.flow().toList()
+
+    override suspend fun insert(tenantId: UUID, change: ConfigChange) = db.sql(
+        """INSERT INTO config_change (id, tenant_id, key, value, base_version, restored_from, status, requested_by, requested_by_email, requested_at)
+           VALUES (:id, :tenant, :key, :value, :base, :restored, :status, :by, :email, :at)""",
+    ).bind("id", change.id).bind("tenant", tenantId).bind("key", change.key).bind("value", mapper.toJson(change.value)).bind("base", change.baseVersion)
+        .bindOrNull("restored", change.restoredFrom).bind("status", change.status.name).bind("by", change.requestedBy)
+        .bind("email", change.requestedByEmail).bind("at", change.requestedAt.utc()).await()
+
+    override suspend fun decide(tenantId: UUID, change: ConfigChange): Boolean = db.sql(
+        """UPDATE config_change SET status = :status, decided_by_email = :email, decided_at = :at, note = :note
+           WHERE tenant_id = :tenant AND id = :id AND status = 'PENDING'""",
+    ).bind("status", change.status.name).bindOrNull("email", change.decidedByEmail).bindOrNull("at", change.decidedAt?.utc())
+        .bindOrNull("note", change.note).bind("tenant", tenantId).bind("id", change.id).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun lock(tenantId: UUID) {
+        db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))").bind("key", "config:$tenantId").fetch().awaitRowsUpdated()
+    }
+
+    private fun io.r2dbc.spi.Readable.toChange() = ConfigChange(
+        uuid("id"), text("key"), jsonOrNull("value", mapper)!!, int("base_version"), intOrNull("restored_from"), ChangeStatus.valueOf(text("status")),
+        uuid("requested_by"), text("requested_by_email"), instant("requested_at"), get("decided_by_email", String::class.java),
+        instantOrNull("decided_at"), get("note", String::class.java),
+    )
+}
+
+data class RejectChangeRequest(val note: String)
+
+@RestController
+@RequestMapping("/api/v1/config-changes")
+class ConfigChangeController(private val configuration: ConfigurationService) {
+    @GetMapping
+    suspend fun recent(caller: Caller) = configuration.changes(caller)
+
+    @PostMapping("/{id}/approval")
+    suspend fun approve(caller: Caller, @PathVariable id: UUID) = configuration.approve(caller, id)
+
+    @PostMapping("/{id}/rejection")
+    suspend fun reject(caller: Caller, @PathVariable id: UUID, @RequestBody body: RejectChangeRequest) = configuration.reject(caller, id, body.note)
+
+    @PostMapping("/{id}/withdrawal")
+    suspend fun withdraw(caller: Caller, @PathVariable id: UUID) = configuration.withdraw(caller, id)
 }
 
 data class ChangeSettingRequest(val value: Any?, val expectedVersion: Int)

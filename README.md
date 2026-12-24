@@ -4,15 +4,15 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Fase 1 (núcleo de plataforma). El plan completo y lo pendiente están en `docs/`.
+Fase 2 (administración empresarial sin SQL) sobre el núcleo de la Fase 1. El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
 | `tenancy` | Espacio de cada organización de Management; alta por su propietaria. |
 | `identity` | Personas, invitaciones, roles y permisos comprobados en cada petición. |
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
-| `configuration` | Ajustes versionados y reversibles. |
-| `audit` | Auditoría de solo inserción, incluidos los accesos denegados. |
+| `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
+| `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
 El aislamiento entre tenants lo impone PostgreSQL (Row-Level Security) además del código.
 

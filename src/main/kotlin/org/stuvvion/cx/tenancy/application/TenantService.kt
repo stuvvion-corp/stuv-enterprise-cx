@@ -4,6 +4,7 @@ import java.time.Clock
 import java.util.UUID
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Memberships
 import org.stuvvion.cx.identity.api.Permission
@@ -12,11 +13,14 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
+import org.stuvvion.cx.shared.domain.NotFoundException
+import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.tenancy.domain.Tenant
 
 interface TenantRepository {
     suspend fun find(id: UUID): Tenant?
     suspend fun insert(tenant: Tenant)
+    suspend fun rename(id: UUID, name: String)
 }
 
 enum class AccessState { NOT_PROVISIONED, NOT_MEMBER, INVITED, SUSPENDED, ACTIVE }
@@ -28,7 +32,7 @@ data class Workspace(
 )
 
 class TenantService(
-    private val tenants: TenantRepository, private val memberships: Memberships, private val profiles: ProfileDirectory,
+    private val tenants: TenantRepository, private val memberships: Memberships, private val gate: AccessGate, private val profiles: ProfileDirectory,
     private val audit: AuditTrail, private val tx: TenantTransaction, private val clock: Clock, private val allowedOrganizations: Set<UUID>,
 ) {
     suspend fun workspace(caller: Caller): Workspace {
@@ -42,6 +46,16 @@ class TenantService(
         val email = profiles.profileOf(caller).email.trim().lowercase()
         val invited = tx.inTenant(caller.tenantId) { memberships.isInvited(caller.tenantId, email) }
         return Workspace(if (invited) AccessState.INVITED else AccessState.NOT_MEMBER, tenantName = tenant.name, email = email)
+    }
+
+    suspend fun rename(caller: Caller, name: String): Workspace {
+        gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+            val before = tenants.find(caller.tenantId) ?: throw NotFoundException("No existe ese espacio.")
+            val after = requiredText(name, "Nombre")
+            tenants.rename(caller.tenantId, after)
+            audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, "tenant.renamed", "tenant", caller.tenantId.toString(), mapOf("name" to before.name), mapOf("name" to after)))
+        }
+        return workspace(caller)
     }
 
     /** La persona propietaria de una organización habilitada crea su espacio y queda como primera administradora. */

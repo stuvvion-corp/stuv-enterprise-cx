@@ -2,6 +2,7 @@ package org.stuvvion.cx.audit.adapter
 
 import io.r2dbc.postgresql.codec.Json
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
 import org.springframework.r2dbc.core.DatabaseClient
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Repository
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditOutcome
 import org.stuvvion.cx.audit.application.AuditEvent
+import org.stuvvion.cx.audit.application.AuditFilter
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
@@ -32,10 +34,13 @@ class R2dbcAuditRepository(private val db: DatabaseClient, private val mapper: J
         .bindOrNull<Json>("before", entry.before?.let(mapper::toJson)).bindOrNull<Json>("after", entry.after?.let(mapper::toJson))
         .bind("correlation", entry.correlationId).await()
 
-    override suspend fun page(tenantId: UUID, before: Long?, action: String?, limit: Int): List<AuditEvent> = db.sql(
+    override suspend fun page(tenantId: UUID, filter: AuditFilter, before: Long?, limit: Int): List<AuditEvent> = db.sql(
         """SELECT * FROM audit_event WHERE tenant_id = :tenant AND (:before::bigint IS NULL OR seq < :before)
-           AND (:action::text IS NULL OR action = :action) ORDER BY seq DESC LIMIT :limit""",
-    ).bind("tenant", tenantId).bindOrNull("before", before).bindOrNull("action", action).bind("limit", limit).map { r ->
+           AND (:action::text IS NULL OR action = :action) AND (:actor::text IS NULL OR position(:actor in actor_email) > 0)
+           AND (:type::text IS NULL OR entity_type = :type) AND (:from::timestamptz IS NULL OR occurred_at >= :from)
+           AND (:to::timestamptz IS NULL OR occurred_at < :to) ORDER BY seq DESC LIMIT :limit""",
+    ).bind("tenant", tenantId).bindOrNull("before", before).bindOrNull("action", filter.action).bindOrNull("actor", filter.actor)
+        .bindOrNull("type", filter.entityType).bindOrNull<OffsetDateTime>("from", filter.from?.utc()).bindOrNull<OffsetDateTime>("to", filter.to?.utc()).bind("limit", limit).map { r ->
         AuditEvent(
             r.long("seq"), r.instant("occurred_at"), r.uuid("actor_id"), r.text("actor_email"), r.text("action"), AuditOutcome.valueOf(r.text("outcome")),
             r.text("entity_type"), r.text("entity_id"), r.jsonOrNull("before", mapper), r.jsonOrNull("after", mapper), r.text("correlation_id"),

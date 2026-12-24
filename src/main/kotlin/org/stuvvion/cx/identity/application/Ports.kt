@@ -1,14 +1,19 @@
 package org.stuvvion.cx.identity.application
 
 import java.util.UUID
+import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.identity.domain.Member
+import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
+
+data class MemberFilter(val search: String? = null, val status: MemberStatus? = null, val roleId: UUID? = null)
 
 interface MemberRepository {
     suspend fun find(tenantId: UUID, id: UUID): Member?
     suspend fun findBySubject(tenantId: UUID, subject: UUID): Member?
     suspend fun findByEmail(tenantId: UUID, email: String): Member?
-    suspend fun page(tenantId: UUID, search: String?, afterEmail: String?, limit: Int): List<Member>
+    suspend fun page(tenantId: UUID, filter: MemberFilter, afterEmail: String?, limit: Int): List<Member>
+    suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     suspend fun insert(tenantId: UUID, member: Member)
     /** Guarda estado, nombre y sujeto. false si la versión ya no es la de [member]. */
     suspend fun update(tenantId: UUID, member: Member): Boolean

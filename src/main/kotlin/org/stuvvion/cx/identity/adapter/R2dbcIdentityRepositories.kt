@@ -11,6 +11,7 @@ import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.application.MemberFilter
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.RoleRepository
 import org.stuvvion.cx.identity.domain.Member
@@ -69,12 +70,15 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
         db.sql("SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND $condition").bind("tenant", tenantId).bind("v", value)
             .map { r -> r.toMember() to r.roleIds() }.awaitSingleOrNull()?.let { (member, ids) -> withRoles(tenantId, listOf(member to ids)).single() }
 
-    override suspend fun page(tenantId: UUID, search: String?, afterEmail: String?, limit: Int): List<Member> = withRoles(
+    override suspend fun page(tenantId: UUID, filter: MemberFilter, afterEmail: String?, limit: Int): List<Member> = withRoles(
         tenantId,
         db.sql(
             """SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND (:after::text IS NULL OR m.email > :after)
-               AND (:search::text IS NULL OR position(:search in m.email) > 0 OR position(:search in lower(m.display_name)) > 0) ORDER BY m.email LIMIT :limit""",
-        ).bind("tenant", tenantId).bindOrNull("after", afterEmail).bindOrNull("search", search).bind("limit", limit).map { r -> r.toMember() to r.roleIds() }.flow().toList(),
+               AND (:search::text IS NULL OR position(:search in m.email) > 0 OR position(:search in lower(m.display_name)) > 0)
+               AND (:status::text IS NULL OR m.status = :status)
+               AND (:role::uuid IS NULL OR EXISTS (SELECT 1 FROM member_role mr WHERE mr.tenant_id = m.tenant_id AND mr.member_id = m.id AND mr.role_id = :role))
+               ORDER BY m.email LIMIT :limit""",
+        ).bind("tenant", tenantId).bindOrNull("after", afterEmail).bindOrNull("search", filter.search).bindOrNull("status", filter.status?.name).bindOrNull("role", filter.roleId).bind("limit", limit).map { r -> r.toMember() to r.roleIds() }.flow().toList(),
     )
 
     private suspend fun withRoles(tenantId: UUID, rows: List<Pair<Member, Set<UUID>>>): List<Member> {
@@ -105,6 +109,12 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
         """SELECT count(*)::int AS n FROM member m JOIN member_role mr ON mr.tenant_id = m.tenant_id AND mr.member_id = m.id
            JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND r.system""",
     ).bind("tenant", tenantId).map { r -> r.int("n") }.awaitOne()
+
+    override suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int = db.sql(
+        """SELECT count(DISTINCT m.id)::int AS n FROM member m JOIN member_role mr ON mr.tenant_id = m.tenant_id AND mr.member_id = m.id
+           JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+           WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND m.id <> :except AND (r.system OR :permission = ANY(r.permissions))""",
+    ).bind("tenant", tenantId).bind("except", except).bind("permission", permission.code).map { r -> r.int("n") }.awaitOne()
 
     override suspend fun lockAdministration(tenantId: UUID) {
         db.sql("SELECT id FROM tenant WHERE id = :tenant FOR UPDATE").bind("tenant", tenantId).map { r -> r.uuid("id") }.awaitOne()

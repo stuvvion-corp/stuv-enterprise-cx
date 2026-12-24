@@ -5,6 +5,7 @@ import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.domain.Institution
 import org.stuvvion.cx.organization.domain.InstitutionKind
@@ -19,6 +20,8 @@ import org.stuvvion.cx.shared.domain.staleVersion
 
 interface OrganizationRepository {
     suspend fun units(tenantId: UUID): List<OrgUnit>
+    /** Pone en fila los cambios de jerarquía del tenant. */
+    suspend fun lockStructure(tenantId: UUID)
     suspend fun insert(tenantId: UUID, unit: OrgUnit)
     suspend fun update(tenantId: UUID, unit: OrgUnit): Boolean
     suspend fun replaceMembers(tenantId: UUID, unitId: UUID, memberIds: Set<UUID>)
@@ -29,7 +32,7 @@ interface OrganizationRepository {
 }
 
 /** Las unidades e instituciones no se borran: se desactivan, para que su historia siga teniendo sentido. */
-class OrganizationService(private val repository: OrganizationRepository, private val gate: AccessGate, private val audit: AuditTrail) {
+class OrganizationService(private val repository: OrganizationRepository, private val directory: Directory, private val gate: AccessGate, private val audit: AuditTrail) {
     suspend fun units(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.units(caller.tenantId) }
 
     suspend fun createUnit(caller: Caller, parentId: UUID?, kind: UnitKind, name: String): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
@@ -45,17 +48,25 @@ class OrganizationService(private val repository: OrganizationRepository, privat
         unit
     }
 
-    suspend fun updateUnit(caller: Caller, id: UUID, name: String, active: Boolean, version: Long): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
-        val units = repository.units(caller.tenantId)
-        val before = units.find { it.id == id } ?: throw NotFoundException("No existe esa unidad.")
-        val after = before.copy(name = requiredText(name, "Nombre"), active = active, version = version)
-        requireFreeName(units, after)
-        if (!active && units.any { it.parentId == id && it.active }) throw ConflictException("Desactiva primero las unidades que dependen de ella.")
-        if (active && units.any { it.id == before.parentId && !it.active }) throw ConflictException("Activa primero la unidad superior.")
-        if (!repository.update(caller.tenantId, after)) throw staleVersion()
-        record(caller, actor, "org_unit.updated", "org_unit", id, snapshot(before), snapshot(after))
-        after.copy(version = version + 1)
-    }
+    /** [parentId] y [leaderId] describen cómo queda la unidad: null la sube al primer nivel o la deja sin responsable. */
+    suspend fun updateUnit(caller: Caller, id: UUID, name: String, active: Boolean, parentId: UUID?, leaderId: UUID?, version: Long): OrgUnit =
+        gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+            repository.lockStructure(caller.tenantId)
+            val units = repository.units(caller.tenantId)
+            val before = units.find { it.id == id } ?: throw NotFoundException("No existe esa unidad.")
+            val after = before.copy(name = requiredText(name, "Nombre"), active = active, parentId = parentId, leaderId = leaderId, version = version)
+            if (parentId != null) {
+                val parent = units.find { it.id == parentId } ?: throw InvalidInputException("La unidad superior no existe.")
+                if (!parent.canContain(before.kind)) throw InvalidInputException("Ese tipo de unidad no puede ir dentro de la unidad elegida.")
+                if (active && !parent.active) throw ConflictException("Activa primero la unidad superior.")
+            }
+            if (leaderId != null && leaderId != before.leaderId && !directory.canLead(caller.tenantId, leaderId)) throw InvalidInputException("La persona responsable no existe o está suspendida.")
+            requireFreeName(units, after)
+            if (!active && units.any { it.parentId == id && it.active }) throw ConflictException("Desactiva primero las unidades que dependen de ella.")
+            if (!repository.update(caller.tenantId, after)) throw staleVersion()
+            record(caller, actor, "org_unit.updated", "org_unit", id, snapshot(before), snapshot(after))
+            after.copy(version = version + 1)
+        }
 
     suspend fun assignMembers(caller: Caller, id: UUID, memberIds: Set<UUID>): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
         val unit = repository.units(caller.tenantId).find { it.id == id && it.active } ?: throw NotFoundException("No existe esa unidad activa.")
@@ -94,7 +105,7 @@ class OrganizationService(private val repository: OrganizationRepository, privat
     private suspend fun record(caller: Caller, actor: Actor, action: String, type: String, id: UUID, before: Map<String, Any?>? = null, after: Map<String, Any?>? = null) =
         audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, action, type, id.toString(), before, after))
 
-    private fun snapshot(u: OrgUnit) = mapOf("kind" to u.kind.name, "name" to u.name, "active" to u.active, "parentId" to u.parentId)
+    private fun snapshot(u: OrgUnit) = mapOf("kind" to u.kind.name, "name" to u.name, "active" to u.active, "parentId" to u.parentId, "leaderId" to u.leaderId)
     private fun snapshot(i: Institution) = mapOf("code" to i.code, "name" to i.name, "kind" to i.kind.name, "active" to i.active)
 
     private companion object { val CODE = Regex("[A-Z0-9_-]{2,30}") }
