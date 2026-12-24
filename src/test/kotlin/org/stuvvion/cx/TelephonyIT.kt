@@ -439,6 +439,44 @@ class TelephonyIT : HttpIT() {
         eventually("el abandono") { c.admin.get("$cc/interactions").ok().toList().map { it["interaction"].text("status") }.takeIf { "ABANDONED" in it } }
     }
 
+    private fun dialed(c: Center, count: Int) = eventually("$count llamadas") { FakeNode.orders.filter { "gateway/${c.first}." in it }.takeIf { it.size == count } }
+        .map { UUID.fromString(it.substringAfter("origination_uuid=").substringBefore(',')) }
+    private fun bridgedLine(customer: UUID) = FakeNode.order("uuid_bridge", "$customer").split(' ')[1]
+
+    @Test fun `calls answered at the same moment go to different people`() {
+        val c = Center(agents = 5)
+        c.outbound(5, "strategy" to "POWER", "linesPerAgent" to 1)
+        val lines = c.people.indices.map { "${c.connect(it)}" }
+        c.people.forEach { (person, _) -> person.available() }
+        val channels = dialed(c, 5)
+        channels.parallelStream().forEach { answer(it) }
+        assertEquals(lines.toSet(), channels.map(::bridgedLine).toSet())
+        assertTrue(channels.none { channel -> FakeNode.orders.any { it.startsWith("uuid_kill $channel") } })
+    }
+
+    @Test fun `the dialer only gives the calls of an institution to who may attend it`() {
+        val c = Center(agents = 3)
+        val bank = c.admin.post("/api/v1/institutions", mapOf("code" to "BCO", "name" to "Banco", "kind" to "BANK")).ok(201).text("id")
+        c.admin.put("/api/v1/institutions/$bank/members", mapOf("memberIds" to listOf(c.people[2].second))).ok()
+        repeat(3) {
+            val id = c.admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to "Del banco $it", "phone" to "+59399${serial.incrementAndGet()}", "institutionId" to bank)).ok(201)["customer"].text("id")
+            c.admin.post("/api/v1/customers/$id/consents", mapOf("channel" to "VOICE", "purpose" to "SALES", "granted" to true, "evidence" to "Formulario")).ok()
+        }
+        val lines = c.people.indices.map { "${c.connect(it)}" }
+        val plan = mapOf(
+            "name" to "Banco", "direction" to "OUTBOUND", "purpose" to "SALES", "queueId" to c.queue, "days" to (1..7).toList(), "opensAt" to "00:00", "closesAt" to "23:59:59", "strategy" to "POWER", "linesPerAgent" to 1,
+            "dispositionIds" to listOf(c.dispositions.getValue("No contesta")),
+        )
+        val campaign = c.admin.post("$cc/campaigns", mapOf("code" to "BCO", "institutionId" to bank, "plan" to plan)).ok(201).text("id")
+        val segment = c.admin.post("/api/v1/segments", mapOf("name" to "Todos", "criteria" to emptyMap<String, Any>())).ok(201).text("id")
+        assertEquals(3, c.admin.post("$cc/campaigns/$campaign/contacts", mapOf("segmentId" to segment)).ok()["added"].intValue())
+        c.people.forEach { (person, _) -> person.available() }
+        c.admin.post("$cc/campaigns/$campaign/status", mapOf("status" to "ACTIVE", "version" to 1)).ok()
+        val channel = dialed(c, 1).single() // tres personas libres, pero solo una puede
+        answer(channel)
+        assertEquals(lines[2], bridgedLine(channel))
+    }
+
     // ---- supervisión ----
     @Test fun `only an authorized supervisor listens to a live call, and it is recorded in the audit`() {
         val c = Center()

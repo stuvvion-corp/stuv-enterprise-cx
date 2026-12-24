@@ -10,11 +10,11 @@ Se da por bueno un escalón con p95 de 500 ms o menos y 1 % de errores o menos (
 | Escenario | Recursos | Último escalón bueno | Primer escalón malo | Qué se agota |
 |---|---|---|---|---|
 | Escritorio, teléfono externo | CX 2 núcleos, PostgreSQL 1 | 1.000 agentes (p95 96 ms) | 1.200 (p95 1.107 ms) | PostgreSQL |
-| Marcador automático, nodo simulado | CX 2 núcleos, PostgreSQL 1 | 300 agentes, 228 llamadas a la vez (p95 116 ms) | 400 (p95 1.882 ms) | CX y esperas por bloqueos |
+| Marcador automático, nodo simulado | CX 2 núcleos, PostgreSQL 1 | 400 agentes, 308 llamadas a la vez (p95 89 ms) | 600 (el marcador no da abasto) | PostgreSQL |
 | Audio real, teléfono SIP, con grabación | Nodo de voz 1 núcleo | 150 llamadas a la vez, sin pérdidas | 200 (11 fallidas) | CPU del nodo |
 | Audio real, navegador (Opus cifrado), con grabación | Nodo de voz 1 núcleo | 50 llamadas a la vez (2 tramos de 200 al límite) | 75 (llega el 72 % del audio) | CPU del nodo |
 
-En el marcador conviene quedarse en **200 agentes**: con 300 el escritorio aún responde, pero quien contesta espera hasta 412 ms (p95) a que le conecten, frente a 186 ms con 200. Con 400 espera 8 segundos.
+Con 600 agentes el escritorio aún responde (p95 179 ms), pero solo hay 314 llamadas a la vez, casi las mismas que con 400: parte de la gente espera a que se marque. Por eso se da por malo aunque no pase el umbral.
 
 ## Escritorio
 | Agentes | Peticiones/s | p95 ms | CPU CX | CPU PostgreSQL |
@@ -31,11 +31,13 @@ CPU en núcleos. Sin errores en ningún escalón. CX usó entre 490 y 570 MB y P
 ## Marcador
 | Agentes | Llamadas a la vez | p95 ms | De contestar a conectar, p95 ms | CPU CX | CPU PostgreSQL |
 |---|---|---|---|---|---|
-| 50 | 37 | 23 | 63 | 0,31 | 0,10 |
-| 100 | 78 | 27 | 196 | 0,55 | 0,20 |
-| 200 | 153 | 25 | 186 | 0,67 | 0,38 |
-| 300 | 228 | 116 | 412 | 0,98 | 0,55 |
-| 400 | 102 | 1.882 | 8.326 | 1,70 | 0,78 |
+| 300, antes de la corrección | 228 | 116 | 412 | 0,98 | 0,55 |
+| 400, antes de la corrección | 102 | 1.882 | 8.326 | 1,70 | 0,78 |
+| 300 | 233 | 45 | 161 | 0,88 | 0,52 |
+| 400 | 302 | 62 | 230 | 0,91 | 0,68 |
+| 400, con el código de las Fases 6, 7 y 9 | 308 | 89 | 327 | 1,08 | 0,66 |
+| 600 | 314 | 179 | 528 | 1,22 | 0,89 |
+| 800 | 220 | 867 | 3.227 | 1,19 | 0,96 |
 
 ## Audio
 | Teléfono | Llamadas | Fallidas | Audio recibido, nodo / extremos | CPU nodo | RAM nodo |
@@ -51,9 +53,9 @@ El audio se estropea antes de llegar al 100 % de CPU: para dimensionar, no pasar
 
 ## Cuellos de botella
 1. **Corregido: leer la llamada en curso recorría todos los clientes.** Era el 77 % del tiempo de PostgreSQL y crecía con la base: 63 ms por lectura con 200.000 clientes, 0,3 ms ahora. Con RLS, `id = coalesce(…)` no usa el índice. El mismo patrón sigue en `R2dbcCustomerRepositories` y `R2dbcGrowthRepositories`; allí no se ha medido.
-2. **Pendiente: cada consulta del escritorio lee las líneas de todo el espacio** (`TelephonyService.lines`) para quedarse con una. Con 400 agentes son unas 130.000 filas por segundo.
-3. **Pendiente: esperas al bloquear `contact_agent`** cuando el marcador reparte. Es la consulta más cara desde 100 agentes. La causa probable, sin comprobar, es que el marcador retiene los bloqueos mientras dura su transacción.
-4. **Pendiente: la pantalla de supervisión** (`/live`) crece más que en proporción: 13 ms con 800 agentes, 39 ms con 1.000 y 49 ms con 1.200. Es el siguiente límite del escritorio.
+2. **Corregido: cada consulta del escritorio leía las líneas de todo el espacio** para quedarse con una. Ahora lee solo la suya.
+3. **Corregido: el reparto de llamadas contestadas.** Por cada una se comprobaban los permisos de todas las personas libres, de una en una, y las llamadas simultáneas hacían cola por la misma persona. Ahora se comprueban juntas y se salta a quien ya está tomado. Además, conectar a quien contestó no espera a que se marquen las siguientes.
+4. **Pendiente: la pantalla de supervisión** (`/live`) crece más que en proporción: 13 ms con 800 agentes, 39 ms con 1.000 y 49 ms con 1.200. Es el siguiente límite, también con el marcador.
 
 Por lectura del código, sin medir: el marcador lanza como mucho 20 llamadas por segundo y campaña, y los eventos de un espacio se entregan en tandas de 100 cada 2 segundos.
 
