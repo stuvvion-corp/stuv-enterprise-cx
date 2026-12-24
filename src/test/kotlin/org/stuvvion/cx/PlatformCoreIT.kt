@@ -350,7 +350,7 @@ class PlatformCoreIT {
         assertEquals(listOf("role.created"), admin.get("/api/v1/audit-events?entityType=role").ok().toList().map { it.text("action") })
         assertEquals(0, admin.get("/api/v1/audit-events?actor=nadie").ok().size())
         assertEquals(0, admin.get("/api/v1/audit-events?to=2000-01-01T00:00:00Z").ok().size())
-        val csv = http.get().uri("/api/v1/audit-events/export?entityType=role").header("Authorization", "Bearer ${FakeManagement.token(admin)}")
+        val csv = http.get().uri("/api/v1/audit-events/export?entityType=role").header("Authorization", "Bearer ${FakeManagement.token(admin)}").accept(MediaType.APPLICATION_JSON)
             .exchange().expectStatus().isOk.expectBody(String::class.java).returnResult().responseBody!!
         assertTrue(csv.startsWith("seq,fecha,actor"))
         assertEquals(2, csv.trim().lines().size)
