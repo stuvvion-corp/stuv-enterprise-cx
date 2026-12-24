@@ -54,8 +54,8 @@ data class NewConversation(val channelId: UUID, val customerId: UUID, val purpos
 
 data class PersonOption(val id: UUID, val name: String)
 data class SendOption(val id: UUID, val name: String, val kind: ChannelKind, val institutionId: UUID?)
-/** A quién se puede pasar una conversación y por qué canales se puede empezar otra. */
-data class InboxOptions(val queues: List<QueueOption>, val people: List<PersonOption>, val channels: List<SendOption>, val video: Boolean)
+/** A quién se puede pasar una conversación, y por qué canales y con qué plantillas se puede empezar otra. */
+data class InboxOptions(val queues: List<QueueOption>, val people: List<PersonOption>, val channels: List<SendOption>, val templates: List<Configured<TemplatePlan>>, val video: Boolean)
 
 /** Atender conversaciones. Quien atiende pide trabajo; nadie recibe nada si no está presente y disponible en el Contact Center. */
 class ConversationService(
@@ -83,7 +83,7 @@ class ConversationService(
         val all = channels.channels(caller.tenantId).filter { it.plan.active && scope.sees(it.institutionId) }
         InboxOptions(
             desk.queues(caller.tenantId).filter { it.active }.map { QueueOption(it.id, it.name, true) }, people.peopleWith(caller.tenantId, Permission.CONTACT_AGENT).map { PersonOption(it.id, it.name) },
-            all.filter { it.kind.consent != null }.map { SendOption(it.id, it.plan.name, it.kind, it.institutionId) }, all.any { it.kind == ChannelKind.VIDEO },
+            all.filter { it.kind.consent != null }.map { SendOption(it.id, it.plan.name, it.kind, it.institutionId) }, channels.templates(caller.tenantId).filter { it.plan.active }, all.any { it.kind == ChannelKind.VIDEO },
         )
     }
 

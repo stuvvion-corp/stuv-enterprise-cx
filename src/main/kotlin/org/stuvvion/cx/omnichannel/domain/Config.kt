@@ -90,12 +90,12 @@ fun asksToStop(text: String) = words(text) in setOf("baja", "stop", "alto", "can
 /**
  * [provider] y [providerVersion] eligen el adaptador; [settings] son los datos que ese adaptador pide, nunca secretos. [hours] null = se atiende siempre.
  * [firstReplyMinutes] y [nextReplyMinutes]: cuánto puede esperar la persona su primera respuesta y las siguientes. Si se vence en la cola, pasa a [escalationQueueId].
- * [dispositionIds] son tipificaciones principales; con alguna, cerrar exige elegir. [closeAfterHours] cierra lo que la persona dejó de contestar.
+ * [dispositionIds] son tipificaciones principales; con alguna, cerrar exige elegir. [closeAfterHours] cierra lo que la persona dejó de contestar; null = nunca.
  */
 data class ChannelPlan(
     val name: String, val provider: String, val providerVersion: Int = 1, val settings: Map<String, String> = emptyMap(), val queueId: UUID? = null, val rules: List<RoutingRule> = emptyList(),
     val escalationQueueId: UUID? = null, val firstReplyMinutes: Int = 15, val nextReplyMinutes: Int = 60, val hours: Hours? = null, val welcome: String? = null, val away: String? = null,
-    val closeAfterHours: Int? = 72, val dispositionIds: Set<UUID> = emptySet(), val active: Boolean = true,
+    val closeAfterHours: Int? = null, val dispositionIds: Set<UUID> = emptySet(), val active: Boolean = true,
 ) {
     fun checked(kind: ChannelKind): ChannelPlan {
         val common = copy(name = requiredText(name, "Nombre", 80), settings = settings.filterValues { it.isNotBlank() }.mapValues { requiredText(it.value, it.key, 300) })

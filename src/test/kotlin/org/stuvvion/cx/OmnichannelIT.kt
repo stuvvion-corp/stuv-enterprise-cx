@@ -215,7 +215,7 @@ class OmnichannelIT : HttpIT() {
 
     @Test fun `what an absent agent left unanswered returns to the queue and what nobody continues is closed`() {
         val c = Center()
-        val channel = c.channel()
+        val channel = c.channel("WHATSAPP", null, "closeAfterHours" to 72)
         c.agent.available()
         val waiting = c.arrives(channel)
         val answered = c.arrives(channel, from = "0987654321")
@@ -293,6 +293,7 @@ class OmnichannelIT : HttpIT() {
         assertEquals(listOf("Hola Ana"), conversation.bodies())
         assertFalse(conversation["freeText"].booleanValue())
         start("SALES", *filled).ok(409) // ya hay una abierta
+        assertEquals(listOf(id), c.agent.get("$base/options").ok()["templates"].toList().map { it.text("id") })
 
         c.arrives(channel, "Baja")
         val opted = c.agent.open(conversation.conversation().text("id"))
