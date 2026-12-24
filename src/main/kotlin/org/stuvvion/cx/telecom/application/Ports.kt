@@ -171,6 +171,7 @@ sealed interface SwitchEvent {
     data class TrunkState(val node: String, val trunkId: UUID, val up: Boolean) : SwitchEvent
 }
 
+/** Carpeta que comparten CX y el nodo de voz. */
 interface RecordingStore {
     /** false = no hay carpeta. */
     val ready: Boolean

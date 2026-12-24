@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Fase 7 (ingesta de datos y portal bancario) y Fase 6 (omnicanal) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
+Tareas y workflow (Fase 9, la parte que no depende del back office), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -17,6 +17,8 @@ Fase 7 (ingesta de datos y portal bancario) y Fase 6 (omnicanal) sobre la telefo
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |
+| `operations` | Tareas, colas de trabajo, reparto, plazos en horario de atención, evidencias, escalado y resumen por cola y persona. |
+| `workflow` | Flujos por pasos que inician los eventos de negocio o una persona: decisiones, tareas, aprobaciones, esperas y versiones. |
 | `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |

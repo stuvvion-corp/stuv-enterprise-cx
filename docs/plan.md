@@ -50,7 +50,7 @@ Pendiente de las secciones 7 y 8 de la especificación:
 - Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
 - Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
 - Al descartar un lead repetido, sus actividades abiertas siguen en la agenda.
-- Importación de bases (Fase 7). Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
+- Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
 ## Fase 4: completado y pendiente
@@ -65,7 +65,7 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y casos a partir de una tipificación (Fase 8; los flujos ya se pueden iniciar con ella).
+- Cargar una campaña directamente desde un archivo, y casos a partir de una tipificación (Fase 8; los flujos ya se pueden iniciar con ella).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
 - **Prueba de carga en el servidor real** con el número de agentes previsto. En local ya está hecha, con sus límites y cuellos de botella (`capacidad.md`).
 
@@ -149,3 +149,23 @@ Pendiente de las secciones 12 a 14 de la especificación:
 - Crear un segmento con los clientes de un lote.
 - Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
 - Límite de peticiones por clave en `/intake/`.
+
+## Fase 9: completado y pendiente
+Hecho antes que la Fase 8, solo con lo que no depende del back office.
+
+Completado:
+- **Colas de trabajo:** reparto manual, por turnos o a quien tiene menos, máximo por persona, plazo que corre en el horario de atención y salta feriados, escalado al vencer y evidencia obligatoria. Versionadas y restaurables.
+- **Tareas:** tomar, empezar, poner en espera (detiene el plazo), completar, cancelar, reasignar, notas y evidencias. Lo de quien pierde el acceso vuelve a la cola.
+- **Supervisión:** abiertas, sin responsable, vencidas, cumplimiento del plazo y tiempo medio, por cola y por persona.
+- **Flujos:** 14 inicios (leads, oportunidades, ventas, tipificaciones, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
+
+Pendiente porque depende de la Fase 8:
+- Tareas ligadas a operaciones del banco, y casos.
+- Inicios de flujo por estado bancario recibido, producto entregado y producto activado.
+- Excepciones, conciliación, entregas y su nueva coordinación.
+
+Pendiente por otros motivos:
+- Adjuntar archivos como evidencia (hoy, texto o enlace): falta el almacenamiento de archivos.
+- Avisos por correo, webhooks y otras acciones externas; inicios por calendario.
+- Planificación de turnos y evaluación de calidad de las tareas.
+- Constructor con arrastrar y soltar, y **prueba de carga**.
