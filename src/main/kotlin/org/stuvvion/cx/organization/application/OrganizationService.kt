@@ -7,6 +7,8 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.organization.api.InstitutionAccess
+import org.stuvvion.cx.organization.api.InstitutionRef
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.organization.domain.Institution
 import org.stuvvion.cx.organization.domain.InstitutionKind
@@ -37,7 +39,7 @@ interface OrganizationRepository {
 }
 
 /** Las unidades e instituciones no se borran: se desactivan, para que su historia siga teniendo sentido. */
-class OrganizationService(private val repository: OrganizationRepository, private val directory: Directory, private val gate: AccessGate, private val audit: AuditTrail) : Institutions {
+class OrganizationService(private val repository: OrganizationRepository, private val directory: Directory, private val gate: AccessGate, private val audit: AuditTrail) : Institutions, InstitutionAccess {
     suspend fun units(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.units(caller.tenantId) }
 
     suspend fun createUnit(caller: Caller, parentId: UUID?, kind: UnitKind, name: String): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
@@ -84,9 +86,23 @@ class OrganizationService(private val repository: OrganizationRepository, privat
     suspend fun institutions(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.institutions(caller.tenantId) }
 
     /** Las instituciones activas cuyos datos puede tratar quien llama, para elegirlas en clientes y campañas. */
-    suspend fun usableInstitutions(caller: Caller) = gate.allow(caller, Permission.CUSTOMERS_READ) { actor ->
+    suspend fun usableInstitutions(caller: Caller) = gate.allowAny(caller, INSTITUTION_USERS) { actor -> usable(caller, actor) }
+
+    override suspend fun usable(caller: Caller, actor: Actor): List<InstitutionRef> {
         val scope = scope(caller, actor)
-        repository.institutions(caller.tenantId).filter { it.active && scope.sees(it.id) }
+        return repository.institutions(caller.tenantId).filter { it.active && scope.sees(it.id) }.map { InstitutionRef(it.id, it.name) }
+    }
+
+    override suspend fun membersByInstitution(tenantId: UUID): Map<UUID, Set<UUID>> =
+        repository.institutions(tenantId).flatMap { i -> i.memberIds.map { it to i.id } }.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+
+    override suspend fun authorize(caller: Caller, actor: Actor, memberId: UUID, institutionIds: Set<UUID>) {
+        for (id in institutionIds) {
+            requireUsable(caller, actor, id)
+            val institution = repository.institutions(caller.tenantId).first { it.id == id }
+            repository.replaceInstitutionMembers(caller.tenantId, id, institution.memberIds.toSet() + memberId)
+            record(caller, actor, "institution.members_changed", "institution", id, mapOf("memberIds" to institution.memberIds), mapOf("memberIds" to institution.memberIds + memberId))
+        }
     }
 
     suspend fun createInstitution(caller: Caller, code: String, name: String, kind: InstitutionKind): Institution = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
@@ -152,5 +168,10 @@ class OrganizationService(private val repository: OrganizationRepository, privat
     private fun snapshot(u: OrgUnit) = mapOf("kind" to u.kind.name, "name" to u.name, "active" to u.active, "parentId" to u.parentId, "leaderId" to u.leaderId)
     private fun snapshot(i: Institution) = mapOf("code" to i.code, "name" to i.name, "kind" to i.kind.name, "active" to i.active)
 
-    private companion object { val CODE = Regex("[A-Z0-9_-]{2,30}") }
+    private companion object {
+        val CODE = Regex("[A-Z0-9_-]{2,30}")
+        val INSTITUTION_USERS = setOf(
+            Permission.CUSTOMERS_READ, Permission.INGESTION_READ, Permission.INGESTION_OPERATE, Permission.INGESTION_TEMPLATES, Permission.INGESTION_APPROVE, Permission.INGESTION_CHANNELS, Permission.BANK_PORTAL,
+        )
+    }
 }

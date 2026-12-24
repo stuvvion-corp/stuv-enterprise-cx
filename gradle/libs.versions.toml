@@ -4,6 +4,10 @@ springBoot = "4.1.2"
 dependencyManagement = "1.1.7"
 springdoc = "3.2.0"
 archunit = "1.4.1"
+poi = "5.5.1"
+sshd = "2.19.0"
+bouncycastle = "1.84"
+greenmail = "2.1.18"
 
 [libraries]
 boot-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux" }
@@ -25,6 +29,12 @@ coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core" }
 coroutines-reactor = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-reactor" }
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test" }
 
+poi-ooxml = { module = "org.apache.poi:poi-ooxml", version.ref = "poi" }
+sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
+bouncycastle-provider = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+angus-mail = { module = "org.eclipse.angus:angus-mail" }
+
 springdoc-webflux-ui = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui", version.ref = "springdoc" }
 
 boot-test = { module = "org.springframework.boot:spring-boot-starter-test" }
@@ -34,6 +44,7 @@ kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+greenmail = { module = "com.icegreen:greenmail", version.ref = "greenmail" }
 archunit-junit5 = { module = "com.tngtech.archunit:archunit-junit5", version.ref = "archunit" }
 
 [plugins]

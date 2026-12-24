@@ -8,6 +8,7 @@ import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
 import org.stuvvion.cx.customer.domain.Customer
+import org.stuvvion.cx.customer.domain.Document
 import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
 import org.stuvvion.cx.customer.domain.Product
@@ -20,6 +21,8 @@ import org.stuvvion.cx.shared.domain.InstitutionScope
 interface CustomerRepository {
     /** La ficha tal cual está guardada, aunque se haya unido a otra. */
     suspend fun find(tenantId: UUID, id: UUID): Customer?
+    /** La ficha vigente con ese documento en esa institución. */
+    suspend fun findByDocument(tenantId: UUID, institutionId: UUID?, document: Document): Customer?
     suspend fun page(tenantId: UUID, scope: InstitutionScope, search: String?, criteria: SegmentCriteria, after: UUID?, limit: Int): List<Customer>
     suspend fun count(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria): Long
     suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach?
@@ -31,6 +34,8 @@ interface CustomerRepository {
     suspend fun contacts(tenantId: UUID, family: Set<UUID>): List<ContactPoint>
     /** Añade el dato o reactiva el que ya existía. */
     suspend fun saveContact(tenantId: UUID, customerId: UUID, contact: ContactPoint)
+    /** Añade el dato solo si nunca estuvo: el que una persona retiró no vuelve. */
+    suspend fun addContactIfNew(tenantId: UUID, family: Set<UUID>, customerId: UUID, contact: ContactPoint): Boolean
     suspend fun deactivateContact(tenantId: UUID, family: Set<UUID>, id: UUID): ContactPoint?
 
     suspend fun products(tenantId: UUID, family: Set<UUID>): List<Product>

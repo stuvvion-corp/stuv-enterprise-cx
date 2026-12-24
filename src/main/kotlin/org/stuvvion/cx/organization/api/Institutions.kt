@@ -15,3 +15,23 @@ interface Institutions {
     /** ¿Puede [memberId] atender a clientes de [institutionId]? */
     suspend fun sees(tenantId: UUID, memberId: UUID, institutionId: UUID?): Boolean
 }
+
+data class InstitutionRef(val id: UUID, val name: String)
+
+/** Quién está autorizado en cada institución, para el portal bancario. Se llama dentro de la transacción del tenant. */
+interface InstitutionAccess {
+    /** Instituciones activas al alcance de quien actúa. */
+    suspend fun usable(caller: Caller, actor: Actor): List<InstitutionRef>
+    /** Instituciones de cada persona autorizada en alguna, también las inactivas. */
+    suspend fun membersByInstitution(tenantId: UUID): Map<UUID, Set<UUID>>
+    /** Autoriza a la persona en [institutionIds], todas al alcance de quien actúa. */
+    suspend fun authorize(caller: Caller, actor: Actor, memberId: UUID, institutionIds: Set<UUID>)
+}
+
+data class AssignedCampaign(val id: UUID, val institutionId: UUID, val name: String, val active: Boolean)
+
+/** Lo implementa cada contexto que tiene campañas. Se llama dentro de la transacción del tenant. */
+interface AssignedCampaigns {
+    /** Las campañas de [institutionIds]; nunca las propias del espacio. */
+    suspend fun assignedTo(tenantId: UUID, institutionIds: Set<UUID>): List<AssignedCampaign>
+}

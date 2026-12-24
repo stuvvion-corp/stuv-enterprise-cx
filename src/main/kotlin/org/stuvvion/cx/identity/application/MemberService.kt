@@ -6,7 +6,12 @@ import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.configuration.api.MemberPolicy
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.api.PersonRef
+import org.stuvvion.cx.identity.api.PortalPeople
+import org.stuvvion.cx.identity.api.PortalPerson
+import org.stuvvion.cx.identity.api.PortalRole
 import org.stuvvion.cx.identity.domain.Member
 import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
@@ -23,7 +28,7 @@ import org.stuvvion.cx.shared.domain.staleVersion
 class MemberService(
     private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
     private val gate: AccessGate, private val audit: AuditTrail, private val tx: TenantTransaction, private val clock: Clock,
-) {
+) : PortalPeople {
     suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
         members.page(caller.tenantId, filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
     }
@@ -37,18 +42,19 @@ class MemberService(
     }
 
     /** Deja preparados los roles. La persona se activa sola al entrar con ese correo verificado: no espera a otro administrador. */
-    suspend fun invite(caller: Caller, email: String, displayName: String, roleIds: Set<UUID>): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+    suspend fun invite(caller: Caller, email: String, displayName: String, roleIds: Set<UUID>): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> add(caller, actor, email, displayName, grantable(caller, actor, roleIds)) }
+
+    private suspend fun add(caller: Caller, actor: Actor, email: String, displayName: String, granted: List<Role>): Member {
         val address = email.trim().lowercase()
         if (address.length > 254 || !EMAIL.matches(address)) throw InvalidInputException("El correo no es válido.")
         requireAllowedDomain(address)
         val name = requiredText(displayName, "Nombre")
-        val granted = grantable(caller, actor, roleIds)
         if (members.findByEmail(caller.tenantId, address) != null) throw ConflictException("Ya existe una persona con ese correo.")
         val member = Member(UUID.randomUUID(), address, name, null, MemberStatus.INVITED, clock.instant(), null, 1, granted)
         members.insert(caller.tenantId, member)
-        members.replaceRoles(caller.tenantId, member.id, roleIds)
+        members.replaceRoles(caller.tenantId, member.id, granted.map { it.id }.toSet())
         audit.record(actor.entry(caller, "member.invited", "member", member.id, after = snapshot(member)))
-        member
+        return member
     }
 
     suspend fun changeRoles(caller: Caller, id: UUID, roleIds: Set<UUID>, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
@@ -62,7 +68,9 @@ class MemberService(
         after
     }
 
-    suspend fun suspendAccess(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+    suspend fun suspendAccess(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> suspendAccess(caller, actor, id, version) }
+
+    private suspend fun suspendAccess(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
         members.lockAdministration(caller.tenantId)
         val before = manageable(caller, actor, id)
         if (id == actor.memberId) throw ConflictException("No puedes suspender tu propio acceso.")
@@ -70,18 +78,40 @@ class MemberService(
         val after = save(caller, before.copy(status = MemberStatus.SUSPENDED, version = version))
         requireAdministrator(caller)
         audit.record(actor.entry(caller, "member.suspended", "member", id, snapshot(before), snapshot(after)))
-        after
+        return after
     }
 
-    suspend fun reactivate(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+    suspend fun reactivate(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> reactivate(caller, actor, id, version) }
+
+    private suspend fun reactivate(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
         val before = manageable(caller, actor, id)
         if (before.status != MemberStatus.SUSPENDED) throw ConflictException("El acceso no está suspendido.")
         requireAllowedDomain(before.email)
         // Quien nunca llegó a entrar vuelve a quedar invitado.
         val after = save(caller, before.copy(status = if (before.subject == null) MemberStatus.INVITED else MemberStatus.ACTIVE, version = version))
         audit.record(actor.entry(caller, "member.reactivated", "member", id, snapshot(before), snapshot(after)))
-        after
+        return after
     }
+
+    // ---- portal bancario ----
+    override suspend fun portalRoles(caller: Caller, actor: Actor) = roles.all(caller.tenantId).filter { it.portal && actor.permissions.containsAll(it.permissions) }.map { r -> PortalRole(r.id, r.name, r.permissions.map { it.code }.sorted()) }
+
+    override suspend fun portalPeople(tenantId: UUID, ids: Set<UUID>) = ids.mapNotNull { members.find(tenantId, it) }.filter { it.portal }.sortedBy { it.email }.map { it.toPortal() }
+
+    override suspend fun invitePortalPerson(caller: Caller, actor: Actor, email: String, displayName: String, roleIds: Set<UUID>): PortalPerson {
+        val granted = grantable(caller, actor, roleIds)
+        if (granted.any { !it.portal }) throw ForbiddenOperationException("Desde el portal solo se conceden roles del portal bancario.")
+        return add(caller, actor, email, displayName, granted).toPortal()
+    }
+
+    override suspend fun setPortalAccess(caller: Caller, actor: Actor, id: UUID, enabled: Boolean, version: Long): PortalPerson {
+        if (members.find(caller.tenantId, id)?.portal != true) throw NotFoundException("No existe esa persona.")
+        return (if (enabled) reactivate(caller, actor, id, version) else suspendAccess(caller, actor, id, version)).toPortal()
+    }
+
+    private val Role.portal get() = Permission.BANK_PORTAL in permissions && permissions.all { it.portal }
+    private val Member.portal get() = Permission.BANK_PORTAL in permissions && permissions.all { it.portal }
+    private fun Member.toPortal() = PortalPerson(id, email, displayName, Membership.valueOf(status.name), roles.map { PersonRef(it.id, it.name) }, version)
 
     /** La invitada demuestra con Management que el correo es suyo. Las políticas se vuelven a comprobar: pudieron cambiar desde la invitación. */
     suspend fun activate(caller: Caller): Member {

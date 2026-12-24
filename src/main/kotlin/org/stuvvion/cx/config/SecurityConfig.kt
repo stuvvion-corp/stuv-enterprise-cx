@@ -30,6 +30,7 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
  * Además de la cadena de métricas:
  *  - rutas /api → JWT de cliente emitido por Management (se valida con su JWKS, sin secreto compartido).
  *  - nodo de voz → clave propia, por la red privada.
+ *  - /intake   → clave del canal de cada institución.
  *  - resto     → solo salud; todo lo demás denegado.
  * Los permisos de CX no van en el token: los comprueba cada operación contra la base.
  */
@@ -76,11 +77,18 @@ class SecurityConfig {
             .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .authorizeExchange { it.anyExchange().permitAll() }.build()
 
+    /** Entrega de archivos desde sistemas de instituciones: `IntakeApiController` comprueba la clave del canal. */
+    @Bean @Order(3)
+    fun intakeChain(http: ServerHttpSecurity): SecurityWebFilterChain =
+        http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/intake/v1/**"))
+            .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
+            .authorizeExchange { it.anyExchange().permitAll() }.build()
+
     /**
      * El contrato OpenAPI y Swagger UI solo existen si `API_DOCS_ENABLED=true` (springdoc responde 404 si no); aquí solo se deja de
      * bloquearlos para que esa opción funcione en desarrollo y staging. En producción sigue desactivado por defecto.
      */
-    @Bean @Order(3)
+    @Bean @Order(4)
     fun defaultChain(http: ServerHttpSecurity): SecurityWebFilterChain =
         http.csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .authorizeExchange {

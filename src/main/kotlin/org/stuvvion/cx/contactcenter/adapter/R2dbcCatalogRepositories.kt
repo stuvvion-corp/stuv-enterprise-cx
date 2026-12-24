@@ -34,6 +34,8 @@ import org.stuvvion.cx.contactcenter.domain.FormPlan
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.QueuePlan
 import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.organization.api.AssignedCampaign
+import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -249,3 +251,10 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
 /** La cola `q` está activa, la persona pertenece a ella y tiene todas sus habilidades. Se completa con [bindAgent]. */
 internal const val WORKS_QUEUE = """q.active AND q.skills <@ :skills::text[] AND EXISTS (SELECT 1 FROM contact_queue_agent qa WHERE qa.tenant_id = q.tenant_id AND qa.queue_id = q.id AND qa.member_id = :me)"""
 internal fun DatabaseClient.GenericExecuteSpec.bindAgent(agent: Agent) = bind("me", agent.memberId).bind("skills", agent.skills.toTypedArray())
+
+@Repository
+class R2dbcAssignedContactCampaigns(private val db: DatabaseClient) : AssignedCampaigns {
+    override suspend fun assignedTo(tenantId: UUID, institutionIds: Set<UUID>): List<AssignedCampaign> =
+        db.sql("SELECT id, institution_id, name, status FROM contact_campaign WHERE tenant_id = :tenant AND institution_id = ANY(:ids) AND status <> 'DRAFT'").bind("tenant", tenantId).bind("ids", institutionIds.toTypedArray())
+            .map { r -> AssignedCampaign(r.uuid("id"), r.uuid("institution_id"), r.text("name"), r.text("status") == "ACTIVE") }.flow().toList()
+}
