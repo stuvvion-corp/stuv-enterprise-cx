@@ -18,7 +18,7 @@ jobs:
         with: { distribution: temurin, java-version: "${{ env.JAVA_VERSION }}" }
       - uses: gradle/actions/setup-gradle@v4
       # Las de integración usan Testcontainers (Docker viene en ubuntu-latest).
-      - run: ./gradlew test integrationTest
+      - run: ./gradlew test integrationTest loadClasses
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: test-reports, path: build/reports }

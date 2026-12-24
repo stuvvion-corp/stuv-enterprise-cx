@@ -3,17 +3,17 @@
 <document type="freeswitch/xml">
   <section name="configuration">
     <configuration name="modules.conf"><modules>
-      <load module="mod_console"/><load module="mod_event_socket"/><load module="mod_commands"/><load module="mod_dptools"/><load module="mod_dialplan_xml"/><load module="mod_tone_stream"/><load module="mod_sndfile"/><load module="mod_sofia"/>
+      <load module="mod_console"/><load module="mod_event_socket"/><load module="mod_commands"/><load module="mod_dptools"/><load module="mod_dialplan_xml"/><load module="mod_tone_stream"/><load module="mod_sndfile"/><load module="mod_opus"/><load module="mod_sofia"/>
     </modules></configuration>
     <configuration name="switch.conf"><settings>
-      <param name="max-sessions" value="200"/><param name="sessions-per-second" value="100"/><param name="rtp-start-port" value="41000"/><param name="rtp-end-port" value="41999"/>
+      <param name="max-sessions" value="200"/><param name="sessions-per-second" value="100"/><param name="rtp-start-port" value="41000"/><param name="rtp-end-port" value="48999"/>
     </settings></configuration>
     <configuration name="event_socket.conf"><settings>
       <param name="listen-ip" value="127.0.0.1"/><param name="listen-port" value="8121"/><param name="password" value="solo-laboratorio"/>
     </settings></configuration>
     <configuration name="sofia.conf"><profiles><profile name="lab"><settings>
       <param name="context" value="lab"/><param name="rtp-timer-name" value="soft"/><param name="sip-ip" value="127.0.0.1"/><param name="rtp-ip" value="127.0.0.1"/><param name="sip-port" value="6060"/><param name="dialplan" value="XML"/>
-      <param name="auth-calls" value="false"/><param name="inbound-codec-prefs" value="PCMU"/><param name="outbound-codec-prefs" value="PCMU"/>
+      <param name="auth-calls" value="false"/><param name="inbound-codec-prefs" value="PCMU,opus"/><param name="outbound-codec-prefs" value="PCMU"/>
     </settings></profile></profiles></configuration>
   </section>
   <section name="dialplan"><context name="lab">

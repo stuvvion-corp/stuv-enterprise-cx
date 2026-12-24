@@ -47,4 +47,5 @@ set -a; . ./.env; set +a
 ```
 
 Pruebas: `./gradlew test integrationTest` (las de integración levantan su propio PostgreSQL).
+Carga: `./gradlew loadTest`, con resultados y límites en [`docs/capacidad.md`](docs/capacidad.md).
 Con `API_DOCS_ENABLED=true`, la API se explora en `/swagger-ui.html`.
