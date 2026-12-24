@@ -7,12 +7,15 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.organization.domain.Institution
 import org.stuvvion.cx.organization.domain.InstitutionKind
 import org.stuvvion.cx.organization.domain.OrgUnit
 import org.stuvvion.cx.organization.domain.UnitKind
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.ForbiddenOperationException
+import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.requiredText
@@ -29,10 +32,12 @@ interface OrganizationRepository {
     suspend fun institutions(tenantId: UUID): List<Institution>
     suspend fun insert(tenantId: UUID, institution: Institution)
     suspend fun update(tenantId: UUID, institution: Institution): Boolean
+    suspend fun replaceInstitutionMembers(tenantId: UUID, institutionId: UUID, memberIds: Set<UUID>)
+    suspend fun institutionsOf(tenantId: UUID, memberId: UUID): Set<UUID>
 }
 
 /** Las unidades e instituciones no se borran: se desactivan, para que su historia siga teniendo sentido. */
-class OrganizationService(private val repository: OrganizationRepository, private val directory: Directory, private val gate: AccessGate, private val audit: AuditTrail) {
+class OrganizationService(private val repository: OrganizationRepository, private val directory: Directory, private val gate: AccessGate, private val audit: AuditTrail) : Institutions {
     suspend fun units(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.units(caller.tenantId) }
 
     suspend fun createUnit(caller: Caller, parentId: UUID?, kind: UnitKind, name: String): OrgUnit = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
@@ -78,12 +83,21 @@ class OrganizationService(private val repository: OrganizationRepository, privat
 
     suspend fun institutions(caller: Caller) = gate.allow(caller, Permission.ORGANIZATION_READ) { repository.institutions(caller.tenantId) }
 
+    /** Las instituciones activas cuyos datos puede tratar quien llama, para elegirlas en clientes y campañas. */
+    suspend fun usableInstitutions(caller: Caller) = gate.allow(caller, Permission.CUSTOMERS_READ) { actor ->
+        val scope = scope(caller, actor)
+        repository.institutions(caller.tenantId).filter { it.active && scope.sees(it.id) }
+    }
+
     suspend fun createInstitution(caller: Caller, code: String, name: String, kind: InstitutionKind): Institution = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
         val normalized = code.trim().uppercase()
         if (!CODE.matches(normalized)) throw InvalidInputException("El código admite de 2 a 30 letras, números, guion o guion bajo.")
         if (repository.institutions(caller.tenantId).any { it.code == normalized }) throw ConflictException("Ya existe una institución con ese código.")
-        val institution = Institution(UUID.randomUUID(), normalized, requiredText(name, "Nombre"), kind, true, 1)
+        // Quien no ve todas las instituciones queda autorizado en la que crea; si no, nadie de su nivel podría gestionarla.
+        val members = if (Permission.INSTITUTIONS_ALL in actor.permissions) emptyList() else listOf(actor.memberId)
+        val institution = Institution(UUID.randomUUID(), normalized, requiredText(name, "Nombre"), kind, true, 1, members)
         repository.insert(caller.tenantId, institution)
+        repository.replaceInstitutionMembers(caller.tenantId, institution.id, members.toSet())
         record(caller, actor, "institution.created", "institution", institution.id, after = snapshot(institution))
         institution
     }
@@ -97,6 +111,34 @@ class OrganizationService(private val repository: OrganizationRepository, privat
             record(caller, actor, "institution.updated", "institution", id, snapshot(before), snapshot(after))
             after.copy(version = version + 1)
         }
+
+    /** Autorizar a alguien le abre los datos de esa institución: solo puede hacerlo quien ya los ve. */
+    suspend fun assignInstitutionMembers(caller: Caller, id: UUID, memberIds: Set<UUID>): Institution = gate.allow(caller, Permission.ORGANIZATION_MANAGE) { actor ->
+        val institution = repository.institutions(caller.tenantId).find { it.id == id } ?: throw NotFoundException("No existe esa institución.")
+        if (!scope(caller, actor).sees(id)) throw ForbiddenOperationException("No puedes dar acceso a una institución que tú no ves.")
+        if (!repository.membersExist(caller.tenantId, memberIds)) throw InvalidInputException("Alguna de las personas no existe.")
+        repository.replaceInstitutionMembers(caller.tenantId, id, memberIds)
+        record(caller, actor, "institution.members_changed", "institution", id, mapOf("memberIds" to institution.memberIds), mapOf("memberIds" to memberIds.toList()))
+        institution.copy(memberIds = memberIds.toList())
+    }
+
+    override suspend fun scope(caller: Caller, actor: Actor) = scopeOf(caller.tenantId, actor.memberId, actor.permissions)
+
+    override suspend fun requireUsable(caller: Caller, actor: Actor, institutionId: UUID?) {
+        if (institutionId == null) return
+        val usable = scope(caller, actor).sees(institutionId) && repository.institutions(caller.tenantId).any { it.id == institutionId && it.active }
+        if (!usable) throw InvalidInputException("La institución no existe, está inactiva o no tienes acceso a ella.")
+    }
+
+    override suspend fun requireAssignable(tenantId: UUID, memberId: UUID, institutionId: UUID?) {
+        val permissions = directory.permissionsOf(tenantId, memberId) ?: throw InvalidInputException("La persona responsable no existe o está suspendida.")
+        if (Permission.GROWTH_READ !in permissions || !scopeOf(tenantId, memberId, permissions).sees(institutionId)) {
+            throw InvalidInputException("La persona responsable no tiene acceso a estos datos.")
+        }
+    }
+
+    private suspend fun scopeOf(tenantId: UUID, memberId: UUID, permissions: Set<Permission>) =
+        if (Permission.INSTITUTIONS_ALL in permissions) InstitutionScope(true, emptySet()) else InstitutionScope(false, repository.institutionsOf(tenantId, memberId))
 
     private fun requireFreeName(units: List<OrgUnit>, unit: OrgUnit) {
         if (units.any { it.id != unit.id && it.parentId == unit.parentId && it.name.equals(unit.name, ignoreCase = true) }) throw ConflictException("Ya existe una unidad con ese nombre en el mismo nivel.")

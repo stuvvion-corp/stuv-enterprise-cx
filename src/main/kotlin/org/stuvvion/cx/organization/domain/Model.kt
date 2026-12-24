@@ -11,4 +11,4 @@ data class OrgUnit(val id: UUID, val parentId: UUID?, val kind: UnitKind, val na
 
 enum class InstitutionKind { BANK, COOPERATIVE, INSURER, COMPANY, PUBLIC }
 
-data class Institution(val id: UUID, val code: String, val name: String, val kind: InstitutionKind, val active: Boolean, val version: Long)
+data class Institution(val id: UUID, val code: String, val name: String, val kind: InstitutionKind, val active: Boolean, val version: Long, val memberIds: List<UUID> = emptyList())

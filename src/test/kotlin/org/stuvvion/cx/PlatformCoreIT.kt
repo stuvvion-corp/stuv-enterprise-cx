@@ -9,70 +9,15 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import org.springframework.context.ApplicationContext
 import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
-import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
-import org.springframework.test.web.reactive.server.WebTestClient
 import org.stuvvion.cx.support.FakeManagement
+import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
 import org.stuvvion.cx.support.TestDatabase
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 
-/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. */
 @Tag("integration")
-@SpringBootTest
-class PlatformCoreIT {
-    @Autowired lateinit var context: ApplicationContext
-
-    private val http by lazy { WebTestClient.bindToApplicationContext(context).apply(SecurityMockServerConfigurers.springSecurity()).configureClient().build() }
-
-    // ---- ayudas ----
-    private class Reply(val status: Int, val body: JsonNode)
-
-    private fun call(who: Person?, method: HttpMethod, path: String, body: Any? = null, token: String? = null): Reply {
-        val request = http.method(method).uri(path)
-        (token ?: who?.let { FakeManagement.token(it) })?.let { request.header("Authorization", "Bearer $it") }
-        val result = if (body == null) request.exchange() else request.contentType(MediaType.APPLICATION_JSON).bodyValue(JSON.writeValueAsString(body)).exchange()
-        val response = result.expectBody(String::class.java).returnResult()
-        return Reply(response.status.value(), response.responseBody?.takeIf { it.isNotBlank() }?.let(JSON::readTree) ?: JSON.createObjectNode())
-    }
-
-    private fun Person.get(path: String) = call(this, HttpMethod.GET, path)
-    private fun Person.post(path: String, body: Any? = null) = call(this, HttpMethod.POST, path, body)
-    private fun Person.put(path: String, body: Any) = call(this, HttpMethod.PUT, path, body)
-    private fun Person.delete(path: String) = call(this, HttpMethod.DELETE, path)
-    private fun Reply.ok(status: Int = 200): JsonNode = body.also { assertEquals(status, this.status, it.toString()) }
-    private fun JsonNode.text(field: String) = this[field].stringValue()
-    private fun JsonNode.texts(field: String) = this[field].toList().map { it.stringValue() }
-
-    private fun owner(organization: UUID = newOrganization()) = Person(organization, "duena-${organization.toString().take(8)}@andino.ec", "OWNER")
-
-    /** Espacio creado, con su propietaria como primera administradora. */
-    private fun workspace(): Person = owner().also { it.post("/api/v1/tenant").ok(201) }
-
-    private fun role(admin: Person, name: String, vararg permissions: String): String =
-        admin.post("/api/v1/roles", mapOf("name" to name, "permissions" to permissions.toList())).ok(201).text("id")
-
-    private fun invite(admin: Person, email: String, roleId: String): JsonNode =
-        admin.post("/api/v1/members", mapOf("email" to email, "displayName" to "Persona", "roleIds" to listOf(roleId))).ok(201)
-
-    private fun join(admin: Person, roleId: String, name: String = "agente"): Pair<Person, String> {
-        val person = Person(admin.organization, "$name-${UUID.randomUUID().toString().take(8)}@andino.ec")
-        val id = invite(admin, person.email, roleId).text("id")
-        person.post("/api/v1/members/activation").ok()
-        return person to id
-    }
-
-    private fun member(admin: Person, id: String) = admin.get("/api/v1/members").ok().toList().first { it.text("id") == id }
-    private fun adminRole(admin: Person) = admin.get("/api/v1/roles").ok().toList().first { it["system"].booleanValue() }.text("id")
-    private fun actions(admin: Person) = admin.get("/api/v1/audit-events?limit=200").ok().toList().map { it.text("action") }
-
+class PlatformCoreIT : HttpIT() {
     // ---- identidad y acceso al espacio ----
     @Test fun `only the owner of an enabled organization with verified e-mail can create the workspace`() {
         val owner = owner()
@@ -364,25 +309,11 @@ class PlatformCoreIT {
         assertEquals(401, call(null, HttpMethod.GET, "/actuator/prometheus").status)
     }
 
-    companion object {
-        private val JSON = JsonMapper.builder().build()
-        private val TABLES = listOf("tenant", "member", "role", "member_role", "org_unit", "org_unit_member", "institution", "setting_version", "audit_event", "config_change")
-        private val enabled = List(60) { UUID.randomUUID() }
-        private val next = java.util.concurrent.atomic.AtomicInteger()
-        private fun newOrganization() = enabled[next.getAndIncrement()]
-
-        @JvmStatic @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
-            val db = "${TestDatabase.host}:${TestDatabase.port}/${TestDatabase.database}"
-            registry.add("spring.r2dbc.url") { "r2dbc:postgresql://$db" }
-            registry.add("spring.r2dbc.username") { TestDatabase.APP }
-            registry.add("spring.r2dbc.password") { TestDatabase.PASSWORD }
-            registry.add("spring.flyway.url") { "jdbc:postgresql://$db" }
-            registry.add("spring.flyway.user") { TestDatabase.MIGRATOR }
-            registry.add("spring.flyway.password") { TestDatabase.PASSWORD }
-            registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
-            registry.add("cx.management.url") { FakeManagement.url }
-            registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
-        }
+    private companion object {
+        private val TABLES = listOf(
+            "tenant", "member", "role", "member_role", "org_unit", "org_unit_member", "institution", "setting_version", "audit_event", "config_change",
+            "institution_member", "customer", "customer_contact", "customer_product", "customer_relation", "consent_event", "customer_timeline", "customer_match", "segment", "campaign", "lead",
+            "pipeline_stage", "opportunity", "sale", "sales_activity", "growth_history", "outbox_event", "inbox_event",
+        )
     }
 }
