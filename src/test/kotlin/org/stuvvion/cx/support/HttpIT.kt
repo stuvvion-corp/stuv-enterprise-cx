@@ -80,6 +80,11 @@ abstract class HttpIT {
             registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
             registry.add("cx.management.url") { FakeManagement.url }
             registry.add("cx.events.poll-interval") { "200ms" }
+            registry.add("cx.mail.host") { "127.0.0.1" }
+            registry.add("cx.mail.port") { FakeSmtp.port }
+            registry.add("cx.mail.from") { "no-responder@andino.ec" }
+            registry.add("cx.mail.starttls") { false }
+            registry.add("cx.mail.app-url") { "https://cx.andino.ec" }
             registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
         }
     }

@@ -51,6 +51,8 @@ import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
 import org.stuvvion.cx.identity.application.AccessService
+import org.stuvvion.cx.notifications.application.InvitationNotifier
+import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
 import org.stuvvion.cx.identity.application.RoleRepository
@@ -96,8 +98,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
         members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
-        access: AccessService, audit: AuditRecorder, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, policy, profiles, access, audit, tx, clock)
+        access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = MemberService(members, roles, policy, profiles, access, audit, events, tx, clock)
+    @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
     @Bean fun roleService(roles: RoleRepository, access: AccessService, audit: AuditRecorder) = RoleService(roles, access, audit)
     @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
         ConfigurationService(settings, changes, access, access, audit, clock)
