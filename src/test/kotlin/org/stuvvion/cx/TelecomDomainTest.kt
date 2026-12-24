@@ -1,5 +1,8 @@
 package org.stuvvion.cx
 
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.util.Base64
 import java.util.UUID
 import kotlin.test.Test
@@ -24,7 +27,9 @@ import org.stuvvion.cx.telecom.api.CallOutcome
 import org.stuvvion.cx.telecom.domain.Configured
 import org.stuvvion.cx.telecom.domain.Failure
 import org.stuvvion.cx.telecom.domain.NumberFormat
+import org.stuvvion.cx.telecom.domain.Opening
 import org.stuvvion.cx.telecom.domain.RoutePlan
+import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 import org.stuvvion.cx.telecom.domain.arrivingPhone
 import org.stuvvion.cx.telecom.domain.bestFor
@@ -86,6 +91,19 @@ class TelecomDomainTest {
         assertEquals(0, plan.linesToDial(4, 9, DialStats(100, 50, 0)))
         assertEquals(12, plan.copy(strategy = DialStrategy.POWER).linesToDial(4, 0, DialStats(100, 50, 40)))
         assertEquals(20, plan.linesToDial(500, 0, DialStats(100, 50, 0))) // por vuelta
+    }
+
+    @Test fun `a schedule knows when it is open`() {
+        fun opening(day: Int, from: String, to: String) = Opening(day, LocalTime.parse(from), LocalTime.parse(to))
+        val plan = SchedulePlan("Oficina", listOf(opening(1, "14:00", "18:00"), opening(1, "08:00", "13:00"), opening(5, "20:00", "23:59")), setOf(LocalDate.parse("2027-01-11"))).checked()
+        fun open(at: String) = plan.isOpen(LocalDateTime.parse(at)) // 2027-01-04 es lunes
+        assertEquals(listOf(false, true, false, true, false), listOf("07:59:59", "08:00", "13:00", "17:59:59", "18:00").map { open("2027-01-04T$it") })
+        assertTrue(open("2027-01-08T23:59:30"))
+        assertFalse(open("2027-01-05T09:00"))
+        assertFalse(open("2027-01-11T09:00"))
+        for (bad in listOf(emptyList(), listOf(opening(8, "08:00", "09:00")), listOf(opening(1, "22:00", "06:00")), listOf(opening(1, "08:00", "12:00"), opening(1, "11:59", "13:00")))) {
+            assertFailsWith<InvalidInputException> { SchedulePlan("X", bad).checked() }
+        }
     }
 
     @Test fun `secrets open only for their owner and with the same key`() {

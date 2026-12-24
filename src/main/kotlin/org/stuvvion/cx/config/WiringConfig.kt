@@ -90,6 +90,7 @@ import org.stuvvion.cx.telecom.adapter.NodeAddress
 import org.stuvvion.cx.telecom.api.CallDesk
 import org.stuvvion.cx.telecom.api.Telephony
 import org.stuvvion.cx.telecom.application.CallRepository
+import org.stuvvion.cx.telecom.application.CallerJourney
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
 import org.stuvvion.cx.telecom.application.RecordingStore
@@ -184,17 +185,20 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         @Value("\${cx.telephony.music}") music: String, clock: Clock,
     ) = EslSwitch(nodes.split(';').filter { it.isNotBlank() }.map(NodeAddress::parse), password, recordings, music, clock)
     @Bean fun telephonyService(calls: CallRepository, config: TelecomConfigRepository, switch: EslSwitch, store: RecordingStore, clock: Clock) = TelephonyService(calls, config, switch, store, clock)
+    @Bean fun callerJourney(calls: CallRepository, config: TelecomConfigRepository, desk: CallDesk, switch: EslSwitch, store: RecordingStore, settings: R2dbcSettingRepository, clock: Clock) =
+        CallerJourney(calls, config, desk, switch, store, settings, clock)
     @Bean fun switchEvents(
-        calls: CallRepository, config: TelecomConfigRepository, voices: VoiceDirectory, telephony: TelephonyService, desk: CallDesk, switch: EslSwitch, tx: TenantTransaction, clock: Clock,
-    ) = SwitchEvents(calls, config, voices, telephony, desk, switch, tx, clock)
+        calls: CallRepository, config: TelecomConfigRepository, voices: VoiceDirectory, telephony: TelephonyService, desk: CallDesk, switch: EslSwitch, journey: CallerJourney, tx: TenantTransaction,
+        clock: Clock,
+    ) = SwitchEvents(calls, config, voices, telephony, desk, switch, journey, tx, clock)
     @Bean fun phoneService(
         calls: CallRepository, config: TelecomConfigRepository, telephony: TelephonyService, switch: EslSwitch, box: SecretBox, voices: VoiceDirectory, access: AccessService, tx: TenantTransaction, audit: AuditRecorder,
         clock: Clock, @Value("\${cx.telephony.ice-servers}") ice: List<String>,
     ) = PhoneService(calls, config, telephony, switch, box, voices, access, access, tx, audit, clock, ice.filter { it.isNotBlank() })
     @Bean fun telecomConfigService(
         config: TelecomConfigRepository, calls: CallRepository, telephony: TelephonyService, desk: CallDesk, switch: EslSwitch, box: SecretBox, voices: VoiceDirectory, access: AccessService, audit: AuditRecorder,
-        clock: Clock, @Value("\${cx.telephony.allow-private-carriers}") allowPrivate: Boolean,
-    ) = TelecomConfigService(config, calls, telephony, desk, switch, box, voices, access, audit, clock, allowPrivate)
+        clock: Clock, @Value("\${cx.telephony.allow-private-carriers}") allowPrivate: Boolean, store: RecordingStore,
+    ) = TelecomConfigService(config, calls, telephony, desk, switch, box, voices, access, audit, clock, allowPrivate, store)
     @Bean fun recordingRetention(calls: CallRepository, store: RecordingStore, voices: VoiceDirectory, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) =
         RecordingRetention(calls, store, voices, settings, tx, clock)
 

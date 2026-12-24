@@ -171,7 +171,7 @@ class CallDeskService(
         CallOutcome.INVALID_NUMBER -> "El número no existe"
         CallOutcome.REJECTED -> "Rechazó la llamada"
         CallOutcome.NO_LINES -> "No se pudo llamar: falló la telefonía"
-        CallOutcome.TALKED, CallOutcome.NOT_ATTENDED, CallOutcome.TRANSFERRED -> "Terminó antes de contestar"
+        else -> "Terminó antes de contestar"
     }
 
     private companion object {
