@@ -33,7 +33,19 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
     RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
-    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas");
+    CHANNELS_MANAGE("channels.manage", "Configurar los canales de mensajería, sus claves y las plantillas"),
+    INGESTION_READ("ingestion.read", "Ver los lotes de archivos, sus registros y las plantillas"),
+    INGESTION_OPERATE("ingestion.operate", "Subir archivos, corregir registros y aprobar o descartar lotes"),
+    INGESTION_TEMPLATES("ingestion.templates", "Crear y editar plantillas de importación"),
+    INGESTION_APPROVE("ingestion.approve", "Aprobar y publicar plantillas de importación"),
+    INGESTION_CHANNELS("ingestion.channels", "Configurar los canales de recepción y liberar archivos en cuarentena"),
+    BANK_PORTAL("bank.portal", "Portal bancario: consultar los archivos y resultados de su institución"),
+    BANK_UPLOAD("bank.upload", "Portal bancario: subir archivos"),
+    BANK_CORRECT("bank.correct", "Portal bancario: corregir registros rechazados"),
+    BANK_USERS("bank.users", "Portal bancario: gestionar las personas autorizadas de su institución");
+
+    /** Pensado para personas de una institución externa. */
+    val portal get() = code.startsWith("bank.")
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -75,6 +87,19 @@ interface Directory {
     suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
+}
+
+data class PortalRole(val id: UUID, val name: String, val permissions: List<String>)
+data class PortalPerson(val id: UUID, val email: String, val displayName: String, val status: Membership, val roles: List<PersonRef>, val version: Long)
+
+/** Personas de instituciones externas: las que solo tienen permisos del portal bancario. Quien llama ya comprobó el permiso y la institución, dentro de la transacción del tenant. */
+interface PortalPeople {
+    /** Roles hechos solo de permisos del portal que quien actúa puede conceder. */
+    suspend fun portalRoles(caller: Caller, actor: Actor): List<PortalRole>
+    /** De [ids], las que son del portal. */
+    suspend fun portalPeople(tenantId: UUID, ids: Set<UUID>): List<PortalPerson>
+    suspend fun invitePortalPerson(caller: Caller, actor: Actor, email: String, displayName: String, roleIds: Set<UUID>): PortalPerson
+    suspend fun setPortalAccess(caller: Caller, actor: Actor, id: UUID, enabled: Boolean, version: Long): PortalPerson
 }
 
 /** Para el contexto de tenants. Se llama dentro de su transacción. */

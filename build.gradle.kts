@@ -46,6 +46,13 @@ dependencies {
     implementation(libs.flyway.postgresql)
     runtimeOnly(libs.postgresql.jdbc)
 
+    // Recepción de archivos: Excel, servidor SFTP (BouncyCastle lee las claves Ed25519) y buzones IMAP.
+    implementation(libs.poi.ooxml)
+    implementation(libs.sshd.sftp)
+    runtimeOnly(libs.bouncycastle.provider)
+    runtimeOnly(libs.bouncycastle.pkix)
+    implementation(libs.angus.mail)
+
     implementation(libs.micrometer.prometheus)
     implementation(libs.jackson.kotlin)
     implementation(libs.kotlin.reflect)
@@ -60,6 +67,7 @@ dependencies {
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit)
+    testImplementation(libs.greenmail)
     testImplementation(libs.archunit.junit5)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

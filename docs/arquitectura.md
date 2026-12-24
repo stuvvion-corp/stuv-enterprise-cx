@@ -25,12 +25,16 @@
 21. **Envíos.** El mensaje se guarda en la misma transacción que la respuesta y se envía después, fuera de toda transacción y en orden dentro de cada conversación. Se entrega **al menos una vez**: con reserva de 2 minutos, 5 intentos y una referencia estable para que el proveedor pueda descartar repetidos.
 22. **Lo que llega de fuera.** Chat web y avisos de proveedores entran sin token de Management. El espacio se deduce del canal con una función que solo devuelve su identificador; después rige RLS como siempre. Los avisos van firmados y son repetibles; del chat web se guarda solo la huella de la clave de cada sesión.
 23. **Identidad en los canales.** Un teléfono o un correo sugiere fichas, pero solo una persona dice de quién es. Desde entonces vale para las siguientes conversaciones de esa dirección.
+24. **Archivos de instituciones.** El original se guarda en PostgreSQL por partes, con su huella, y la base impide cambiarlo. Así entra en la misma transacción, el mismo respaldo y el mismo aislamiento que el resto. Pasar a un almacén de objetos cuando el volumen lo justifique. Cada lote recuerda la versión de plantilla con que se leyó.
+25. **Proceso en segundo plano.** Los lotes se leen por partes, en pocos hilos aparte y con pocas conexiones, para no competir con las llamadas. Un proceso reserva el lote; si cae, otro lo retoma, y el que se quedó atrás no puede escribir. Con `CX_INGESTION_WORKERS=0` un nodo solo atiende peticiones.
+26. **Quién entrega un archivo.** La institución sale siempre del canal o de la persona, nunca del archivo. En el correo solo vale lo que comprobó el servidor propio (DMARC o DKIM del dominio del remitente); lo demás va a cuarentena. Si hay antivirus configurado y no responde, el archivo espera.
+27. **Portal bancario.** Usa las mismas operaciones que el equipo interno, con un alcance más estricto: quien solo tiene permisos `bank.*` ve lo de sus instituciones y nunca lo propio del espacio.
 
 ## Vista
 ```
 KMP (web · Android · iOS · escritorio)
    │ HTTPS, Bearer de Management
-Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)
+Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)   ◄─ Instituciones: portal, /intake, SFTP y correo
    │          │        └─ órdenes y eventos ─► Nodo de voz ◄─ SIP y audio ─► Carriers
    │          │ JWKS y /tenant/me                  ▲
    │          ▼                                    │ audio y wss

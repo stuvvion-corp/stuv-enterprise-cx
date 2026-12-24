@@ -64,6 +64,10 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
     override suspend fun find(tenantId: UUID, id: UUID): Customer? =
         db.sql("SELECT * FROM customer WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toCustomer() }.awaitSingleOrNull()
 
+    override suspend fun findByDocument(tenantId: UUID, institutionId: UUID?, document: Document): Customer? = db.sql(
+        """SELECT * FROM customer WHERE tenant_id = :tenant AND institution_id IS NOT DISTINCT FROM :institution::uuid AND document_type = :type AND document_number = :number AND merged_into IS NULL""",
+    ).bind("tenant", tenantId).bindOrNull("institution", institutionId).bind("type", document.type.name).bind("number", document.number).map { r -> r.toCustomer() }.awaitSingleOrNull()
+
     override suspend fun page(tenantId: UUID, scope: InstitutionScope, search: String?, criteria: SegmentCriteria, after: UUID?, limit: Int): List<Customer> = db.sql(
         """SELECT c.* FROM customer c WHERE $FILTER
            AND (:after::uuid IS NULL OR (lower(c.name), c.id) > (SELECT lower(a.name), a.id FROM customer a WHERE a.tenant_id = :tenant AND a.id = :after))
@@ -119,6 +123,12 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
         """INSERT INTO customer_contact (id, tenant_id, customer_id, type, value, label, active) VALUES (:id, :tenant, :customer, :type, :value, :label, true)
            ON CONFLICT (tenant_id, customer_id, type, value) DO UPDATE SET label = excluded.label, active = true""",
     ).bind("id", contact.id).bind("tenant", tenantId).bind("customer", customerId).bind("type", contact.type.name).bind("value", contact.value).bind("label", contact.label).await()
+
+    override suspend fun addContactIfNew(tenantId: UUID, family: Set<UUID>, customerId: UUID, contact: ContactPoint): Boolean = db.sql(
+        """INSERT INTO customer_contact (id, tenant_id, customer_id, type, value, label, active) SELECT :id, :tenant, :customer, :type, :value, :label, true
+           WHERE NOT EXISTS (SELECT 1 FROM customer_contact WHERE tenant_id = :tenant AND customer_id = ANY(:family) AND type = :type AND value = :value)""",
+    ).bind("id", contact.id).bind("tenant", tenantId).bind("customer", customerId).bind("type", contact.type.name).bind("value", contact.value).bind("label", contact.label)
+        .bind("family", family.toTypedArray()).fetch().awaitRowsUpdated() == 1L
 
     /** Si dos fichas unidas tenían el mismo dato, se retira de las dos. */
     override suspend fun deactivateContact(tenantId: UUID, family: Set<UUID>, id: UUID): ContactPoint? = db.sql(

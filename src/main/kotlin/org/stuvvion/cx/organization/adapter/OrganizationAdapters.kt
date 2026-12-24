@@ -97,7 +97,6 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
 data class CreateUnitRequest(val parentId: UUID? = null, val kind: UnitKind, val name: String)
 data class UpdateUnitRequest(val name: String, val active: Boolean, val parentId: UUID? = null, val leaderId: UUID? = null, val version: Long)
 data class UnitMembersRequest(val memberIds: Set<UUID>)
-data class InstitutionReference(val id: UUID, val name: String)
 data class CreateInstitutionRequest(val code: String, val name: String, val kind: InstitutionKind)
 data class UpdateInstitutionRequest(val name: String, val kind: InstitutionKind, val active: Boolean, val version: Long)
 
@@ -120,7 +119,7 @@ class OrganizationController(private val organization: OrganizationService) {
     suspend fun institutions(caller: Caller) = organization.institutions(caller)
 
     @GetMapping("/institutions/usable")
-    suspend fun usableInstitutions(caller: Caller) = organization.usableInstitutions(caller).map { InstitutionReference(it.id, it.name) }
+    suspend fun usableInstitutions(caller: Caller) = organization.usableInstitutions(caller)
 
     @PostMapping("/institutions") @ResponseStatus(HttpStatus.CREATED)
     suspend fun createInstitution(caller: Caller, @RequestBody body: CreateInstitutionRequest) = organization.createInstitution(caller, body.code, body.name, body.kind)

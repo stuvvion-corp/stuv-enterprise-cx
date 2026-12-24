@@ -46,6 +46,8 @@ import org.stuvvion.cx.growth.domain.OpportunityStatus
 import org.stuvvion.cx.growth.domain.Sale
 import org.stuvvion.cx.growth.domain.SaleStatus
 import org.stuvvion.cx.growth.domain.Stage
+import org.stuvvion.cx.organization.api.AssignedCampaign
+import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -337,4 +339,11 @@ class R2dbcSummaryRepository(private val db: DatabaseClient) : SummaryRepository
     override suspend fun overdue(tenantId: UUID, scope: InstitutionScope, today: LocalDate): Long =
         db.sql("SELECT count(*) AS n FROM sales_activity WHERE tenant_id = :tenant AND completed_at IS NULL AND due_on < :today AND ${inScope("institution_id")}")
             .bind("tenant", tenantId).bindScope(scope).bind("today", today).map { r -> r.long("n") }.awaitOne()
+}
+
+@Repository
+class R2dbcAssignedGrowthCampaigns(private val db: DatabaseClient) : AssignedCampaigns {
+    override suspend fun assignedTo(tenantId: UUID, institutionIds: Set<UUID>): List<AssignedCampaign> =
+        db.sql("SELECT id, institution_id, name, status FROM campaign WHERE tenant_id = :tenant AND institution_id = ANY(:ids) AND status <> 'DRAFT'").bind("tenant", tenantId).bind("ids", institutionIds.toTypedArray())
+            .map { r -> AssignedCampaign(r.uuid("id"), r.uuid("institution_id"), r.text("name"), r.text("status") == "ACTIVE") }.flow().toList()
 }

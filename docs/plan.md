@@ -11,7 +11,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad medida solo en local: `capacidad.md`) |
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | En revisión (chat web propio; WhatsApp, SMS, correo y redes, solo simulados) |
-| 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
+| 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
 | 8 | Back office y conciliación | 7 | Pendiente |
 | 9 | Operaciones y workflow | 8 | En revisión lo que no depende de la 8 |
 | 10 | Revenue | 8, 9 | Pendiente |
@@ -122,3 +122,30 @@ Pendiente de la sección 11 de la especificación:
 - Formularios al cerrar una conversación, envíos masivos y respuestas automáticas (Fase 11).
 - WebSocket en lugar de consultas periódicas, cuando la latencia o el volumen lo justifiquen; y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
 - Prueba de carga.
+
+## Fase 7: completado y pendiente
+Completado:
+- **Formatos:** Excel (XLSX y XLS), CSV y texto con separador, texto de posiciones fijas, JSON, XML y ZIP. Todo se lee como texto y se conservan los ceros iniciales; un número que Excel ya redondeó se rechaza. Los encabezados vacíos o repetidos se avisan y nunca se inventan.
+- **Plantillas por institución:** se empiezan con un archivo de muestra. Definen origen de cada columna, tipo, obligatoriedad, transformaciones y validaciones. Se prueban sin guardar nada, las publica otra persona si la hay, y se puede volver a una versión anterior. Una versión nueva no altera lo ya procesado.
+- **Lotes:** el original no se modifica nunca. Revisión, corrección con lo que había antes, aprobación, descarte, nuevo proceso, observaciones, historial y resultado en CSV.
+- **Destinos:** fichas de clientes, con los consentimientos que la institución certifique, o registros de operaciones que se buscan por su número.
+- **Canales:** aplicación, API con clave por canal, SFTP con clave pública y carpeta aislada, y buzón IMAP. Cada canal es de una sola institución.
+- **Cuarentena:** archivos repetidos, sospechosos, infectados o de un remitente que no demuestra quién es. Lo que llega por correo siempre lo aprueba una persona.
+- **Portal bancario:** cada institución ve solo sus archivos, registros, campañas y personas, y puede autorizar a su propia gente con permisos del portal.
+- Permisos `ingestion.*` y `bank.*`.
+
+Comprobado con archivos creados para las pruebas, un cliente SFTP real contra el servidor de CX, un buzón IMAP y un antivirus simulados.
+
+Depende de los bancos o de los servidores, y **no está probado**:
+- **Formatos reales.** No se conoce ninguno, así que CX no trae plantillas de ningún banco. Hay que crearlas con archivos de muestra.
+- **Un buzón real** y su cabecera `Authentication-Results`, y la conexión SFTP o API desde el sistema de un banco.
+- **Infraestructura:** antivirus ClamAV, puerto SFTP, publicar `/intake/` en Nginx, permitir ahí y en `/api/v1/ingestion/` cuerpos de 25 MB, y un disco que conserve la clave del servidor SFTP. Se declara en `stuvvion-infra`; aquí no se ha tocado.
+- **Volumen:** los topes (25 MB por archivo y 200 000 registros) son una protección, no una medida. Los originales están en PostgreSQL: hay que vigilar su tamaño.
+
+Pendiente de las secciones 12 a 14 de la especificación:
+- Contratos en el portal (Fase 10).
+- Conciliación, equivalencia de estados del banco y entregas (Fase 8). Hoy los registros se validan, se guardan y se consultan.
+- Que CX recoja archivos del SFTP de un banco; hoy el banco los entrega.
+- Crear un segmento con los clientes de un lote.
+- Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
+- Límite de peticiones por clave en `/intake/`.

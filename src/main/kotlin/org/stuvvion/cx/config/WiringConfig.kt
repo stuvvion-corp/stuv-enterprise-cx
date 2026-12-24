@@ -1,8 +1,11 @@
 package org.stuvvion.cx.config
 
 import java.math.BigDecimal
+import java.nio.file.Path
 import java.time.Clock
+import java.time.Duration
 import java.util.UUID
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
@@ -12,6 +15,7 @@ import org.springframework.web.reactive.result.method.annotation.ArgumentResolve
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
+import org.stuvvion.cx.banking.application.PortalService
 import org.stuvvion.cx.configuration.adapter.R2dbcSettingRepository
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
@@ -59,12 +63,30 @@ import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
 import org.stuvvion.cx.identity.application.AccessService
-import org.stuvvion.cx.notifications.application.InvitationNotifier
-import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
 import org.stuvvion.cx.identity.application.RoleRepository
 import org.stuvvion.cx.identity.application.RoleService
+import org.stuvvion.cx.ingestion.adapter.ClamAvScanner
+import org.stuvvion.cx.ingestion.adapter.LocalFileTools
+import org.stuvvion.cx.ingestion.adapter.MailIntake
+import org.stuvvion.cx.ingestion.adapter.SftpIntake
+import org.stuvvion.cx.ingestion.adapter.SshKeyCheck
+import org.stuvvion.cx.ingestion.application.BatchRepository
+import org.stuvvion.cx.ingestion.application.BatchService
+import org.stuvvion.cx.ingestion.application.BatchWorker
+import org.stuvvion.cx.ingestion.application.ChannelSecrets
+import org.stuvvion.cx.ingestion.application.ChannelService
+import org.stuvvion.cx.ingestion.application.FileTools
+import org.stuvvion.cx.ingestion.application.IngestionDirectory
+import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
+import org.stuvvion.cx.ingestion.application.IntakeService
+import org.stuvvion.cx.ingestion.application.MalwareScanner
+import org.stuvvion.cx.ingestion.application.Spool
+import org.stuvvion.cx.ingestion.application.TemplateRepository
+import org.stuvvion.cx.ingestion.application.TemplateService
+import org.stuvvion.cx.notifications.application.InvitationNotifier
+import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
 import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
 import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
@@ -83,6 +105,7 @@ import org.stuvvion.cx.omnichannel.application.Intake
 import org.stuvvion.cx.omnichannel.application.Keeper
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.WebChatService
+import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
 import org.stuvvion.cx.shared.adapter.AesSecretBox
@@ -263,4 +286,42 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun webChatService(
         channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
     ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), tx, clock)
+
+    // ---- ingesta de datos ----
+    @Bean fun spool(@Value("\${cx.ingestion.spool-dir}") directory: String, @Value("\${cx.ingestion.max-file-mb}") megabytes: Long) = Spool(Path.of(directory), megabytes * 1_048_576)
+    @Bean fun fileTools(spool: Spool): FileTools = LocalFileTools(spool.maxBytes)
+    @Bean fun malwareScanner(@Value("\${cx.ingestion.clamav}") address: String, spool: Spool): MalwareScanner = ClamAvScanner(address, spool)
+    /** La misma clave del servidor que protege las troncales. */
+    @Bean fun channelSecrets(box: SecretBox) = object : ChannelSecrets {
+        override val ready get() = box.ready
+        override fun seal(text: String, owner: UUID) = box.seal(text, owner)
+        override fun open(sealed: ByteArray, owner: UUID) = box.open(sealed, owner)
+    }
+    @Bean fun intakeService(batches: BatchRepository, audit: AuditRecorder, spool: Spool, clock: Clock) = IntakeService(batches, audit, spool, clock)
+    @Bean fun templateService(templates: TemplateRepository, files: FileTools, spool: Spool, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        TemplateService(templates, files, spool, institutions, access, access, audit, clock)
+    @Bean fun batchService(
+        batches: BatchRepository, templates: TemplateRepository, intake: IntakeService, spool: Spool, institutions: OrganizationService, access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
+    ) = BatchService(batches, templates, intake, spool, institutions, access, tx, audit, clock)
+    @Bean fun channelService(
+        channels: IntakeChannelRepository, batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, spool: Spool, secrets: ChannelSecrets, institutions: OrganizationService,
+        access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
+    ) = ChannelService(channels, batches, templates, directory, intake, spool, secrets, SshKeyCheck(), institutions, access, tx, audit, clock)
+    @Bean fun batchWorker(
+        batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, files: FileTools, scanner: MalwareScanner, customers: Customers, events: EventPublisher, audit: AuditRecorder,
+        spool: Spool, tx: TenantTransaction, clock: Clock, @Value("\${cx.ingestion.max-rows}") maxRows: Int,
+    ): BatchWorker {
+        val log = LoggerFactory.getLogger(BatchWorker::class.java)
+        return BatchWorker(batches, templates, directory, intake, files, scanner, customers, events, audit, spool, tx, clock, maxRows) { log.error("batch step failed: {}", it.javaClass.name) }
+    }
+    @Bean fun sftpIntake(
+        channels: ChannelService, spool: Spool, @Value("\${cx.ingestion.spool-dir}") directory: String, @Value("\${cx.ingestion.sftp-port}") port: Int, @Value("\${cx.ingestion.sftp-host-key}") hostKey: String,
+    ) = SftpIntake(channels, Path.of(directory, "sftp"), Path.of(hostKey), port, spool.maxBytes)
+    @Bean fun mailIntake(
+        channels: ChannelService, repository: IntakeChannelRepository, directory: IngestionDirectory, secrets: ChannelSecrets, spool: Spool, tx: TenantTransaction, clock: Clock,
+        @Value("\${cx.ingestion.mail-interval}") interval: Duration, @Value("\${cx.ingestion.insecure-mail}") insecure: Boolean,
+    ) = MailIntake(channels, repository, directory, secrets, spool, tx, clock, interval, insecure)
+
+    // ---- portal bancario ----
+    @Bean fun portalService(institutions: OrganizationService, members: MemberService, campaigns: List<AssignedCampaigns>, access: AccessService) = PortalService(institutions, members, campaigns, access)
 }

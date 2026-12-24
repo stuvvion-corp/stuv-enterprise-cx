@@ -10,9 +10,12 @@ import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
 import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.customer.api.ImportOutcome
+import org.stuvvion.cx.customer.api.ImportedCustomer
 import org.stuvvion.cx.customer.api.NewCustomer
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.api.Writable
+import org.stuvvion.cx.customer.api.documentType
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
 import org.stuvvion.cx.customer.domain.ContactType
@@ -246,6 +249,24 @@ class CustomerService(
         val created = add(caller, actor, CustomerDraft(customer.institutionId, customer.kind, customer.name, null, null, customer.email, customer.phone))
         recordConsents(caller, actor, created.id, customer.marketingConsents, customer.consentAt, customer.consentEvidence)
         return CustomerRef(created.id, created.name, created.institutionId)
+    }
+
+    override suspend fun import(caller: Caller, actor: Actor, customer: ImportedCustomer): ImportOutcome {
+        val document = customer.document?.let { Document.of(DocumentType.valueOf(documentType(it) ?: throw InvalidInputException("El número de documento no es válido.")), it) }
+        val existing = document?.let { customers.findByDocument(caller.tenantId, customer.institutionId, it) }
+        val target = existing ?: add(caller, actor, CustomerDraft(customer.institutionId, customer.kind, customer.name, document?.type, document?.number, customer.email, customer.phone))
+        val family = customers.family(caller.tenantId, target.id)
+        if (existing != null) {
+            val email = customer.email?.let(::normalizedEmail)
+            val phone = customer.phone?.let(::normalizedPhone)
+            val added = listOfNotNull(email?.let { ContactType.EMAIL to it }, phone?.let { ContactType.PHONE to it })
+                .filter { (type, value) -> customers.addContactIfNew(caller.tenantId, family, target.id, ContactPoint(UUID.randomUUID(), type, value, "Importado", true)) }.toMap()
+            added.forEach { (type, value) -> record(caller, actor, "customer.contact_added", target.id, after = mapOf("type" to type.name, "value" to masked(value))) }
+            if (added.isNotEmpty()) proposeMatches(caller, target, added[ContactType.EMAIL], added[ContactType.PHONE])
+        }
+        val decided = if (customer.consents.isEmpty()) emptySet() else customers.consents(caller.tenantId, family).map { it.channel to it.purpose }.toSet()
+        customer.consents.filter { it !in decided }.forEach { (channel, purpose) -> append(caller, actor, target.id, Consent(channel, purpose, true, customer.consentEvidence!!, clock.instant(), actor.email)) }
+        return ImportOutcome(target.id, existing == null)
     }
 
     override suspend fun recordConsents(caller: Caller, actor: Actor, customerId: UUID, channels: Set<ContactChannel>, at: Instant, evidence: String) =

@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Fase 6 (omnicanal) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
+Fase 7 (ingesta de datos y portal bancario) y Fase 6 (omnicanal) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -17,6 +17,8 @@ Fase 6 (omnicanal) sobre la telefonía propia (Fase 5), el Contact Center (Fase 
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |
+| `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
+| `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
@@ -35,6 +37,14 @@ Cada canal usa un adaptador con proveedor y versión. Hoy hay tres, y **ningún 
 
 Para añadir un proveedor se implementa `MessagingAdapter` y se suma a `channelAdapters` en `WiringConfig`. Sus avisos llegan a `/webhooks/channels/{canal}` y el adaptador comprueba la firma con la clave guardada en el canal.
 Hacen falta `CX_ATTACHMENTS_DIR` para admitir adjuntos (una carpeta que compartan todas las réplicas y entre en la copia de seguridad) y `CX_TELEPHONY_KEY` para guardar claves de canales.
+
+## Entrega de archivos por API
+Cada institución usa la clave de su canal, que se crea en Archivos → Canales y se muestra una sola vez.
+
+```bash
+curl -H "X-Api-Key: $CLAVE" -H "Content-Type: application/octet-stream" --data-binary @respuestas.csv "$CX/intake/v1/files?name=respuestas.csv"
+curl -H "X-Api-Key: $CLAVE" "$CX/intake/v1/files/$ID"   # estado y resultado
+```
 
 ## Desarrollo
 Requiere Java 25 (o `-PjavaVersion=21`), Docker y Management en local.
