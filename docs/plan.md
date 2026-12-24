@@ -5,8 +5,8 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | Fase | Contenido | Depende de | Estado |
 |---|---|---|---|
 | 0 | Diagnóstico, arquitectura, plan | — | Hecha (lo desplegado sin verificar) |
-| 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI sin ejecutar por facturación) |
-| 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI sin ejecutar por facturación) |
+| 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
+| 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
 | 3 | Customer 360 y Growth | 2 | En revisión |
 | 4 | Contact Center | 3; decisión de capacidad | Pendiente |
 | 5 | Telefonía nativa | 4; carrier, puertos | Pendiente |
