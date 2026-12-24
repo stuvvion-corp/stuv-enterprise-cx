@@ -57,8 +57,15 @@ data class Standing(val membership: Membership, val actor: Actor? = null)
 
 data class PersonRef(val id: UUID, val name: String)
 
+data class Invitee(val email: String, val displayName: String)
+
+/** Tipo del evento que pide avisar a una persona invitada. */
+const val INVITATION_EVENT = "member.invited"
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Directory {
+    /** La persona, solo mientras su invitación siga pendiente. */
+    suspend fun pendingInvitation(tenantId: UUID, memberId: UUID): Invitee?
     /** Personas activas, distintas de [except], que tienen [permission]. */
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     /** Permisos de la persona, o null si no existe o está suspendida. */
