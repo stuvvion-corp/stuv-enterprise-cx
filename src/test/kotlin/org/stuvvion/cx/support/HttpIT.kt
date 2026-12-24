@@ -1,0 +1,86 @@
+package org.stuvvion.cx.support
+
+import java.util.UUID
+import kotlin.test.assertEquals
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationContext
+import org.springframework.http.HttpMethod
+import org.springframework.http.MediaType
+import org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.test.web.reactive.server.WebTestClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+
+/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. */
+@SpringBootTest
+abstract class HttpIT {
+    @Autowired lateinit var context: ApplicationContext
+
+    protected val http by lazy { WebTestClient.bindToApplicationContext(context).apply(SecurityMockServerConfigurers.springSecurity()).configureClient().build() }
+
+    // ---- ayudas ----
+    class Reply(val status: Int, val body: JsonNode)
+
+    protected fun call(who: Person?, method: HttpMethod, path: String, body: Any? = null, token: String? = null): Reply {
+        val request = http.method(method).uri(path)
+        (token ?: who?.let { FakeManagement.token(it) })?.let { request.header("Authorization", "Bearer $it") }
+        val result = if (body == null) request.exchange() else request.contentType(MediaType.APPLICATION_JSON).bodyValue(JSON.writeValueAsString(body)).exchange()
+        val response = result.expectBody(String::class.java).returnResult()
+        return Reply(response.status.value(), response.responseBody?.takeIf { it.isNotBlank() }?.let(JSON::readTree) ?: JSON.createObjectNode())
+    }
+
+    protected fun Person.get(path: String) = call(this, HttpMethod.GET, path)
+    protected fun Person.post(path: String, body: Any? = null) = call(this, HttpMethod.POST, path, body)
+    protected fun Person.put(path: String, body: Any) = call(this, HttpMethod.PUT, path, body)
+    protected fun Person.delete(path: String) = call(this, HttpMethod.DELETE, path)
+    protected fun Reply.ok(status: Int = 200): JsonNode = body.also { assertEquals(status, this.status, it.toString()) }
+    protected fun JsonNode.text(field: String) = this[field].stringValue()
+    protected fun JsonNode.texts(field: String) = this[field].toList().map { it.stringValue() }
+
+    protected fun owner(organization: UUID = newOrganization()) = Person(organization, "duena-${organization.toString().take(8)}@andino.ec", "OWNER")
+
+    /** Espacio creado, con su propietaria como primera administradora. */
+    protected fun workspace(): Person = owner().also { it.post("/api/v1/tenant").ok(201) }
+
+    protected fun role(admin: Person, name: String, vararg permissions: String): String =
+        admin.post("/api/v1/roles", mapOf("name" to name, "permissions" to permissions.toList())).ok(201).text("id")
+
+    protected fun invite(admin: Person, email: String, roleId: String): JsonNode =
+        admin.post("/api/v1/members", mapOf("email" to email, "displayName" to "Persona", "roleIds" to listOf(roleId))).ok(201)
+
+    protected fun join(admin: Person, roleId: String, name: String = "agente"): Pair<Person, String> {
+        val person = Person(admin.organization, "$name-${UUID.randomUUID().toString().take(8)}@andino.ec")
+        val id = invite(admin, person.email, roleId).text("id")
+        person.post("/api/v1/members/activation").ok()
+        return person to id
+    }
+
+    protected fun member(admin: Person, id: String) = admin.get("/api/v1/members").ok().toList().first { it.text("id") == id }
+    protected fun adminRole(admin: Person) = admin.get("/api/v1/roles").ok().toList().first { it["system"].booleanValue() }.text("id")
+    protected fun actions(admin: Person) = admin.get("/api/v1/audit-events?limit=200").ok().toList().map { it.text("action") }
+
+    companion object {
+        val JSON: JsonMapper = JsonMapper.builder().build()
+        private val enabled = List(60) { UUID.randomUUID() }
+        private val next = java.util.concurrent.atomic.AtomicInteger()
+        private fun newOrganization() = enabled[next.getAndIncrement()]
+
+        @JvmStatic @DynamicPropertySource
+        fun properties(registry: DynamicPropertyRegistry) {
+            val db = "${TestDatabase.host}:${TestDatabase.port}/${TestDatabase.database}"
+            registry.add("spring.r2dbc.url") { "r2dbc:postgresql://$db" }
+            registry.add("spring.r2dbc.username") { TestDatabase.APP }
+            registry.add("spring.r2dbc.password") { TestDatabase.PASSWORD }
+            registry.add("spring.flyway.url") { "jdbc:postgresql://$db" }
+            registry.add("spring.flyway.user") { TestDatabase.MIGRATOR }
+            registry.add("spring.flyway.password") { TestDatabase.PASSWORD }
+            registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
+            registry.add("cx.management.url") { FakeManagement.url }
+            registry.add("cx.events.poll-interval") { "200ms" }
+            registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
+        }
+    }
+}

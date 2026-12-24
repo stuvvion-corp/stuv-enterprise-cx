@@ -15,7 +15,17 @@ enum class Permission(val code: String, val description: String) {
     CONFIGURATION_READ("configuration.read", "Ver la configuración y su historial"),
     CONFIGURATION_MANAGE("configuration.manage", "Cambiar y revertir la configuración"),
     CONFIGURATION_APPROVE("configuration.approve", "Aprobar o rechazar cambios de configuración de otras personas"),
-    AUDIT_READ("audit.read", "Consultar la auditoría");
+    AUDIT_READ("audit.read", "Consultar la auditoría"),
+    INSTITUTIONS_ALL("institutions.all", "Ver los datos comerciales de todas las instituciones"),
+    CUSTOMERS_READ("customers.read", "Ver los clientes y su historial"),
+    CUSTOMERS_MANAGE("customers.manage", "Crear y editar clientes, consentimientos y segmentos"),
+    CUSTOMERS_SENSITIVE("customers.sensitive", "Ver completos los documentos y números de cuenta"),
+    CUSTOMERS_MERGE("customers.merge", "Resolver posibles clientes duplicados"),
+    GROWTH_READ("growth.read", "Ver campañas, leads, oportunidades, ventas y actividades"),
+    CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas y las etapas de venta"),
+    LEADS_MANAGE("leads.manage", "Registrar, calificar y convertir leads"),
+    SALES_MANAGE("sales.manage", "Gestionar oportunidades, ventas y actividades"),
+    EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -40,6 +50,8 @@ data class Standing(val membership: Membership, val actor: Actor? = null)
 interface Directory {
     /** Personas activas, distintas de [except], que tienen [permission]. */
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
+    /** Permisos de la persona, o null si no existe o está suspendida. */
+    suspend fun permissionsOf(tenantId: UUID, memberId: UUID): Set<Permission>?
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
 }

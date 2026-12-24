@@ -66,8 +66,11 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
             .bind("tenant", tenantId).bind("ids", memberIds.toTypedArray()).map { r -> r.int("n") }.awaitOne() == memberIds.size
 
     override suspend fun institutions(tenantId: UUID): List<Institution> =
-        db.sql("SELECT * FROM institution WHERE tenant_id = :tenant ORDER BY code").bind("tenant", tenantId).map { r ->
-            Institution(r.uuid("id"), r.text("code"), r.text("name"), InstitutionKind.valueOf(r.text("kind")), r.bool("active"), r.long("version"))
+        db.sql(
+            """SELECT i.*, ARRAY(SELECT m.member_id FROM institution_member m WHERE m.tenant_id = i.tenant_id AND m.institution_id = i.id) AS member_ids
+               FROM institution i WHERE i.tenant_id = :tenant ORDER BY i.code""",
+        ).bind("tenant", tenantId).map { r ->
+            Institution(r.uuid("id"), r.text("code"), r.text("name"), InstitutionKind.valueOf(r.text("kind")), r.bool("active"), r.long("version"), r.uuids("member_ids"))
         }.flow().toList()
 
     override suspend fun insert(tenantId: UUID, institution: Institution) = db.sql(
@@ -79,11 +82,22 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
         "UPDATE institution SET name = :name, kind = :kind, active = :active, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version",
     ).bind("name", institution.name).bind("kind", institution.kind.name).bind("active", institution.active)
         .bind("tenant", tenantId).bind("id", institution.id).bind("version", institution.version).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun replaceInstitutionMembers(tenantId: UUID, institutionId: UUID, memberIds: Set<UUID>) {
+        db.sql("DELETE FROM institution_member WHERE tenant_id = :tenant AND institution_id = :institution").bind("tenant", tenantId).bind("institution", institutionId).await()
+        db.sql("INSERT INTO institution_member (tenant_id, institution_id, member_id) SELECT :tenant, :institution, unnest(:members::uuid[])")
+            .bind("tenant", tenantId).bind("institution", institutionId).bind("members", memberIds.toTypedArray()).await()
+    }
+
+    override suspend fun institutionsOf(tenantId: UUID, memberId: UUID): Set<UUID> =
+        db.sql("SELECT institution_id FROM institution_member WHERE tenant_id = :tenant AND member_id = :member")
+            .bind("tenant", tenantId).bind("member", memberId).map { r -> r.uuid("institution_id") }.flow().toList().toSet()
 }
 
 data class CreateUnitRequest(val parentId: UUID? = null, val kind: UnitKind, val name: String)
 data class UpdateUnitRequest(val name: String, val active: Boolean, val parentId: UUID? = null, val leaderId: UUID? = null, val version: Long)
 data class UnitMembersRequest(val memberIds: Set<UUID>)
+data class InstitutionReference(val id: UUID, val name: String)
 data class CreateInstitutionRequest(val code: String, val name: String, val kind: InstitutionKind)
 data class UpdateInstitutionRequest(val name: String, val kind: InstitutionKind, val active: Boolean, val version: Long)
 
@@ -105,10 +119,17 @@ class OrganizationController(private val organization: OrganizationService) {
     @GetMapping("/institutions")
     suspend fun institutions(caller: Caller) = organization.institutions(caller)
 
+    @GetMapping("/institutions/usable")
+    suspend fun usableInstitutions(caller: Caller) = organization.usableInstitutions(caller).map { InstitutionReference(it.id, it.name) }
+
     @PostMapping("/institutions") @ResponseStatus(HttpStatus.CREATED)
     suspend fun createInstitution(caller: Caller, @RequestBody body: CreateInstitutionRequest) = organization.createInstitution(caller, body.code, body.name, body.kind)
 
     @PutMapping("/institutions/{id}")
     suspend fun updateInstitution(caller: Caller, @PathVariable id: UUID, @RequestBody body: UpdateInstitutionRequest) =
         organization.updateInstitution(caller, id, body.name, body.kind, body.active, body.version)
+
+    /** Personas autorizadas a ver los datos comerciales de esa institución. */
+    @PutMapping("/institutions/{id}/members")
+    suspend fun assignInstitutionMembers(caller: Caller, @PathVariable id: UUID, @RequestBody body: UnitMembersRequest) = organization.assignInstitutionMembers(caller, id, body.memberIds)
 }

@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.configuration.api.RegionalPolicy
+import org.stuvvion.cx.configuration.api.ScoringPolicy
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
 import org.stuvvion.cx.configuration.application.SettingRepository
@@ -37,7 +39,7 @@ import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy {
+class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy {
     override suspend fun current(tenantId: UUID): List<SettingVersion> = db.sql(
         "SELECT DISTINCT ON (key) * FROM setting_version WHERE tenant_id = :tenant ORDER BY key, version DESC",
     ).bind("tenant", tenantId).map { r -> r.toVersion() }.flow().toList()
@@ -54,10 +56,17 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
 
     /** Sin filtro por tenant a propósito: la política RLS de la transacción ya limita las filas. */
     override suspend fun allowedEmailDomains(): Set<String> {
-        val value = db.sql("SELECT * FROM setting_version WHERE key = :key ORDER BY version DESC LIMIT 1")
-            .bind("key", SettingKey.ALLOWED_EMAIL_DOMAINS.key).map { r -> r.toVersion() }.awaitSingleOrNull()?.value
-        return (value as? List<*>).orEmpty().filterIsInstance<String>().toSet()
+        return texts(SettingKey.ALLOWED_EMAIL_DOMAINS).toSet()
     }
+
+    override suspend fun leadScoring(): Map<String, Int> = texts(SettingKey.LEAD_SCORING).associate { it.substringBefore('=') to it.substringAfter('=').toInt() }
+
+    override suspend fun timezone(): String = value(SettingKey.TIMEZONE) as String
+
+    private suspend fun texts(key: SettingKey): List<String> = (value(key) as? List<*>).orEmpty().filterIsInstance<String>()
+
+    private suspend fun value(key: SettingKey): Any =
+        db.sql("SELECT * FROM setting_version WHERE key = :key ORDER BY version DESC LIMIT 1").bind("key", key.key).map { r -> r.toVersion() }.awaitSingleOrNull()?.value ?: key.defaultValue
 
     private fun io.r2dbc.spi.Readable.toVersion() = SettingVersion(
         text("key"), int("version"), jsonOrNull("value", mapper)!!, intOrNull("restored_from"), text("created_by"), instant("created_at"), get("approved_by", String::class.java),
