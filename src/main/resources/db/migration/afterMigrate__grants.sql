@@ -13,3 +13,10 @@ GRANT DELETE ON role, member_role, org_unit_member, institution_member, customer
 REVOKE ALL ON flyway_schema_history FROM stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_pending_events() TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION voice_channel_tenant(uuid), voice_number_tenant(text), voice_trunk_tenant(uuid), voice_device_tenant(text), voice_tenants(text) TO stuvcx_app;
+-- Omnicanal. De un mensaje cambia su entrega, nunca su contenido.
+GRANT UPDATE ON channel_account, message_template, channel_contact, conversation TO stuvcx_app;
+GRANT UPDATE (status, attempts, next_attempt_at, error, external_id, sent_at) ON conversation_message TO stuvcx_app;
+GRANT UPDATE (message_id) ON message_attachment TO stuvcx_app;
+GRANT UPDATE (read_at) ON member_notice TO stuvcx_app;
+GRANT DELETE ON message_attachment TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION channel_tenant(uuid), conversation_tenants(text) TO stuvcx_app;

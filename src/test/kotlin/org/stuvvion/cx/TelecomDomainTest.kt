@@ -20,7 +20,7 @@ import org.stuvvion.cx.contactcenter.domain.Direction
 import org.stuvvion.cx.contactcenter.domain.linesToDial
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.shared.domain.InvalidInputException
-import org.stuvvion.cx.telecom.adapter.AesSecretBox
+import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.telecom.adapter.EslFrame
 import org.stuvvion.cx.telecom.adapter.NodeAddress
 import org.stuvvion.cx.telecom.api.CallOutcome

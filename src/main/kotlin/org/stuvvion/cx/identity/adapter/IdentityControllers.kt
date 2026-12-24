@@ -64,6 +64,9 @@ class MemberController(private val members: MemberService) {
     @PostMapping("/{id}/reactivation")
     suspend fun reactivate(caller: Caller, @PathVariable id: UUID, @RequestBody body: VersionRequest) = members.reactivate(caller, id, body.version).toResponse()
 
+    @PostMapping("/{id}/invitation")
+    suspend fun resendInvitation(caller: Caller, @PathVariable id: UUID) = members.resendInvitation(caller, id).toResponse()
+
     /** Quien fue invitado entra por primera vez. */
     @PostMapping("/activation")
     suspend fun activate(caller: Caller) = members.activate(caller).toResponse()

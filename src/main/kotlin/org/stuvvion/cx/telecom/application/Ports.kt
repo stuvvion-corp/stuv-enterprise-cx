@@ -171,17 +171,6 @@ sealed interface SwitchEvent {
     data class TrunkState(val node: String, val trunkId: UUID, val up: Boolean) : SwitchEvent
 }
 
-/** Cifra lo que hay que poder leer después: las contraseñas de los carriers y de los teléfonos. */
-interface SecretBox {
-    /** false = falta la clave en el servidor. */
-    val ready: Boolean
-    fun seal(text: String, owner: UUID): ByteArray
-    fun open(sealed: ByteArray, owner: UUID): String
-    /** Contraseña que solo este servidor puede calcular a partir de [text]. */
-    fun sign(text: String): String
-}
-
-/** Carpeta que comparten CX y el nodo de voz. */
 interface RecordingStore {
     /** false = no hay carpeta. */
     val ready: Boolean

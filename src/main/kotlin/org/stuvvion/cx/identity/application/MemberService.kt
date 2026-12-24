@@ -4,6 +4,9 @@ import java.time.Clock
 import java.util.UUID
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.events.api.DomainEvent
+import org.stuvvion.cx.events.api.EventPublisher
+import org.stuvvion.cx.identity.api.INVITATION_EVENT
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
@@ -22,7 +25,7 @@ import org.stuvvion.cx.shared.domain.staleVersion
 
 class MemberService(
     private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
-    private val gate: AccessGate, private val audit: AuditTrail, private val tx: TenantTransaction, private val clock: Clock,
+    private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
         members.page(caller.tenantId, filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
@@ -48,8 +51,21 @@ class MemberService(
         members.insert(caller.tenantId, member)
         members.replaceRoles(caller.tenantId, member.id, roleIds)
         audit.record(actor.entry(caller, "member.invited", "member", member.id, after = snapshot(member)))
+        announce(caller, actor, member.id)
         member
     }
+
+    /** Vuelve a avisar a quien todavía no ha entrado. */
+    suspend fun resendInvitation(caller: Caller, id: UUID): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        val member = manageable(caller, actor, id)
+        if (member.status != MemberStatus.INVITED) throw ConflictException("Esa persona no tiene una invitación pendiente.")
+        announce(caller, actor, id)
+        audit.record(actor.entry(caller, "member.invitation_resent", "member", id))
+        member
+    }
+
+    private suspend fun announce(caller: Caller, actor: Actor, id: UUID) =
+        events.publish(DomainEvent(caller.tenantId, INVITATION_EVENT, id, actor.email, caller.correlationId, emptyMap()))
 
     suspend fun changeRoles(caller: Caller, id: UUID, roleIds: Set<UUID>, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
         members.lockAdministration(caller.tenantId)

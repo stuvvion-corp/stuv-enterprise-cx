@@ -15,11 +15,13 @@ import org.stuvvion.cx.audit.application.AuditService
 import org.stuvvion.cx.configuration.adapter.R2dbcSettingRepository
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
+import org.stuvvion.cx.contactcenter.api.ContactDesk
 import org.stuvvion.cx.contactcenter.application.CallDeskService
 import org.stuvvion.cx.contactcenter.application.CatalogRepository
 import org.stuvvion.cx.contactcenter.application.CatalogService
 import org.stuvvion.cx.contactcenter.application.ContactCampaignRepository
 import org.stuvvion.cx.contactcenter.application.ContactCampaignService
+import org.stuvvion.cx.contactcenter.application.ContactDeskService
 import org.stuvvion.cx.contactcenter.application.ContactJournal
 import org.stuvvion.cx.contactcenter.application.ContactPicker
 import org.stuvvion.cx.contactcenter.application.DeskRepository
@@ -51,16 +53,37 @@ import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
 import org.stuvvion.cx.identity.application.AccessService
+import org.stuvvion.cx.notifications.application.InvitationNotifier
+import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
 import org.stuvvion.cx.identity.application.RoleRepository
 import org.stuvvion.cx.identity.application.RoleService
+import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
+import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
+import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
+import org.stuvvion.cx.omnichannel.adapter.WebChatAdapter
+import org.stuvvion.cx.omnichannel.application.AttachmentStore
+import org.stuvvion.cx.omnichannel.application.ChannelAdapters
+import org.stuvvion.cx.omnichannel.application.ChannelConfigService
+import org.stuvvion.cx.omnichannel.application.ChannelDirectory
+import org.stuvvion.cx.omnichannel.application.ChannelJournal
+import org.stuvvion.cx.omnichannel.application.ChannelRepository
+import org.stuvvion.cx.omnichannel.application.ConversationCloser
+import org.stuvvion.cx.omnichannel.application.ConversationRepository
+import org.stuvvion.cx.omnichannel.application.ConversationService
+import org.stuvvion.cx.omnichannel.application.Courier
+import org.stuvvion.cx.omnichannel.application.Intake
+import org.stuvvion.cx.omnichannel.application.Keeper
+import org.stuvvion.cx.omnichannel.application.RateLimiter
+import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
 import org.stuvvion.cx.shared.application.ProfileDirectory
+import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
-import org.stuvvion.cx.telecom.adapter.AesSecretBox
 import org.stuvvion.cx.telecom.adapter.DiskRecordingStore
 import org.stuvvion.cx.telecom.adapter.EslSwitch
 import org.stuvvion.cx.telecom.adapter.NodeAddress
@@ -71,7 +94,6 @@ import org.stuvvion.cx.telecom.application.CallerJourney
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
 import org.stuvvion.cx.telecom.application.RecordingStore
-import org.stuvvion.cx.telecom.application.SecretBox
 import org.stuvvion.cx.telecom.application.SwitchEvents
 import org.stuvvion.cx.telecom.application.TelecomConfigRepository
 import org.stuvvion.cx.telecom.application.TelecomConfigService
@@ -79,6 +101,7 @@ import org.stuvvion.cx.telecom.application.TelephonyService
 import org.stuvvion.cx.telecom.application.VoiceDirectory
 import org.stuvvion.cx.tenancy.application.TenantRepository
 import org.stuvvion.cx.tenancy.application.TenantService
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.std.ToStringSerializer
 
@@ -97,8 +120,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
         members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
-        access: AccessService, audit: AuditRecorder, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, policy, profiles, access, audit, tx, clock)
+        access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = MemberService(members, roles, policy, profiles, access, audit, events, tx, clock)
+    @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
     @Bean fun roleService(roles: RoleRepository, access: AccessService, audit: AuditRecorder) = RoleService(roles, access, audit)
     @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
         ConfigurationService(settings, changes, access, access, audit, clock)
@@ -177,4 +201,34 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = TelecomConfigService(config, calls, telephony, desk, switch, box, voices, access, audit, clock, allowPrivate, store)
     @Bean fun recordingRetention(calls: CallRepository, store: RecordingStore, voices: VoiceDirectory, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) =
         RecordingRetention(calls, store, voices, settings, tx, clock)
+
+    // ---- omnicanal ----
+    @Bean fun contactDesk(catalog: CatalogRepository, desk: DeskRepository): ContactDesk = ContactDeskService(catalog, desk)
+    /** Un proveedor nuevo es otro adaptador en esta lista. */
+    @Bean fun channelAdapters(mapper: JsonMapper, clock: Clock, @Value("\${cx.omnichannel.simulator}") simulator: Boolean) =
+        ChannelAdapters(listOfNotNull(WebChatAdapter(), LinkVideoAdapter(), if (simulator) SimulatedAdapter(mapper, clock) else null))
+    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String): AttachmentStore = DiskAttachmentStore(directory)
+    @Bean fun channelJournal(audit: AuditRecorder) = ChannelJournal(audit)
+    @Bean fun channelConfigService(
+        channels: ChannelRepository, adapters: ChannelAdapters, desk: ContactDesk, institutions: OrganizationService, box: SecretBox, access: AccessService, journal: ChannelJournal, clock: Clock,
+    ) = ChannelConfigService(channels, adapters, desk, institutions, box, access, journal, clock)
+    @Bean fun intake(
+        channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
+        store: AttachmentStore, box: SecretBox, access: AccessService, journal: ChannelJournal, tx: TenantTransaction, clock: Clock,
+    ) = Intake(channels, conversations, adapters, directory, customers, settings, institutions, store, box, access, journal, tx, clock)
+    @Bean fun courier(
+        channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, box: SecretBox, tx: TenantTransaction, clock: Clock,
+    ) = Courier(channels, conversations, adapters, directory, intake, store, box, tx, clock)
+    @Bean fun conversationCloser(conversations: ConversationRepository, events: EventPublisher, clock: Clock) = ConversationCloser(conversations, events, clock)
+    @Bean fun keeper(
+        channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, desk: ContactDesk, access: AccessService, institutions: OrganizationService, closer: ConversationCloser,
+        store: AttachmentStore, tx: TenantTransaction, clock: Clock,
+    ) = Keeper(channels, conversations, directory, desk, access, institutions, closer, store, tx, clock)
+    @Bean fun conversationService(
+        channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, desk: ContactDesk, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
+        closer: ConversationCloser, store: AttachmentStore, access: AccessService, journal: ChannelJournal, clock: Clock,
+    ) = ConversationService(channels, conversations, adapters, desk, customers, access, settings, settings, institutions, closer, store, access, journal, clock)
+    @Bean fun webChatService(
+        channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
+    ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), tx, clock)
 }
