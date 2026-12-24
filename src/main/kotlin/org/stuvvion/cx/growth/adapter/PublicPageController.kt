@@ -151,7 +151,7 @@ ${if (consents.isEmpty()) "" else "<fieldset><legend>Acepto recibir publicidad d
         val FIELDS = listOf("name", "email", "phone", "company", "interest")
         val LABELS = mapOf(ContactChannel.VOICE to "Llamadas", ContactChannel.WHATSAPP to "WhatsApp", ContactChannel.SMS to "SMS", ContactChannel.EMAIL to "Correo")
         const val STYLE = """*{box-sizing:border-box}body{margin:0;background:#f4f5f7;color:#1c2330;font:16px/1.5 system-ui,sans-serif}main{max-width:560px;margin:0 auto;padding:32px 20px;background:#fff;min-height:100vh}
-h1{font-size:28px;line-height:1.2;margin:0 0 16px}label{display:block;margin:12px 0 0;font-weight:600}input{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;border:1px solid #6b7485;border-radius:6px}
+h1{font-size:28px;line-height:1.2;margin:0 0 16px}label{display:block;margin:12px 0 0;font-weight:600}input{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;font-weight:400;border:1px solid #6b7485;border-radius:6px}
 fieldset{margin:20px 0 0;padding:12px;border:1px solid #c9ced8;border-radius:6px}legend{font-weight:600}.check{font-weight:400}.check input{display:inline;width:auto;margin:0 6px 0 0}.hint{margin:6px 0 0;font-size:14px;color:#4d5666}
 .error{padding:12px;border-radius:6px;background:#fdecea;color:#8c1d18}.trap{position:absolute;left:-9999px}button{width:100%;margin-top:20px;padding:12px;font:inherit;font-weight:600;color:#fff;background:#1f4fd1;border:0;border-radius:6px;cursor:pointer}
 :focus-visible{outline:3px solid #8fb0ff;outline-offset:1px}"""

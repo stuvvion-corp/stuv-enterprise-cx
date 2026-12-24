@@ -13,7 +13,7 @@ Fase 5 (telefonía propia) sobre el Contact Center (Fase 4), Customer 360 y Grow
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
 | `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
-| `growth` | Campañas, leads, embudo, oportunidades, ventas, actividades y resumen comercial. |
+| `growth` | Campañas, páginas web de captación, leads, automatización, embudo, oportunidades, ventas, actividades y resumen comercial. |
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |

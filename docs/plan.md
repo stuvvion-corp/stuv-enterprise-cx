@@ -7,9 +7,9 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 0 | Diagnóstico, arquitectura, plan | — | Hecha (lo desplegado sin verificar) |
 | 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
-| 3 | Customer 360 y Growth | 2 | En revisión |
-| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
-| 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
+| 3 | Customer 360 y Growth | 2 | Primera entrega fusionada; segunda en revisión |
+| 4 | Contact Center | 3; decisión de capacidad | Fusionada (capacidad sin medir) |
+| 5 | Telefonía nativa | 4; carrier, puertos | Fusionada (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
 | 8 | Back office y conciliación | 7 | Pendiente |
@@ -35,14 +35,19 @@ Pendiente: alta masiva de personas, correo de invitación y aprobación para cam
 Completado:
 - **Customer 360:** ficha con identificación, contactos, cuentas/productos/contratos, consentimientos con evidencia, personas de cada empresa e historial; revisión humana de duplicados; segmentos; documentos y cuentas enmascarados sin `customers.sensitive`.
 - **Growth:** campañas de adquisición con resultados, leads con puntaje configurable y recorrido, conversión a cliente, embudo con etapas propias, oportunidades, ventas (con anulación, sin borrado), actividades y resumen comercial.
+- **Páginas web de captación:** creadas y publicadas desde la aplicación, con formulario, política de privacidad obligatoria, consentimientos sin marcar de antemano, datos para buscadores, enlaces por canal (`utm_*`) y resultados (visitas, leads, convertidos). Se sirven en `/p/<dirección>`, sin JavaScript ni cookies.
+- **Leads repetidos:** se avisa cuando comparten correo o teléfono y una persona decide. La campaña del repetido cuenta como ayuda si el original se convierte.
+- **Automatización:** al entrar o calificarse un lead, perderse una oportunidad o registrarse una venta, asigna responsable por turnos y programa actividades. Sirve también para la retención: por ejemplo, llamar 90 días después de una venta.
+- **Separar fichas unidas** por error, con su documento y las que ya tenía unidas. Lo registrado después de unirlas, consentimientos incluidos, se queda en la ficha que se conservó.
 - **Eventos:** outbox, inbox, reintentos y eventos fallidos visibles en Auditoría.
 - **Autorización por institución** en todo lo anterior.
 
 Pendiente de las secciones 7 y 8 de la especificación:
-- Landing pages y formularios públicos: necesitan límite de peticiones y protección contra abuso.
-- Email marketing y automatización: necesitan proveedor de correo.
-- SEO, customer journey visual, atribución multicontacto (hoy cuenta la campaña de origen del lead) y retención.
-- Aviso de leads repetidos entre sí (hoy se comparan con los clientes al convertir) y deshacer una unión de fichas.
+- **Para publicar páginas en producción:** el proxy debe dirigir `/p/` a este servicio, fijar `X-Real-IP` y declararlo en `CX_CLIENT_IP_HEADER`. Se hace en `stuvvion-infra`; aquí no se ha tocado. Sin esa cabecera, detrás del proxy el tope por visitante puede contar a todas las visitas como una sola o dejarse engañar.
+- El tope de envíos vive en memoria de cada réplica, y un ataque desde muchas direcciones puede agotar el de una página. Si ocurre, hará falta protección en el borde (WAF o CAPTCHA).
+- Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
+- Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
+- Al descartar un lead repetido, sus actividades abiertas siguen en la agenda.
 - Importación de bases (Fase 7). Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
