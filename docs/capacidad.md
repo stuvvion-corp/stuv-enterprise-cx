@@ -1,0 +1,79 @@
+# Capacidad: qué se ha medido
+
+**Estos números no son la capacidad de producción.** Salen de una sola máquina de 4 núcleos virtuales (Xeon a 2,3 GHz) y 15 GB, donde también corrían el generador de carga y el carrier simulado, sin red real, sin Nginx y con un solo espacio de trabajo. Cada escalón se midió una vez, durante 20 o 30 segundos. Sirven para comparar versiones, encontrar cuellos de botella y hacer un primer dimensionamiento. **No demuestran los 10.000 agentes de la especificación.**
+
+Medido el 24 de diciembre de 2026 con Java 21 (producción usa 25), PostgreSQL 17 sin ajustes y escritura real a disco, 10 conexiones y 20.000 clientes.
+
+## Resultado
+Se da por bueno un escalón con p95 de 500 ms o menos y 1 % de errores o menos (umbral de `arquitectura.md`); en el audio, sin llamadas fallidas y con un 1 % o menos de los tramos por debajo del 98 % de los paquetes.
+
+| Escenario | Recursos | Último escalón bueno | Primer escalón malo | Qué se agota |
+|---|---|---|---|---|
+| Escritorio, teléfono externo | CX 2 núcleos, PostgreSQL 1 | 1.000 agentes (p95 96 ms) | 1.200 (p95 1.107 ms) | PostgreSQL |
+| Marcador automático, nodo simulado | CX 2 núcleos, PostgreSQL 1 | 300 agentes, 228 llamadas a la vez (p95 116 ms) | 400 (p95 1.882 ms) | CX y esperas por bloqueos |
+| Audio real, teléfono SIP, con grabación | Nodo de voz 1 núcleo | 150 llamadas a la vez, sin pérdidas | 200 (11 fallidas) | CPU del nodo |
+| Audio real, navegador (Opus cifrado), con grabación | Nodo de voz 1 núcleo | 50 llamadas a la vez (2 tramos de 200 al límite) | 75 (llega el 72 % del audio) | CPU del nodo |
+
+En el marcador conviene quedarse en **200 agentes**: con 300 el escritorio aún responde, pero quien contesta espera hasta 412 ms (p95) a que le conecten, frente a 186 ms con 200. Con 400 espera 8 segundos.
+
+## Escritorio
+| Agentes | Peticiones/s | p95 ms | CPU CX | CPU PostgreSQL |
+|---|---|---|---|---|
+| 600, antes de la corrección | 151 | 402 | 0,62 | 0,86 |
+| 800, antes de la corrección | 184 | 839 | 0,71 | 0,99 |
+| 600 | 153 | 41 | 0,83 | 0,49 |
+| 800 | 203 | 41 | 0,80 | 0,61 |
+| 1.000 | 253 | 96 | 0,95 | 0,86 |
+| 1.200 | 278 | 1.107 | 1,06 | 0,96 |
+
+CPU en núcleos. Sin errores en ningún escalón. CX usó entre 490 y 570 MB y PostgreSQL unos 145 MB. Con 1.000 agentes: 286 transacciones/s, 276 KB/s de registro de escritura (WAL) y 258 escrituras confirmadas a disco (fsync) por segundo.
+
+## Marcador
+| Agentes | Llamadas a la vez | p95 ms | De contestar a conectar, p95 ms | CPU CX | CPU PostgreSQL |
+|---|---|---|---|---|---|
+| 50 | 37 | 23 | 63 | 0,31 | 0,10 |
+| 100 | 78 | 27 | 196 | 0,55 | 0,20 |
+| 200 | 153 | 25 | 186 | 0,67 | 0,38 |
+| 300 | 228 | 116 | 412 | 0,98 | 0,55 |
+| 400 | 102 | 1.882 | 8.326 | 1,70 | 0,78 |
+
+## Audio
+| Teléfono | Llamadas | Fallidas | Audio recibido, nodo / extremos | CPU nodo | RAM nodo |
+|---|---|---|---|---|---|
+| SIP | 50 | 0 | 100 % / 100 % | 0,23 | 87 MB |
+| SIP | 150 | 0 | 100 % / 100 % | 0,62 | 204 MB |
+| SIP | 200 | 11 | 100 % / 98,4 % | 0,96 | 265 MB |
+| Navegador | 25 | 0 | 100 % / 100 % | 0,36 | 60 MB |
+| Navegador | 50 | 0 | 99,5 % / 98,3 % | 0,63 | 97 MB |
+| Navegador | 75 | 0 | 88,5 % / 71,9 % | 0,88 | 131 MB |
+
+El audio se estropea antes de llegar al 100 % de CPU: para dimensionar, no pasar del 60 %. Cada llamada grabada ocupa 16 KB/s, unos 57 MB por hora. Los topes por defecto del nodo (500 sesiones, dos por llamada) permiten 250 llamadas, más de lo que aguantó un núcleo: hay que ajustarlos al servidor real.
+
+## Cuellos de botella
+1. **Corregido: leer la llamada en curso recorría todos los clientes.** Era el 77 % del tiempo de PostgreSQL y crecía con la base: 63 ms por lectura con 200.000 clientes, 0,3 ms ahora. Con RLS, `id = coalesce(…)` no usa el índice. El mismo patrón sigue en `R2dbcCustomerRepositories` y `R2dbcGrowthRepositories`; allí no se ha medido.
+2. **Pendiente: cada consulta del escritorio lee las líneas de todo el espacio** (`TelephonyService.lines`) para quedarse con una. Con 400 agentes son unas 130.000 filas por segundo.
+3. **Pendiente: esperas al bloquear `contact_agent`** cuando el marcador reparte. Es la consulta más cara desde 100 agentes. La causa probable, sin comprobar, es que el marcador retiene los bloqueos mientras dura su transacción.
+4. **Pendiente: la pantalla de supervisión** (`/live`) crece más que en proporción: 13 ms con 800 agentes, 39 ms con 1.000 y 49 ms con 1.200. Es el siguiente límite del escritorio.
+
+Por lectura del código, sin medir: el marcador lanza como mucho 20 llamadas por segundo y campaña, y los eventos de un espacio se entregan en tandas de 100 cada 2 segundos.
+
+## Cómo se simula
+- **Agentes:** mismas peticiones y frecuencia que la aplicación (cada 5 s, o 2 s con teléfono conectado). Hablan de 20 a 40 s y registran de 5 a 15 s, menos que en la realidad: cada uno da más trabajo del normal. Hay una pantalla de supervisión por cada 20.
+- **CX:** el jar real en su proceso, con los dos roles y límites de base de datos de producción. Management es simulado.
+- **Marcador:** el nodo simulado habla el protocolo real sin audio y contesta el 100 % de las llamadas.
+- **Audio:** la imagen de `telephony/` con el carrier del laboratorio y sin CX. El modo navegador usa Opus cifrado por SIP; no incluye WebRTC completo (ICE, DTLS) ni redes con pérdidas.
+
+## Sin medir
+CX y el nodo real a la vez bajo carga, llamadas de entrada, varios espacios o réplicas, varias horas seguidas, bases grandes, archivos, mensajería y carriers reales. No hay WebSocket en CX: el escritorio consulta por HTTP.
+
+## Repetirlo
+Requiere Linux y Docker. No toca servidores ni carriers.
+```bash
+./gradlew loadTest -Pscenario=desk   -Psteps=600,800,1000 -Pcores=0,1/2/3
+./gradlew loadTest -Pscenario=dialer -Psteps=100,200,300  -Pcores=0,1/2/3
+docker build -t stuv-cx-voice telephony
+./gradlew loadTest -Pscenario=media -Psteps=50,150,200 -Phold=20 -Pcores=0/1,2/3
+./gradlew loadTest -Pscenario=media -Pphone=web -Psteps=25,50,75 -Phold=20 -Pcores=0/1,2/3
+```
+`cores` reparte los núcleos: CX/PostgreSQL/generador, o nodo/carrier/generador en `media`. También se admiten `hold` (segundos de medida), `pool` (conexiones), `customers` e `image`. Se detiene al pasar el umbral y deja un CSV en `build/reports/load`. No ejecutar nada más a la vez.
+Antes de producción hay que repetirlo en el servidor elegido, con el generador en otra máquina.

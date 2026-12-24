@@ -8,7 +8,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
 | 3 | Customer 360 y Growth | 2 | En revisión |
-| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
+| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad medida solo en local: `capacidad.md`) |
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
@@ -60,7 +60,7 @@ Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una 
 Pendiente de la sección 9 de la especificación:
 - Otros canales (Fase 6), importar bases desde archivos (Fase 7), y flujos y casos a partir de una tipificación (Fase 9).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
-- **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.
+- **Prueba de carga en el servidor real** con el número de agentes previsto. En local ya está hecha, con sus límites y cuellos de botella (`capacidad.md`).
 
 ## Fase 5: completado y pendiente
 Completado:
@@ -78,7 +78,7 @@ Comprobado en laboratorio, con la imagen del nodo, un carrier simulado y Chromiu
 Depende de carriers o servidores reales, y **no está probado**:
 - **Contrato con un carrier**, con números y con la IP del nodo autorizada. Cada carrier tiene sus formatos: habrá que ajustar la troncal con llamadas de prueba.
 - **Servidor para el nodo** con IP pública fija, los puertos de `telephony/README.md` y `wss://` en Nginx. Se declara en `stuvvion-infra`; aquí no se ha tocado.
-- **Capacidad:** cuántas llamadas aguanta un nodo se sabrá con una prueba de carga. Los topes por defecto son una protección, no una promesa.
+- **Capacidad en el servidor real:** en local, un núcleo aguantó 150 llamadas con teléfono SIP o 50 con navegador (`capacidad.md`). Los topes por defecto son una protección, no una promesa.
 - **Redes de los agentes:** en algunas, el audio del navegador necesitará un servidor TURN (`CX_TELEPHONY_ICE_SERVERS` hoy admite solo STUN, sin credenciales).
 - **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
 
