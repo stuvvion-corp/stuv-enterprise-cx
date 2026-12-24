@@ -159,9 +159,9 @@ internal fun Readable.toContact() = CampaignContact(
     uuid("id"), uuid("campaign_id"), uuid("customer_id"), ContactStatus.valueOf(text("status")), int("priority"), int("attempts"), instant("next_attempt_at"), bool("callback"), uuidOrNull("agent_id"), textOrNull("note"),
 )
 
-/** El nombre es el de la ficha vigente si la del contacto se unió a otra. */
-internal const val CONTACT_VIEW = """SELECT k.*, c.name AS customer_name, m.display_name AS agent_name FROM campaign_contact k
-    JOIN customer cf ON cf.tenant_id = k.tenant_id AND cf.id = k.customer_id JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)
+/** El nombre es el de la ficha vigente si la del contacto se unió a otra. Sin `id = coalesce(…)`: con RLS no usaría el índice. */
+internal const val CONTACT_VIEW = """SELECT k.*, coalesce(cm.name, cf.name) AS customer_name, m.display_name AS agent_name FROM campaign_contact k
+    JOIN customer cf ON cf.tenant_id = k.tenant_id AND cf.id = k.customer_id LEFT JOIN customer cm ON cm.tenant_id = cf.tenant_id AND cm.id = cf.merged_into
     LEFT JOIN member m ON m.tenant_id = k.tenant_id AND m.id = k.agent_id"""
 
 internal fun Readable.toContactView() = ContactView(toContact(), text("customer_name"), textOrNull("agent_name"))

@@ -58,10 +58,11 @@ private const val TALK = "avg(extract(epoch FROM t.ended_at - t.started_at))::bi
 private const val WRAP = "avg(extract(epoch FROM t.closed_at - t.ended_at))::bigint AS wrap"
 private fun Readable.longOrNull(name: String): Long? = get(name, Long::class.javaObjectType)
 
-private const val INTERACTION_VIEW = """SELECT t.*, k.name AS campaign_name, q.name AS queue_name, c.name AS customer_name, m.display_name AS agent_name,
+/** El nombre es el de la ficha vigente. Se une aparte y no con `id = coalesce(…)`: con RLS eso no usa el índice y recorre todos los clientes del espacio. */
+private const val INTERACTION_VIEW = """SELECT t.*, k.name AS campaign_name, q.name AS queue_name, coalesce(cm.name, cf.name) AS customer_name, m.display_name AS agent_name,
     concat_ws(' · ', dp.name, d.name) AS disposition_name, r.score AS review_score FROM interaction t
     JOIN contact_campaign k ON k.tenant_id = t.tenant_id AND k.id = t.campaign_id JOIN contact_queue q ON q.tenant_id = t.tenant_id AND q.id = t.queue_id
-    LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)
+    LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer cm ON cm.tenant_id = cf.tenant_id AND cm.id = cf.merged_into
     LEFT JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.agent_id LEFT JOIN disposition d ON d.tenant_id = t.tenant_id AND d.id = t.disposition_id
     LEFT JOIN disposition dp ON dp.tenant_id = d.tenant_id AND dp.id = d.parent_id LEFT JOIN quality_review r ON r.tenant_id = t.tenant_id AND r.interaction_id = t.id"""
 

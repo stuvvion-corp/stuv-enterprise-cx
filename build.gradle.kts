@@ -20,6 +20,14 @@ repositories {
     mavenCentral()
 }
 
+// Pruebas de carga (docs/capacidad.md). Aparte de las demás: no se ejecutan con `test` ni con `build`.
+val load = sourceSets.create("load") {
+    compileClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+    runtimeClasspath += sourceSets.main.get().output + sourceSets.test.get().output
+}
+configurations[load.implementationConfigurationName].extendsFrom(configurations.testImplementation.get())
+configurations[load.runtimeOnlyConfigurationName].extendsFrom(configurations.testRuntimeOnly.get(), configurations.runtimeOnly.get())
+
 dependencies {
     // Web reactivo (WebFlux es obligatorio: no añadir spring-boot-starter-web)
     implementation(libs.boot.webflux)
@@ -67,6 +75,20 @@ tasks.register<Test>("integrationTest") {
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("integration") }
     shouldRunAfter(tasks.test)
+}
+
+// Requiere Docker. Ejecutar: ./gradlew loadTest -Pscenario=desk|dialer|media [-Psteps=100,200,400]
+tasks.register<JavaExec>("loadTest") {
+    description = "Prueba de carga en local contra el jar real. No toca servidores ni carriers."
+    group = "verification"
+    classpath = load.runtimeClasspath
+    mainClass = "org.stuvvion.cx.load.LoadTestKt"
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    dependsOn(tasks.bootJar)
+    jvmArgs("-Dstdout.encoding=UTF-8")
+    listOf("scenario", "steps", "hold", "cores", "pool", "phone", "image", "customers").forEach { name -> findProperty(name)?.let { systemProperty(name, it) } }
+    systemProperty("jar", tasks.bootJar.get().archiveFile.get().asFile.path)
+    systemProperty("report", layout.buildDirectory.dir("reports/load").get().asFile.path)
 }
 
 tasks.bootJar { archiveFileName.set("stuv-enterprise-cx.jar") }
