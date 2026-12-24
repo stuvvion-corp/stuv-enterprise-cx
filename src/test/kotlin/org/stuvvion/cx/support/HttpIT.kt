@@ -80,6 +80,8 @@ abstract class HttpIT {
             registry.add("cx.security.jwks-uri") { "${FakeManagement.url}/.well-known/jwks.json" }
             registry.add("cx.management.url") { FakeManagement.url }
             registry.add("cx.events.poll-interval") { "200ms" }
+            registry.add("cx.operations.sweep-interval") { "300ms" }
+            registry.add("cx.workflow.interval") { "200ms" }
             registry.add("cx.provisioning.allowed-organizations") { enabled.joinToString(",") }
         }
     }

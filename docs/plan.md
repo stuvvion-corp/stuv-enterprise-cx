@@ -13,7 +13,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
 | 8 | Back office y conciliación | 7 | Pendiente |
-| 9 | Operaciones y workflow | 8 | Pendiente |
+| 9 | Operaciones y workflow | 8 | En revisión lo que no depende de la 8 |
 | 10 | Revenue | 8, 9 | Pendiente |
 | 11 | Inteligencia e IA | datos de 3–10 | Pendiente |
 | 12 | Escala empresarial | métricas reales | Pendiente |
@@ -58,7 +58,7 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y flujos y casos a partir de una tipificación (Fase 9).
+- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y casos a partir de una tipificación (Fase 8; los flujos ya se pueden iniciar con ella).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
 - **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.
 
@@ -90,3 +90,23 @@ Pendiente de la sección 10 de la especificación:
 - Alertas de troncal caída por correo o mensaje (hoy se ven en Telefonía) y copia de las grabaciones fuera del servidor.
 - Límite de marcación por hora para evitar fraude; hoy limitan las llamadas simultáneas por troncal y los permisos.
 - Teléfono integrado en escritorio, Android e iPhone.
+
+## Fase 9: completado y pendiente
+Hecho antes que la Fase 8, solo con lo que no depende del back office.
+
+Completado:
+- **Colas de trabajo:** reparto manual, por turnos o a quien tiene menos, máximo por persona, plazo que corre en el horario de atención y salta feriados, escalado al vencer y evidencia obligatoria. Versionadas y restaurables.
+- **Tareas:** tomar, empezar, poner en espera (detiene el plazo), completar, cancelar, reasignar, notas y evidencias. Lo de quien pierde el acceso vuelve a la cola.
+- **Supervisión:** abiertas, sin responsable, vencidas, cumplimiento del plazo y tiempo medio, por cola y por persona.
+- **Flujos:** 14 inicios (leads, oportunidades, ventas, tipificaciones, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
+
+Pendiente porque depende de la Fase 8:
+- Tareas ligadas a operaciones del banco, y casos.
+- Inicios de flujo por estado bancario recibido, producto entregado y producto activado.
+- Excepciones, conciliación, entregas y su nueva coordinación.
+
+Pendiente por otros motivos:
+- Adjuntar archivos como evidencia (hoy, texto o enlace): falta el almacenamiento de archivos.
+- Avisos por correo, webhooks y otras acciones externas; inicios por calendario.
+- Planificación de turnos y evaluación de calidad de las tareas.
+- Constructor con arrastrar y soltar, y **prueba de carga**.

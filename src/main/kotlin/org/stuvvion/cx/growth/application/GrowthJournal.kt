@@ -16,8 +16,9 @@ class GrowthJournal(private val audit: AuditTrail, private val history: HistoryR
         history.append(caller.tenantId, id, text, clock.instant(), actor.email)
     }
 
-    suspend fun publish(caller: Caller, actor: Actor, type: String, id: UUID, customerId: UUID, detail: String) =
-        events.publish(DomainEvent(caller.tenantId, type, id, actor.email, caller.correlationId, mapOf("customerId" to customerId, "detail" to detail)))
+    /** [facts] son los datos sobre los que un flujo puede decidir (ver Triggers en workflow). */
+    suspend fun publish(caller: Caller, actor: Actor, type: String, id: UUID, institutionId: UUID?, customerId: UUID?, detail: String, facts: Map<String, Any?> = emptyMap()) =
+        events.publish(DomainEvent(caller.tenantId, type, id, actor.email, caller.correlationId, facts + mapOf("institutionId" to institutionId, "customerId" to customerId, "detail" to detail)))
 
     suspend fun of(caller: Caller, id: UUID) = history.of(caller.tenantId, id)
 }

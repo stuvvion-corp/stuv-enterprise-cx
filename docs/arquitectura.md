@@ -20,6 +20,9 @@
 16. **CX decide, el nodo ejecuta.** Las órdenes salen solo cuando la transacción se confirma y los eventos se pueden repetir sin efecto. Lo que se pierda en un reinicio lo cierra un repaso cada 30 segundos y al reconectar. La configuración vive en PostgreSQL, versionada: el nodo no guarda nada.
 17. **Conmutación.** Para llamadas nuevas: si una troncal falla (no si la persona está ocupada o no contesta) se prueba la siguiente de la ruta, y la que no responde se salta. Una llamada ya contestada no se mueve de carrier ni de nodo: si cae, se corta y se registra. Prometer otra cosa exigiría replicar el audio en curso.
 18. **Secretos y grabaciones.** Las contraseñas de los carriers se cifran (AES-256-GCM) con una clave que solo está en el servidor, y la aplicación nunca las devuelve. Las grabaciones están en disco, se escuchan con permiso propio, cada escucha se audita y se borran al cumplir el plazo configurado.
+19. **Workflow propio, sin motor externo.** Un flujo es una lista de pasos que solo avanza: ninguno da vueltas, así que todos terminan. Lo inician los eventos del outbox, con la versión que regía cuando ocurrió el hecho; lo que está en marcha termina con su versión. Cada avance va en su propia transacción y PostgreSQL impide que dos réplicas tomen la misma ejecución. Un error de datos la deja a la vista para que una persona la reintente; los demás se reintentan solos. Un flujo que inicia otro se corta al sexto encadenado.
+20. **Aprobaciones que no se esquivan.** No se guarda un flujo en el que un rechazo o un silencio lleguen al paso que necesitaba aprobación, y nadie decide sobre lo que inició. Si el espacio exige una segunda persona para la configuración, también la exige para publicar flujos.
+21. **Contratos entre módulos.** `workflow` crea y escala tareas por `operations.api`; ningún otro módulo conoce los flujos. Un módulo nuevo se conecta publicando sus eventos con sus datos y añadiéndolos al catálogo `Triggers`.
 
 ## Vista
 ```

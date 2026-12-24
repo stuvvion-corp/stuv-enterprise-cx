@@ -32,7 +32,14 @@ enum class Permission(val code: String, val description: String) {
     TELEPHONY_READ("telephony.read", "Ver carriers, troncales, números, rutas y el estado de la telefonía"),
     TELEPHONY_MANAGE("telephony.manage", "Configurar carriers, troncales, números y rutas, y hacer llamadas de prueba"),
     CALLS_MONITOR("calls.monitor", "Escuchar llamadas en curso e intervenir en ellas"),
-    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas");
+    RECORDINGS_LISTEN("recordings.listen", "Escuchar las grabaciones de las llamadas"),
+    TASKS_WORK("tasks.work", "Recibir tareas y trabajar las de sus colas"),
+    TASKS_SUPERVISE("tasks.supervise", "Ver todas las tareas, asignarlas, cambiar su prioridad y consultar la productividad"),
+    TASKS_MANAGE("tasks.manage", "Configurar las colas de trabajo, sus plazos y los feriados"),
+    WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
+    WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
+    WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
+    APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos");
 
     companion object {
         private val byCode = entries.associateBy { it.code }

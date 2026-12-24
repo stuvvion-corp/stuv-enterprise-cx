@@ -59,7 +59,7 @@ class LeadService(
         ).with(caller, data).scored(scoring.leadScoring())
         leads.insert(caller.tenantId, lead)
         journal.record(caller, actor, "lead.created", "lead", lead.id, null, snapshot(lead), "Entró por ${label(source)}" + (campaign?.let { " «${it.name}»" } ?: ""))
-        reload(caller, lead.id)
+        reload(caller, lead.id).also { announce(caller, actor, "LeadCreated", it, "por ${label(source)}") }
     }
 
     suspend fun update(caller: Caller, id: UUID, data: LeadData, version: Long): LeadView = gate.allow(caller, Permission.LEADS_MANAGE) { actor ->
@@ -79,6 +79,7 @@ class LeadService(
             else -> "Se reabrió"
         }
         save(caller, actor, before, before.copy(status = status, discardReason = discard, version = version), "lead.status_changed", text)
+            .also { if (status == LeadStatus.QUALIFIED) announce(caller, actor, "LeadQualified", it, text) }
     }
 
     /** Clientes que podrían ser esta misma persona. Convertir pide elegir entre ellos o confirmar que es nueva. */
@@ -105,7 +106,7 @@ class LeadService(
         }
         val after = before.copy(status = LeadStatus.CONVERTED, customerId = customer.id, version = conversion.version)
         val view = save(caller, actor, before, after, "lead.converted", "Se convirtió en cliente")
-        journal.publish(caller, actor, "LeadConverted", id, customer.id, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
+        announce(caller, actor, "LeadConverted", view, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
         conversion.opportunityName?.let { opportunities.open(caller, actor, customer, it, conversion.amount ?: BigDecimal.ZERO, null, null, before.ownerId, view.lead) }
         view
     }
@@ -115,6 +116,10 @@ class LeadService(
         if (!leads.update(caller.tenantId, scored)) throw staleVersion()
         journal.record(caller, actor, action, "lead", after.id, snapshot(before), snapshot(scored), text)
         return reload(caller, after.id)
+    }
+
+    private suspend fun announce(caller: Caller, actor: Actor, type: String, view: LeadView, detail: String) = view.lead.let { l ->
+        journal.publish(caller, actor, type, l.id, l.institutionId, l.customerId, detail, mapOf("source" to l.source.name, "campaign" to view.campaignName, "interest" to l.interest, "score" to l.score))
     }
 
     private suspend fun reload(caller: Caller, id: UUID) = leads.find(caller.tenantId, id)!!

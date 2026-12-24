@@ -98,7 +98,7 @@ class SalesService(
         )
         sales.insert(caller.tenantId, opportunity)
         journal.record(caller, actor, "opportunity.created", "opportunity", opportunity.id, null, snapshot(opportunity), "Se abrió en «${stage.name}»")
-        journal.publish(caller, actor, "OpportunityOpened", opportunity.id, customer.id, opportunity.name)
+        journal.publish(caller, actor, "OpportunityOpened", opportunity.id, customer.institutionId, customer.id, opportunity.name, facts(opportunity))
         return opportunity.id
     }
 
@@ -119,7 +119,7 @@ class SalesService(
     suspend fun win(caller: Caller, id: UUID, data: SaleData, version: Long): OpportunityView = gate.allow(caller, Permission.SALES_MANAGE) { actor ->
         val before = openOne(caller, actor, id)
         val view = save(caller, actor, before, before.copy(status = OpportunityStatus.WON, closedAt = clock.instant(), version = version), "opportunity.won", "Se ganó")
-        journal.publish(caller, actor, "OpportunityWon", id, before.customerId, before.name)
+        journal.publish(caller, actor, "OpportunityWon", id, before.institutionId, before.customerId, before.name, facts(before))
         sell(caller, actor, before.institutionId, before.customerId, id, before.campaignId, data)
         view
     }
@@ -128,7 +128,7 @@ class SalesService(
         val before = openOne(caller, actor, id)
         val why = requiredText(reason, "Motivo", 300)
         val view = save(caller, actor, before, before.copy(status = OpportunityStatus.LOST, lostReason = why, closedAt = clock.instant(), version = version), "opportunity.lost", "Se perdió: $why")
-        journal.publish(caller, actor, "OpportunityLost", id, before.customerId, "${before.name}. Motivo: $why")
+        journal.publish(caller, actor, "OpportunityLost", id, before.institutionId, before.customerId, "${before.name}. Motivo: $why", facts(before) + ("reason" to why))
         view
     }
 
@@ -150,7 +150,7 @@ class SalesService(
         val after = before.copy(status = SaleStatus.CANCELLED, cancelReason = why, version = version)
         if (!sales.update(caller.tenantId, after)) throw staleVersion()
         journal.record(caller, actor, "sale.cancelled", "sale", id, snapshot(before), snapshot(after), "Se anuló: $why")
-        journal.publish(caller, actor, "SaleCancelled", id, before.customerId, "${before.product}. Motivo: $why")
+        journal.publish(caller, actor, "SaleCancelled", id, before.institutionId, before.customerId, "${before.product}. Motivo: $why", facts(before) + ("reason" to why))
         sales.sale(caller.tenantId, id)!!
     }
 
@@ -161,7 +161,7 @@ class SalesService(
         )
         sales.insert(caller.tenantId, sale)
         journal.record(caller, actor, "sale.registered", "sale", sale.id, null, snapshot(sale), "Se registró la venta")
-        journal.publish(caller, actor, "SaleRegistered", sale.id, customerId, "${sale.product} por USD ${sale.amount.toPlainString()}")
+        journal.publish(caller, actor, "SaleRegistered", sale.id, institutionId, customerId, "${sale.product} por USD ${sale.amount.toPlainString()}", facts(sale))
         return sale.id
     }
 
@@ -182,6 +182,9 @@ class SalesService(
 
     private suspend fun openOne(caller: Caller, actor: Actor, id: UUID) =
         visible(caller, actor, id).also { if (it.status != OpportunityStatus.OPEN) throw ConflictException("La oportunidad ya está cerrada.") }
+
+    private fun facts(o: Opportunity) = mapOf("name" to o.name, "amount" to o.amount.toPlainString())
+    private fun facts(s: Sale) = mapOf("product" to s.product, "amount" to s.amount.toPlainString(), "reference" to s.externalReference)
 
     private fun snapshot(s: Stage) = mapOf("name" to s.name, "position" to s.position, "probability" to s.probability, "active" to s.active)
     private fun snapshot(o: Opportunity) = mapOf(
