@@ -24,12 +24,14 @@ Gestiones que conviene iniciar ya por su plazo externo: carrier SIP, WhatsApp Bu
 ## Fase 1: completado y pendiente
 Completado: alta del espacio, invitaciones y activación sin SQL, roles y permisos, estructura e instituciones, configuración versionada, auditoría, aislamiento por RLS, pruebas.
 
-Pendiente: correo de invitación; contratos, colas y campañas (llegan con sus fases); registro de integraciones, notificaciones, feature flags, gestión de archivos y claves de API; límite de peticiones; MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
+Completado después: límite de peticiones por persona (en memoria, para una instancia) y correo de invitación con reenvío (sin probar con un proveedor real).
+
+Pendiente: contratos, colas y campañas (llegan con sus fases); registro de integraciones, notificaciones, feature flags, gestión de archivos y claves de API; límite de peticiones para formularios públicos sin sesión; MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
 
 ## Fase 2: completado y pendiente
 Completado: renombrar el espacio y a las personas; filtrar personas por estado y rol; mover unidades y asignarles responsable; aprobación opcional de cambios de configuración (quien propone no aprueba); auditoría filtrable y exportable.
 
-Pendiente: alta masiva de personas, correo de invitación y aprobación para cambios de roles. El resto de entidades del centro de administración (sección 19) llega con la fase que las introduce.
+Pendiente: alta masiva de personas y aprobación para cambios de roles. El resto de entidades del centro de administración (sección 19) llega con la fase que las introduce.
 
 ## Fase 3: completado y pendiente
 Completado:
