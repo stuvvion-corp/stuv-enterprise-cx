@@ -183,7 +183,7 @@ class BatchWorker(
             // El correo nunca se aprueba solo: es un medio de transporte, no una prueba de quién lo envía.
             val automatic = plan.autoApprove && counts.rejected == 0 && notices.isEmpty() && batch.channel != Channel.EMAIL && !batch.released
             val next = batch.copy(counts = counts, detail = notices.joinToString(" ").ifEmpty { null })
-            val result = "Se leyeron ${counts.total} registros: ${counts.valid} válidos y ${counts.rejected} rechazados"
+            val result = "Se leyeron ${counts.total} registro(s): ${counts.valid} válido(s) y ${counts.rejected} rechazado(s)"
             if (automatic) move(next.copy(status = BatchStatus.APPLYING, decidedId = version.decidedBy, decidedEmail = version.decidedEmail), "$result. Se aprueba solo, como indica la plantilla")
             else move(next.copy(status = BatchStatus.REVIEW), result)
         }

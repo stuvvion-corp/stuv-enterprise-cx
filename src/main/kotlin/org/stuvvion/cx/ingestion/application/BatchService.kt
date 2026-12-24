@@ -162,7 +162,7 @@ class BatchService(
     suspend fun approve(caller: Caller, id: UUID): BatchDetail = decide(caller, Permission.INGESTION_OPERATE, id) { actor, batch ->
         if (batch.status != BatchStatus.REVIEW) throw ConflictException("El lote no está en revisión.")
         if (batch.counts.valid == 0) throw ConflictException("El lote no tiene registros válidos.")
-        batches.log(caller.tenantId, id, false, "Aprobado: ${batch.counts.valid} válidos y ${batch.counts.rejected} rechazados", clock.instant(), actor.email)
+        batches.log(caller.tenantId, id, false, "Aprobado: ${batch.counts.valid} válido(s) y ${batch.counts.rejected} rechazado(s)", clock.instant(), actor.email)
         record(caller, actor, "import_batch.approved", id, after = mapOf("valid" to batch.counts.valid, "rejected" to batch.counts.rejected))
         batch.copy(status = BatchStatus.APPLYING, decidedId = actor.memberId, decidedEmail = actor.email)
     }
