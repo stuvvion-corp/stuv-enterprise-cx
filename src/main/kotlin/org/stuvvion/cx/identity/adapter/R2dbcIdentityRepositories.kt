@@ -117,6 +117,9 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
            WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND m.id <> :except AND (r.system OR :permission = ANY(r.permissions))""",
     ).bind("tenant", tenantId).bind("except", except).bind("permission", permission.code).map { r -> r.int("n") }.awaitOne()
 
+    override suspend fun present(tenantId: UUID): Set<UUID> =
+        db.sql("SELECT id FROM member WHERE tenant_id = :tenant AND status <> 'SUSPENDED'").bind("tenant", tenantId).map { r -> r.uuid("id") }.flow().toList().toSet()
+
     override suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef> = db.sql(
         """SELECT m.id, m.display_name FROM member m WHERE m.tenant_id = :tenant AND m.status <> 'SUSPENDED' AND EXISTS (
                SELECT 1 FROM member_role mr JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id

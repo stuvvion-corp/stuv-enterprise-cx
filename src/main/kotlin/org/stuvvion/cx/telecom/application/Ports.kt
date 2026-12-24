@@ -96,6 +96,7 @@ interface CallRepository {
     suspend fun totals(tenantId: UUID, since: Instant): List<TrunkTotals>
 
     suspend fun lines(tenantId: UUID): List<Line>
+    suspend fun line(tenantId: UUID, memberId: UUID): Line?
     /** Guarda la línea y devuelve la que sustituye. */
     suspend fun openLine(tenantId: UUID, line: Line): Line?
     /** false si ese canal ya no era la línea de nadie. */

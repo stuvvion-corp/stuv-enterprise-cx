@@ -36,6 +36,7 @@ interface OrganizationRepository {
     suspend fun update(tenantId: UUID, institution: Institution): Boolean
     suspend fun replaceInstitutionMembers(tenantId: UUID, institutionId: UUID, memberIds: Set<UUID>)
     suspend fun institutionsOf(tenantId: UUID, memberId: UUID): Set<UUID>
+    suspend fun membersOf(tenantId: UUID, institutionId: UUID): Set<UUID>
 }
 
 /** Las unidades e instituciones no se borran: se desactivan, para que su historia siga teniendo sentido. */
@@ -154,6 +155,13 @@ class OrganizationService(private val repository: OrganizationRepository, privat
     }
 
     override suspend fun sees(tenantId: UUID, memberId: UUID, institutionId: UUID?) = directory.permissionsOf(tenantId, memberId)?.let { scopeOf(tenantId, memberId, it).sees(institutionId) } ?: false
+
+    override suspend fun seenBy(tenantId: UUID, institutionId: UUID?): Set<UUID> {
+        val present = directory.present(tenantId)
+        if (institutionId == null) return present
+        val everywhere = directory.peopleWith(tenantId, Permission.INSTITUTIONS_ALL).map { it.id }.toSet()
+        return present intersect (repository.membersOf(tenantId, institutionId) + everywhere)
+    }
 
     private suspend fun scopeOf(tenantId: UUID, memberId: UUID, permissions: Set<Permission>) =
         if (Permission.INSTITUTIONS_ALL in permissions) InstitutionScope(true, emptySet()) else InstitutionScope(false, repository.institutionsOf(tenantId, memberId))

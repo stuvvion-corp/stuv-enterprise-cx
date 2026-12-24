@@ -89,6 +89,10 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
         return db.sql("SELECT * FROM contact_agent WHERE tenant_id = :tenant AND member_id = :member FOR UPDATE").bind("tenant", tenantId).bind("member", memberId).map { r -> r.toAgent() }.awaitOne()
     }
 
+    override suspend fun lockFirstFree(tenantId: UUID, candidates: List<UUID>): Agent? = db.sql(
+        "SELECT * FROM contact_agent WHERE tenant_id = :tenant AND member_id = ANY(:members) AND state = 'AVAILABLE' ORDER BY since, member_id LIMIT 1 FOR UPDATE SKIP LOCKED",
+    ).bind("tenant", tenantId).bind("members", candidates.toTypedArray()).map { r -> r.toAgent() }.awaitSingleOrNull()
+
     override suspend fun saveSkills(tenantId: UUID, memberId: UUID, skills: Set<String>) = db.sql(
         "INSERT INTO contact_agent (tenant_id, member_id, skills, since, seen_at) VALUES (:tenant, :member, :skills, now(), now()) ON CONFLICT (tenant_id, member_id) DO UPDATE SET skills = excluded.skills",
     ).bind("tenant", tenantId).bind("member", memberId).bind("skills", skills.toTypedArray()).await()

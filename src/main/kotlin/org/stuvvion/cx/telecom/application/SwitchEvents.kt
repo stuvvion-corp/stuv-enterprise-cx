@@ -134,7 +134,11 @@ class SwitchEvents(
         }
     }
 
-    suspend fun pace() = eachTenant(VoiceWork.DIALER) { tenant -> tx.inTenant(tenant) { desk.pace(tenant) } }
+    /** Cada llamada pendiente va en su transacción: conectarla no espera a que se marquen las siguientes. */
+    suspend fun pace() = eachTenant(VoiceWork.DIALER) { tenant ->
+        for (interaction in tx.inTenant(tenant) { desk.unattended(tenant) }) tx.inTenant(tenant) { desk.retry(tenant, interaction) }
+        tx.inTenant(tenant) { desk.pace(tenant) }
+    }
 
     /** El fallo de un espacio no deja sin turno a los demás: se avisa al final. */
     private suspend fun eachTenant(work: VoiceWork, block: suspend (UUID) -> Unit) {

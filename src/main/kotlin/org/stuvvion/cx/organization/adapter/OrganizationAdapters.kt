@@ -89,6 +89,10 @@ class R2dbcOrganizationRepository(private val db: DatabaseClient) : Organization
             .bind("tenant", tenantId).bind("institution", institutionId).bind("members", memberIds.toTypedArray()).await()
     }
 
+    override suspend fun membersOf(tenantId: UUID, institutionId: UUID): Set<UUID> =
+        db.sql("SELECT member_id FROM institution_member WHERE tenant_id = :tenant AND institution_id = :institution")
+            .bind("tenant", tenantId).bind("institution", institutionId).map { r -> r.uuid("member_id") }.flow().toList().toSet()
+
     override suspend fun institutionsOf(tenantId: UUID, memberId: UUID): Set<UUID> =
         db.sql("SELECT institution_id FROM institution_member WHERE tenant_id = :tenant AND member_id = :member")
             .bind("tenant", tenantId).bind("member", memberId).map { r -> r.uuid("institution_id") }.flow().toList().toSet()

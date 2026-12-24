@@ -85,6 +85,8 @@ interface Directory {
     suspend fun permissionsOf(tenantId: UUID, memberId: UUID): Set<Permission>?
     /** Personas no suspendidas que tienen [permission], por nombre. */
     suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
+    /** Personas no suspendidas. */
+    suspend fun present(tenantId: UUID): Set<UUID>
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
 }

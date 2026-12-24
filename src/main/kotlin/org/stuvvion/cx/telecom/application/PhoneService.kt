@@ -59,7 +59,7 @@ class PhoneService(
         DeviceCredentials(address, username, password)
     }
 
-    suspend fun disconnect(caller: Caller) = own(caller) { actor -> calls.lines(caller.tenantId).find { it.memberId == actor.memberId }?.let { switch.order(it.node, Order.Hangup(it.channel)) } ?: Unit }
+    suspend fun disconnect(caller: Caller) = own(caller) { actor -> calls.line(caller.tenantId, actor.memberId)?.let { switch.order(it.node, Order.Hangup(it.channel)) } ?: Unit }
 
     // ---- lo que pregunta la central ----
     /** null = no puede entrar. Se comprueba el permiso en el momento: una persona suspendida no abre línea. */
