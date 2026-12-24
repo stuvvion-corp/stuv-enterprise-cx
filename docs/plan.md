@@ -8,7 +8,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
 | 3 | Customer 360 y Growth | 2 | En revisión |
-| 4 | Contact Center | 3; decisión de capacidad | Pendiente |
+| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
 | 5 | Telefonía nativa | 4; carrier, puertos | Pendiente |
 | 6 | Omnicanal | 4; proveedores de canal | Pendiente |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | Pendiente |
@@ -45,3 +45,20 @@ Pendiente de las secciones 7 y 8 de la especificación:
 - Aviso de leads repetidos entre sí (hoy se comparan con los clientes al convertir) y deshacer una unión de fichas.
 - Importación de bases (Fase 7). Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
+
+## Fase 4: completado y pendiente
+Completado:
+- **Escritorio del agente:** presencia, pausas con motivo, llamada ofrecida con cliente y guion, identificación de quien llama, tipificación, formulario, notas, compromisos y métricas del día.
+- **Campañas de contacto:** entrada y salida, horario, vigencia, prioridad, intentos y reintentos; base de clientes desde segmentos; vista previa y progresiva.
+- **Colas:** nivel de servicio, habilidades y personas que las atienden.
+- **Tipificaciones** de dos niveles con resultado, vigencia y formulario propio; **formularios** configurables con validación. Todo versionado y restaurable.
+- **Supervisión:** personas y colas en vivo, alertas, liberar a una persona, mover o abandonar llamadas en espera, evaluación de calidad y reporte.
+- Permisos `contact.agent`, `contact.supervise` y `contact.manage`, frontera por institución, auditoría e historial del cliente.
+
+Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
+
+Pendiente de la sección 9 de la especificación:
+- **Con la telefonía (Fase 5):** marcación power y predictiva (se pueden guardar, no activar), control real de la llamada, grabación, escucha y susurro. Hasta entonces la llamada se hace en un teléfono externo y las de entrada las pone en cola una persona.
+- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y flujos y casos a partir de una tipificación (Fase 9).
+- Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
+- **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.

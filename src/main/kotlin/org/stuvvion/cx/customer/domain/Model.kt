@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.util.UUID
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
+import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.requiredText
 
@@ -48,7 +49,6 @@ data class ContactPoint(val id: UUID, val type: ContactType, val value: String, 
 enum class ProductKind { ACCOUNT, PRODUCT, CONTRACT }
 data class Product(val id: UUID, val kind: ProductKind, val name: String, val reference: String?, val openedOn: LocalDate?, val active: Boolean, val version: Long)
 
-enum class Purpose { MARKETING, SALES, SERVICE, DATA_SHARING }
 data class Consent(val channel: ContactChannel, val purpose: Purpose, val granted: Boolean, val evidence: String, val occurredAt: Instant, val recordedBy: String)
 
 /** Persona de contacto de una empresa, vista desde cualquiera de los dos lados. */

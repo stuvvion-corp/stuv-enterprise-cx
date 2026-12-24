@@ -28,7 +28,7 @@ import org.stuvvion.cx.customer.domain.Customer
 import org.stuvvion.cx.customer.domain.DocumentType
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.domain.Purpose
+import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.SegmentCriteria
 import org.stuvvion.cx.shared.domain.Caller

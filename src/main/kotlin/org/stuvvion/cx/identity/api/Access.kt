@@ -25,7 +25,10 @@ enum class Permission(val code: String, val description: String) {
     CAMPAIGNS_MANAGE("campaigns.manage", "Crear y editar campañas y las etapas de venta"),
     LEADS_MANAGE("leads.manage", "Registrar, calificar y convertir leads"),
     SALES_MANAGE("sales.manage", "Gestionar oportunidades, ventas y actividades"),
-    EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron");
+    EVENTS_MANAGE("events.manage", "Ver y reintentar los eventos internos que fallaron"),
+    CONTACT_AGENT("contact.agent", "Atender y hacer llamadas en el Contact Center"),
+    CONTACT_SUPERVISE("contact.supervise", "Supervisar agentes, colas e interacciones, y evaluar su calidad"),
+    CONTACT_MANAGE("contact.manage", "Configurar colas, tipificaciones, formularios y campañas de contacto");
 
     companion object {
         private val byCode = entries.associateBy { it.code }
@@ -46,12 +49,16 @@ enum class Membership { NONE, INVITED, ACTIVE, SUSPENDED }
 /** [actor] solo existe cuando la persona está activa. */
 data class Standing(val membership: Membership, val actor: Actor? = null)
 
+data class PersonRef(val id: UUID, val name: String)
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Directory {
     /** Personas activas, distintas de [except], que tienen [permission]. */
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     /** Permisos de la persona, o null si no existe o está suspendida. */
     suspend fun permissionsOf(tenantId: UUID, memberId: UUID): Set<Permission>?
+    /** Personas no suspendidas que tienen [permission], por nombre. */
+    suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
 }

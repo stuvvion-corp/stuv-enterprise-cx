@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Fase 3 (Customer 360 y Growth) sobre la administración y el núcleo de las Fases 1 y 2. El plan completo y lo pendiente están en `docs/`.
+Fase 4 (Contact Center) sobre Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -14,6 +14,7 @@ Fase 3 (Customer 360 y Growth) sobre la administración y el núcleo de las Fase
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
 | `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
 | `growth` | Campañas, leads, embudo, oportunidades, ventas, actividades y resumen comercial. |
+| `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 

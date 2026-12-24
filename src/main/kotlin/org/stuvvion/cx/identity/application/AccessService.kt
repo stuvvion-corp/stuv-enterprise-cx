@@ -35,6 +35,8 @@ class AccessService(
 
     override suspend fun permissionsOf(tenantId: UUID, memberId: UUID) = members.find(tenantId, memberId)?.takeIf { it.status != MemberStatus.SUSPENDED }?.permissions
 
+    override suspend fun peopleWith(tenantId: UUID, permission: Permission) = members.peopleWith(tenantId, permission)
+
     override suspend fun canLead(tenantId: UUID, memberId: UUID) = permissionsOf(tenantId, memberId) != null
 
     override suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T {
