@@ -13,9 +13,13 @@ import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
+import org.stuvvion.cx.customer.api.CustomerRef
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.application.CustomerRepository
 import org.stuvvion.cx.customer.application.MatchRepository
+import org.stuvvion.cx.customer.application.MergeView
 import org.stuvvion.cx.customer.application.SegmentRepository
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
@@ -25,11 +29,9 @@ import org.stuvvion.cx.customer.domain.Document
 import org.stuvvion.cx.customer.domain.DocumentType
 import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
+import org.stuvvion.cx.customer.domain.Merge
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.api.CustomerRef
-import org.stuvvion.cx.customer.api.Purpose
-import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
 import org.stuvvion.cx.customer.domain.SegmentCriteria
@@ -48,6 +50,7 @@ import org.stuvvion.cx.shared.adapter.toJson
 import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
+import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import tools.jackson.databind.json.JsonMapper
 
@@ -240,15 +243,40 @@ class R2dbcMatchRepository(private val db: DatabaseClient) : MatchRepository {
         db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))").bind("key", "customer-merge:$tenantId").fetch().awaitRowsUpdated()
     }
 
-    override suspend fun merge(tenantId: UUID, source: UUID, survivor: UUID, at: Instant) {
-        db.sql("UPDATE customer SET merged_into = :survivor, version = version + 1 WHERE tenant_id = :tenant AND (id = :source OR merged_into = :source)")
-            .bind("survivor", survivor).bind("tenant", tenantId).bind("source", source).await()
+    override suspend fun merge(tenantId: UUID, match: UUID, source: UUID, survivor: UUID, documentTaken: Boolean, by: String, at: Instant) {
+        val moved = db.sql("UPDATE customer SET merged_into = :survivor, version = version + 1 WHERE tenant_id = :tenant AND (id = :source OR merged_into = :source) RETURNING id")
+            .bind("survivor", survivor).bind("tenant", tenantId).bind("source", source).map { r -> r.uuid("id") }.flow().toList() - source
+        db.sql(
+            """UPDATE customer_match SET status = 'MERGED', survivor_id = :survivor, moved = :moved, document_taken = :taken, decided_by = :by, decided_at = :at
+               WHERE tenant_id = :tenant AND id = :match""",
+        ).bind("survivor", survivor).bind("moved", moved.toTypedArray()).bind("taken", documentTaken).bind("by", by).bind("at", at.utc()).bind("tenant", tenantId).bind("match", match).await()
         db.sql(
             """WITH moved AS (UPDATE customer_match SET status = 'SUPERSEDED', decided_at = :at WHERE tenant_id = :tenant AND status = 'PENDING' AND :source IN (customer_a, customer_b)
                    AND :survivor NOT IN (customer_a, customer_b) RETURNING CASE WHEN customer_a = :source THEN customer_b ELSE customer_a END AS other, reasons)
                INSERT INTO customer_match (id, tenant_id, customer_a, customer_b, reasons, status, created_at)
                SELECT gen_random_uuid(), :tenant, least(other, :survivor), greatest(other, :survivor), reasons, 'PENDING', :at FROM moved ON CONFLICT DO NOTHING""",
         ).bind("at", at.utc()).bind("tenant", tenantId).bind("source", source).bind("survivor", survivor).await()
+    }
+
+    override suspend fun merged(tenantId: UUID, scope: InstitutionScope, limit: Int): List<MergeView> = db.sql(
+        """SELECT m.id, m.decided_at, m.decided_by, s.id AS survivor_id, s.name AS survivor_name, o.name AS merged_name FROM customer_match m
+           JOIN customer s ON s.tenant_id = m.tenant_id AND s.id = m.survivor_id
+           JOIN customer o ON o.tenant_id = m.tenant_id AND o.id = CASE WHEN m.customer_a = m.survivor_id THEN m.customer_b ELSE m.customer_a END
+           WHERE m.tenant_id = :tenant AND m.status = 'MERGED' AND ${inScope("s.institution_id")} ORDER BY m.decided_at DESC, m.id LIMIT :limit""",
+    ).bind("tenant", tenantId).bindScope(scope).bind("limit", limit)
+        .map { r -> MergeView(r.uuid("id"), r.uuid("survivor_id"), r.text("survivor_name"), r.text("merged_name"), r.instant("decided_at"), r.text("decided_by")) }.flow().toList()
+
+    override suspend fun mergeOf(tenantId: UUID, matchId: UUID): Merge? =
+        db.sql("SELECT * FROM customer_match WHERE tenant_id = :tenant AND id = :id AND status = 'MERGED' AND survivor_id IS NOT NULL").bind("tenant", tenantId).bind("id", matchId).map { r ->
+            val survivor = r.uuid("survivor_id")
+            Merge(matchId, r.uuid("customer_a").takeIf { it != survivor } ?: r.uuid("customer_b"), survivor, r.uuids("moved").toSet(), r.bool("document_taken"))
+        }.awaitSingleOrNull()
+
+    override suspend fun separate(tenantId: UUID, merge: Merge, by: String, at: Instant, note: String) {
+        db.sql("UPDATE customer SET merged_into = CASE WHEN id = :source THEN NULL ELSE :source::uuid END, version = version + 1 WHERE tenant_id = :tenant AND merged_into = :survivor AND (id = :source OR id = ANY(:moved))")
+            .bind("source", merge.source).bind("tenant", tenantId).bind("survivor", merge.survivor).bind("moved", merge.moved.toTypedArray()).await()
+        db.sql("UPDATE customer_match SET status = 'SEPARATED', decided_by = :by, decided_at = :at, note = :note WHERE tenant_id = :tenant AND id = :id")
+            .bind("by", by).bind("at", at.utc()).bind("note", note).bind("tenant", tenantId).bind("id", merge.matchId).await()
     }
 
     private fun Readable.toMatch() = Match(uuid("id"), uuid("customer_a"), uuid("customer_b"), texts("reasons"), MatchStatus.valueOf(text("status")), instant("created_at"))

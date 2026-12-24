@@ -25,8 +25,8 @@ data class Campaign(
     val startsOn: LocalDate?, val endsOn: LocalDate?, val budget: BigDecimal, val version: Long,
 )
 
-/** Lo que produjo una campaña. Las ventas anuladas no cuentan. */
-data class CampaignResults(val leads: Long, val converted: Long, val sales: Long, val revenue: BigDecimal)
+/** Lo que produjo una campaña. Las ventas anuladas no cuentan. [assisted] = clientes que entraron por otro lado, pero que también respondieron a esta campaña. */
+data class CampaignResults(val leads: Long, val converted: Long, val assisted: Long, val sales: Long, val revenue: BigDecimal)
 
 enum class LeadSource { CAMPAIGN, WEB, REFERRAL, CALL, EVENT, OTHER }
 
@@ -45,10 +45,15 @@ enum class LeadStatus {
     }
 }
 
+/** De qué página y de qué enlace vino. Los datos utm los escribe quien publica el enlace: orientan, no prueban nada. */
+data class LeadOrigin(val pageId: UUID?, val utmSource: String?, val utmMedium: String?, val utmCampaign: String?)
+
+/** [duplicateOf] = se descartó porque era otra entrada de la persona de ese lead. */
 data class Lead(
     val id: UUID, val institutionId: UUID?, val name: String, val email: String?, val phone: String?, val company: String?, val interest: String?,
     val source: LeadSource, val campaignId: UUID?, val consentChannels: Set<ContactChannel>, val status: LeadStatus, val discardReason: String?,
     val score: Int, val scoreFactors: List<String>, val ownerId: UUID?, val customerId: UUID?, val createdAt: Instant, val version: Long,
+    val origin: LeadOrigin? = null, val consentEvidence: String? = null, val duplicateOf: UUID? = null,
 ) {
     /** Reglas fijas y visibles: cada factor que cumple suma los puntos configurados, con tope de 100. */
     fun scored(points: Map<String, Int>): Lead {

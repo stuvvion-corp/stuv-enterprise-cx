@@ -59,13 +59,16 @@ class LeadService(
         ).with(caller, data).scored(scoring.leadScoring())
         leads.insert(caller.tenantId, lead)
         journal.record(caller, actor, "lead.created", "lead", lead.id, null, snapshot(lead), "Entró por ${label(source)}" + (campaign?.let { " «${it.name}»" } ?: ""))
+        journal.announceLead(caller.tenantId, "LeadCreated", lead.id, actor.email, caller.correlationId)
         reload(caller, lead.id)
     }
 
     suspend fun update(caller: Caller, id: UUID, data: LeadData, version: Long): LeadView = gate.allow(caller, Permission.LEADS_MANAGE) { actor ->
         val before = visible(caller, actor, id)
         if (before.status.closed) throw ConflictException("El lead ya está cerrado.")
-        save(caller, actor, before, before.with(caller, data).copy(version = version), "lead.updated", "Se editaron sus datos")
+        // Lo que aceptó al registrarse solo prueba esos canales, no los que se marquen después.
+        val evidence = before.consentEvidence.takeIf { data.consentChannels == before.consentChannels }
+        save(caller, actor, before, before.with(caller, data).copy(version = version, consentEvidence = evidence), "lead.updated", "Se editaron sus datos")
     }
 
     suspend fun changeStatus(caller: Caller, id: UUID, status: LeadStatus, reason: String?, version: Long): LeadView = gate.allow(caller, Permission.LEADS_MANAGE) { actor ->
@@ -78,7 +81,26 @@ class LeadService(
             LeadStatus.DISCARDED -> "Se descartó: $discard"
             else -> "Se reabrió"
         }
-        save(caller, actor, before, before.copy(status = status, discardReason = discard, version = version), "lead.status_changed", text)
+        val view = save(caller, actor, before, before.copy(status = status, discardReason = discard, duplicateOf = null, version = version), "lead.status_changed", text)
+        if (status == LeadStatus.QUALIFIED) journal.announceLead(caller.tenantId, "LeadQualified", id, actor.email, caller.correlationId)
+        view
+    }
+
+    /** Otras entradas que podrían ser de la misma persona. Compartir un teléfono no lo demuestra: decide quien los revisa. */
+    suspend fun similarLeads(caller: Caller, id: UUID): List<LeadView> = gate.allow(caller, Permission.GROWTH_READ) { actor -> leads.similar(caller.tenantId, visible(caller, actor, id)) }
+
+    /** Descarta el lead como repetido de [originalId]. Sus datos no se copian; su campaña cuenta como ayuda si el original se convierte. */
+    suspend fun markDuplicate(caller: Caller, id: UUID, originalId: UUID, version: Long): LeadView = gate.allow(caller, Permission.LEADS_MANAGE) { actor ->
+        val before = visible(caller, actor, id)
+        val original = visible(caller, actor, originalId)
+        if (before.status.closed) throw ConflictException("El lead ya está cerrado.")
+        if (original.id == before.id || original.institutionId != before.institutionId) throw InvalidInputException("Elige otro lead de la misma institución.")
+        if (original.status == LeadStatus.DISCARDED) throw ConflictException("El otro lead está descartado. Reábrelo o elige uno vigente.")
+        leads.moveDuplicates(caller.tenantId, before.id, original.id)
+        val after = before.copy(status = LeadStatus.DISCARDED, discardReason = "Repetido de «${original.name}»", duplicateOf = original.id, version = version)
+        val view = save(caller, actor, before, after, "lead.marked_duplicate", "Se descartó: repetido de «${original.name}»")
+        journal.note(caller.tenantId, original.id, actor.email, "Volvió a entrar por " + (view.campaignName?.let { "la campaña «$it»" } ?: label(before.source)))
+        view
     }
 
     /** Clientes que podrían ser esta misma persona. Convertir pide elegir entre ellos o confirmar que es nueva. */
@@ -91,7 +113,7 @@ class LeadService(
         val before = visible(caller, actor, id)
         if (before.status != LeadStatus.QUALIFIED) throw ConflictException("Califica el lead antes de convertirlo.")
         if (conversion.opportunityName != null && Permission.SALES_MANAGE !in actor.permissions) throw ForbiddenOperationException("No puedes abrir oportunidades. Convierte el lead sin oportunidad.")
-        val evidence = "Aceptado al registrarse como lead por ${label(before.source)}"
+        val evidence = before.consentEvidence ?: "Aceptado al registrarse como lead por ${label(before.source)}"
         val customer = if (conversion.customerId == null) {
             if (!conversion.confirmedNew && customers.similar(caller.tenantId, before.institutionId, before.email, before.phone).isNotEmpty()) {
                 throw ConflictException("Ya hay clientes parecidos. Elige uno o confirma que es una persona nueva.")
@@ -105,7 +127,7 @@ class LeadService(
         }
         val after = before.copy(status = LeadStatus.CONVERTED, customerId = customer.id, version = conversion.version)
         val view = save(caller, actor, before, after, "lead.converted", "Se convirtió en cliente")
-        journal.publish(caller, actor, "LeadConverted", id, customer.id, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
+        announce(caller, actor, "LeadConverted", view, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
         conversion.opportunityName?.let { opportunities.open(caller, actor, customer, it, conversion.amount ?: BigDecimal.ZERO, null, null, before.ownerId, view.lead) }
         view
     }
@@ -115,6 +137,10 @@ class LeadService(
         if (!leads.update(caller.tenantId, scored)) throw staleVersion()
         journal.record(caller, actor, action, "lead", after.id, snapshot(before), snapshot(scored), text)
         return reload(caller, after.id)
+    }
+
+    private suspend fun announce(caller: Caller, actor: Actor, type: String, view: LeadView, detail: String) = view.lead.let { l ->
+        journal.publish(caller, actor, type, l.id, l.institutionId, l.customerId, detail, mapOf("source" to l.source.name, "campaign" to view.campaignName, "interest" to l.interest, "score" to l.score))
     }
 
     private suspend fun reload(caller: Caller, id: UUID) = leads.find(caller.tenantId, id)!!
@@ -147,6 +173,6 @@ class LeadService(
     /** Sin correo ni teléfono: la auditoría no es una copia de los datos de contacto. */
     private fun snapshot(l: Lead) = mapOf(
         "name" to l.name, "source" to l.source.name, "campaignId" to l.campaignId, "status" to l.status.name, "score" to l.score, "ownerId" to l.ownerId,
-        "customerId" to l.customerId, "discardReason" to l.discardReason, "institutionId" to l.institutionId,
+        "customerId" to l.customerId, "discardReason" to l.discardReason, "duplicateOf" to l.duplicateOf, "institutionId" to l.institutionId,
     )
 }

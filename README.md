@@ -13,7 +13,7 @@ Fase 7 (ingesta de datos y portal bancario) y Fase 6 (omnicanal) sobre la telefo
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
 | `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
-| `growth` | Campañas, leads, embudo, oportunidades, ventas, actividades y resumen comercial. |
+| `growth` | Campañas, páginas web de captación, leads, automatización, embudo, oportunidades, ventas, actividades y resumen comercial. |
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |
@@ -57,4 +57,5 @@ set -a; . ./.env; set +a
 ```
 
 Pruebas: `./gradlew test integrationTest` (las de integración levantan su propio PostgreSQL).
+Carga: `./gradlew loadTest`, con resultados y límites en [`docs/capacidad.md`](docs/capacidad.md).
 Con `API_DOCS_ENABLED=true`, la API se explora en `/swagger-ui.html`.

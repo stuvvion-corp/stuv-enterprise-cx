@@ -8,12 +8,12 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 1 | Núcleo: tenancy, identidad, autorización, organización, configuración, auditoría | Management | Fusionada (CI en verde) |
 | 2 | Administración empresarial sin SQL | 1, cliente KMP | Fusionada (CI del backend en verde; la del cliente, sin ejecutar por facturación) |
 | 3 | Customer 360 y Growth | 2 | En revisión |
-| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad sin medir) |
+| 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad medida solo en local: `capacidad.md`) |
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | En revisión (chat web propio; WhatsApp, SMS, correo y redes, solo simulados) |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
 | 8 | Back office y conciliación | 7 | Pendiente |
-| 9 | Operaciones y workflow | 8 | Pendiente |
+| 9 | Operaciones y workflow | 8 | En revisión lo que no depende de la 8 |
 | 10 | Revenue | 8, 9 | Pendiente |
 | 11 | Inteligencia e IA | datos de 3–10 | Pendiente |
 | 12 | Escala empresarial | métricas reales | Pendiente |
@@ -37,15 +37,20 @@ Pendiente: alta masiva de personas y aprobación para cambios de roles. El resto
 Completado:
 - **Customer 360:** ficha con identificación, contactos, cuentas/productos/contratos, consentimientos con evidencia, personas de cada empresa e historial; revisión humana de duplicados; segmentos; documentos y cuentas enmascarados sin `customers.sensitive`.
 - **Growth:** campañas de adquisición con resultados, leads con puntaje configurable y recorrido, conversión a cliente, embudo con etapas propias, oportunidades, ventas (con anulación, sin borrado), actividades y resumen comercial.
+- **Páginas web de captación:** creadas y publicadas desde la aplicación, con formulario, política de privacidad obligatoria, consentimientos sin marcar de antemano, datos para buscadores, enlaces por canal (`utm_*`) y resultados (visitas, leads, convertidos). Se sirven en `/p/<dirección>`, sin JavaScript ni cookies.
+- **Leads repetidos:** se avisa cuando comparten correo o teléfono y una persona decide. La campaña del repetido cuenta como ayuda si el original se convierte.
+- **Automatización:** al entrar o calificarse un lead, perderse una oportunidad o registrarse una venta, asigna responsable por turnos y programa actividades. Sirve también para la retención: por ejemplo, llamar 90 días después de una venta.
+- **Separar fichas unidas** por error, con su documento y las que ya tenía unidas. Lo registrado después de unirlas, consentimientos incluidos, se queda en la ficha que se conservó.
 - **Eventos:** outbox, inbox, reintentos y eventos fallidos visibles en Auditoría.
 - **Autorización por institución** en todo lo anterior.
 
 Pendiente de las secciones 7 y 8 de la especificación:
-- Landing pages y formularios públicos: necesitan límite de peticiones y protección contra abuso.
-- Email marketing y automatización: necesitan proveedor de correo.
-- SEO, customer journey visual, atribución multicontacto (hoy cuenta la campaña de origen del lead) y retención.
-- Aviso de leads repetidos entre sí (hoy se comparan con los clientes al convertir) y deshacer una unión de fichas.
-- Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
+- **Para publicar páginas en producción:** el proxy debe dirigir `/p/` a este servicio, fijar `X-Real-IP` y declararlo en `CX_CLIENT_IP_HEADER`. Se hace en `stuvvion-infra`; aquí no se ha tocado. Sin esa cabecera, detrás del proxy el tope por visitante puede contar a todas las visitas como una sola o dejarse engañar.
+- El tope de envíos vive en memoria de cada réplica, y un ataque desde muchas direcciones puede agotar el de una página. Si ocurre, hará falta protección en el borde (WAF o CAPTCHA).
+- Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
+- Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
+- Al descartar un lead repetido, sus actividades abiertas siguen en la agenda.
+- Importación de bases (Fase 7). Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
 ## Fase 4: completado y pendiente
@@ -60,9 +65,9 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Otros canales (Fase 6), cargar una campaña directamente desde un archivo, y flujos y casos a partir de una tipificación (Fase 9).
+- Otros canales (Fase 6), importar bases desde archivos (Fase 7), y casos a partir de una tipificación (Fase 8; los flujos ya se pueden iniciar con ella).
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
-- **Prueba de carga** con el número de agentes previsto, para tomar la decisión de capacidad de esta fase.
+- **Prueba de carga en el servidor real** con el número de agentes previsto. En local ya está hecha, con sus límites y cuellos de botella (`capacidad.md`).
 
 ## Fase 5: completado y pendiente
 Completado:
@@ -81,7 +86,7 @@ Comprobado en laboratorio, con la imagen del nodo, un carrier simulado y Chromiu
 Depende de carriers o servidores reales, y **no está probado**:
 - **Contrato con un carrier**, con números y con la IP del nodo autorizada. Cada carrier tiene sus formatos: habrá que ajustar la troncal con llamadas de prueba.
 - **Servidor para el nodo** con IP pública fija, los puertos de `telephony/README.md` y `wss://` en Nginx. Se declara en `stuvvion-infra`; aquí no se ha tocado.
-- **Capacidad:** cuántas llamadas aguanta un nodo se sabrá con una prueba de carga. Los topes por defecto son una protección, no una promesa.
+- **Capacidad en el servidor real:** en local, un núcleo aguantó 150 llamadas con teléfono SIP o 50 con navegador (`capacidad.md`). Los topes por defecto son una protección, no una promesa.
 - **Redes de los agentes:** en algunas, el audio del navegador necesitará un servidor TURN (`CX_TELEPHONY_ICE_SERVERS` hoy admite solo STUN, sin credenciales).
 - **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
 
