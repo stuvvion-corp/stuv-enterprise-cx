@@ -1,0 +1,21 @@
+# Compilación
+build/
+.gradle/
+.kotlin/
+node_modules/
+dist/
+*.tsbuildinfo
+# Editores y sistema
+.idea/
+.vscode/
+*.iml
+.DS_Store
+# Secretos: nunca en el repositorio
+.env
+.env.*
+!.env.example
+!.env.development
+*.pem
+*.key
+terraform.tfvars
+*.tfstate*
