@@ -23,7 +23,7 @@ enum class ProcessRole {
     WEB,
     /** Escucha a los nodos de voz y marca. */
     VOICE,
-    /** Eventos, flujos, plazos, envíos y cobros. */
+    /** Eventos, flujos, plazos, envíos, cobros, tableros y transcripción. */
     JOBS,
     /** Lee archivos y buzones, y recibe por SFTP. */
     INGESTION;

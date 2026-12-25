@@ -57,7 +57,7 @@ abstract class HttpSteps {
 }
 
 /** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo las de telefonía, omnicanal e ingesta cambian sus tareas periódicas. */
-@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=1h", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0"])
+@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=1h", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0", "cx.intelligence.enabled=false"])
 abstract class HttpIT : HttpSteps() {
     @Autowired lateinit var context: ApplicationContext
 

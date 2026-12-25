@@ -5,7 +5,7 @@
 2. **Dos repositorios.** Backend Kotlin + Spring Boot (WebFlux) y cliente Kotlin Multiplatform. KMP sustituye al React de la especificación por decisión del propietario.
 3. **Identidad en Management.** CX no guarda contraseñas. Guarda pertenencia, roles y permisos propios y los lee en cada petición: suspender surte efecto de inmediato.
 4. **Tenant = organización de Management.** Sale siempre del token. Aislamiento por RLS con `FORCE`, rol de aplicación sin propiedad de tablas y claves foráneas que incluyen `tenant_id`.
-5. **Aislamiento Pool** por defecto. Un espacio puede tener su propia base (Bridge) o su propia instalación (Silo) con el mismo programa: decisiones 41 a 45 y `escala.md`.
+5. **Aislamiento Pool** por defecto. Un espacio puede tener su propia base (Bridge) o su propia instalación (Silo) con el mismo programa: decisiones 48 a 52 y `escala.md`.
 6. **Historia inmutable.** Auditoría y versiones de configuración no se actualizan ni borran.
 7. **Eventos.** Outbox e inbox en PostgreSQL (contexto `events`). El evento se guarda en la misma transacción que el cambio y se entrega **al menos una vez**; la bandeja de entrada evita aplicarlo dos veces. Tras 8 intentos queda como fallido hasta que una persona lo reintente. Broker cuando el volumen lo pida.
 8. **Frontera por institución.** Cada cliente, lead, campaña, oportunidad y venta es propio del espacio o de una institución. Los de una institución solo los ven las personas autorizadas en ella (o con `institutions.all`), y los duplicados nunca se buscan entre instituciones: una misma persona atendida para dos bancos tiene dos fichas. La auditoría sí es de todo el espacio.
@@ -42,11 +42,18 @@
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
 39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
-41. **Un programa, varios papeles.** `CX_ROLES` reparte el mismo desplegable en procesos de atención, voz, segundo plano y archivos. Aísla los fallos y la CPU sin partir el código ni añadir llamadas de red entre módulos. Los trabajos ya se reservaban en PostgreSQL, así que repetir un papel no duplica nada.
-42. **La base de cada espacio se decide en un solo sitio.** Toda transacción pasa por `inTenant`, que la dirige a la base de su espacio; los módulos no lo saben. Las bases dedicadas se declaran en la configuración del servidor, no en la aplicación: crearlas y pagarlas es una decisión de quien opera. RLS rige también en ellas.
-43. **Fallar sin confundir.** Si la base de un espacio no responde, solo ese espacio recibe un 503. Nunca se le atiende desde la compartida, porque partiría sus datos en dos.
-44. **Mudar con el espacio cerrado.** Se cierra, se copia en una transacción, se comprueba y se cambia. Son minutos sin servicio para ese espacio. Replicar en caliente los evitaría, pero exige mucho más que operar, y con lo que hay hoy no se justifica.
-45. **Instalación propia en un servidor, con Docker Compose.** Las mismas imágenes, un guion y copias cifradas. Kubernetes no aporta nada en un solo servidor y obligaría al cliente a saber operarlo.
+41. **Inteligencia lee, no escribe.** Es el único módulo que consulta las tablas de los demás, dentro de RLS y sin modificarlas. Lo hace en segundo plano y guarda sumas por día e institución (`metric_day`), que se pueden rehacer. Los tableros solo leen esas sumas.
+42. **Nada cruza instituciones.** Las sumas, los hallazgos y el modelo de leads de una institución salen solo de sus datos: lo aprendido con los clientes de un banco no se usa para otro.
+43. **Recomendar no es decidir.** Un hallazgo dice qué vio, con qué método y con qué datos; una persona lo acepta o lo descarta, y eso no cambia después. Aceptarlo no modifica campañas, plazos, contratos ni estados.
+44. **Migraciones en paralelo.** Cada rama usa su rango de números y Flyway acepta que lleguen desordenadas (`out-of-order`). Una migración no puede suponer que otra rama ya se aplicó.
+45. **La IA propone texto y nada más.** El modelo no recibe herramientas ni acceso a datos: lee una conversación con los datos personales ocultos y devuelve un borrador, un resumen o respuestas a preguntas. Está apagada hasta que el servidor tiene clave y el espacio la acepta. Cada consulta queda registrada.
+46. **La nota de calidad la pone una persona.** Las reglas revisan todas las atenciones y proponen; la IA solo contesta preguntas que una regla no puede medir, y solo cuando alguien lo pide. Nadie confirma las suyas.
+47. **Grabación en dos canales.** Cliente a la izquierda y quien atiende a la derecha. Ocupa el doble, pero se sabe con certeza quién dijo cada cosa. La transcripción vive lo mismo que su grabación.
+48. **Un programa, varios papeles.** `CX_ROLES` reparte el mismo desplegable en procesos de atención, voz, segundo plano y archivos. Aísla los fallos y la CPU sin partir el código ni añadir llamadas de red entre módulos. Los trabajos ya se reservaban en PostgreSQL, así que repetir un papel no duplica nada.
+49. **La base de cada espacio se decide en un solo sitio.** Toda transacción pasa por `inTenant`, que la dirige a la base de su espacio; los módulos no lo saben. Las bases dedicadas se declaran en la configuración del servidor, no en la aplicación: crearlas y pagarlas es una decisión de quien opera. RLS rige también en ellas.
+50. **Fallar sin confundir.** Si la base de un espacio no responde, solo ese espacio recibe un 503. Nunca se le atiende desde la compartida, porque partiría sus datos en dos.
+51. **Mudar con el espacio cerrado.** Se cierra, se copia en una transacción, se comprueba y se cambia. Son minutos sin servicio para ese espacio. Replicar en caliente los evitaría, pero exige mucho más que operar, y con lo que hay hoy no se justifica.
+52. **Instalación propia en un servidor, con Docker Compose.** Las mismas imágenes, un guion y copias cifradas. Kubernetes no aporta nada en un solo servidor y obligaría al cliente a saber operarlo.
 
 ## Vista
 ```

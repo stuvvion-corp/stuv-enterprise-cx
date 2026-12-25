@@ -11,7 +11,7 @@ El mismo programa sirve para un servidor pequeño y para repartir el trabajo. To
 |---|---|---|
 | `web` | Aplicación, API, portal, páginas, chat web y avisos de proveedores. | Las que hagan falta |
 | `voice` | Escucha al nodo de voz, marca y responde a `/internal/telephony`. | Una; una segunda sirve de reserva |
-| `jobs` | Eventos, flujos, plazos, envíos y cobros. | Una o más |
+| `jobs` | Eventos, flujos, plazos, envíos, cobros, tableros y transcripción. | Una o más |
 | `ingestion` | Archivos, buzones y SFTP. Lo que más CPU y memoria usa a ratos. | Una o más |
 
 Los que no son `web` responden 404 a todo lo demás aunque el proxy se equivoque. PostgreSQL impide que dos réplicas hagan el mismo trabajo, así que no hay que elegir un líder.
