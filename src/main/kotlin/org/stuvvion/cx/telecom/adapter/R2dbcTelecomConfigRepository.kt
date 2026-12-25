@@ -4,6 +4,7 @@ import io.r2dbc.postgresql.codec.Json
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitRowsUpdated
@@ -40,6 +41,7 @@ import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.Transport
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 @Repository
 class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : TelecomConfigRepository {
@@ -59,24 +61,24 @@ class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val m
     override suspend fun trunks(tenantId: UUID): List<Configured<TrunkPlan>> = db.sql("SELECT * FROM telecom_trunk WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId).map { r ->
         val plan = TrunkPlan(
             r.uuid("carrier_id"), r.text("name"), r.text("host"), r.int("port"), Transport.valueOf(r.text("transport")), r.textOrNull("domain"), r.textOrNull("username"), r.bool("registers"),
-            r.texts("source_ips").toSet(), NumberFormat.valueOf(r.text("number_format")), r.textOrNull("prefix"), r.int("max_calls"), r.bool("active"),
+            r.texts("source_ips").toSet(), NumberFormat.valueOf(r.text("number_format")), r.textOrNull("prefix"), r.int("max_calls"), r.bool("active"), r.bool("secure_audio"),
         )
         Configured(r.uuid("id"), plan, r.long("version"))
     }.flow().toList()
 
     override suspend fun insertTrunk(tenantId: UUID, trunk: Configured<TrunkPlan>) = db.sql(
-        """INSERT INTO telecom_trunk (id, tenant_id, carrier_id, name, host, port, transport, domain, username, registers, source_ips, number_format, prefix, max_calls, active)
-           VALUES (:id, :tenant, :carrier, :name, :host, :port, :transport, :domain, :username, :registers, :ips, :format, :prefix, :max, :active)""",
+        """INSERT INTO telecom_trunk (id, tenant_id, carrier_id, name, host, port, transport, domain, username, registers, source_ips, number_format, prefix, max_calls, active, secure_audio)
+           VALUES (:id, :tenant, :carrier, :name, :host, :port, :transport, :domain, :username, :registers, :ips, :format, :prefix, :max, :active, :secure)""",
     ).bind("id", trunk.id).bind("tenant", tenantId).bind("carrier", trunk.plan.carrierId).bindTrunk(trunk.plan).await()
 
     override suspend fun updateTrunk(tenantId: UUID, trunk: Configured<TrunkPlan>): Boolean = db.sql(
         """UPDATE telecom_trunk SET name = :name, host = :host, port = :port, transport = :transport, domain = :domain, username = :username, registers = :registers, source_ips = :ips,
-           number_format = :format, prefix = :prefix, max_calls = :max, active = :active, $VERSIONED""",
+           number_format = :format, prefix = :prefix, max_calls = :max, active = :active, secure_audio = :secure, $VERSIONED""",
     ).bindTrunk(trunk.plan).bindVersion(tenantId, trunk)
 
     private fun DatabaseClient.GenericExecuteSpec.bindTrunk(p: TrunkPlan) = bind("name", p.name).bind("host", p.host).bind("port", p.port).bind("transport", p.transport.name).bindOrNull("domain", p.domain)
         .bindOrNull("username", p.username).bind("registers", p.registers).bind("ips", p.sourceIps.toTypedArray()).bind("format", p.numberFormat.name).bindOrNull("prefix", p.prefix)
-        .bind("max", p.maxCalls).bind("active", p.active)
+        .bind("max", p.maxCalls).bind("active", p.active).bind("secure", p.secureAudio)
 
     override suspend fun trunkSecrets(tenantId: UUID): Map<UUID, ByteArray> = db.sql("SELECT id, secret FROM telecom_trunk WHERE tenant_id = :tenant AND secret IS NOT NULL").bind("tenant", tenantId)
         .map { r -> r.uuid("id") to r.get("secret", ByteArray::class.java)!! }.flow().toList().toMap()
@@ -86,17 +88,17 @@ class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val m
 
     // ---- números ----
     override suspend fun numbers(tenantId: UUID): List<Configured<NumberPlan>> = db.sql("SELECT * FROM telecom_number WHERE tenant_id = :tenant ORDER BY active DESC, phone").bind("tenant", tenantId)
-        .map { r -> Configured(r.uuid("id"), NumberPlan(r.text("phone"), r.textOrNull("label"), r.uuid("trunk_id"), r.uuidOrNull("campaign_id"), r.bool("active"), r.uuidOrNull("menu_id"), r.uuidOrNull("schedule_id"), r.uuidOrNull("closed_audio_id")), r.long("version")) }.flow().toList()
+        .map { r -> Configured(r.uuid("id"), NumberPlan(r.text("phone"), r.textOrNull("label"), r.uuid("trunk_id"), r.uuidOrNull("campaign_id"), r.bool("active"), r.uuidOrNull("menu_id"), r.uuidOrNull("schedule_id"), r.uuidOrNull("closed_audio_id"), r.bool("voicemail")), r.long("version")) }.flow().toList()
 
     override suspend fun insertNumber(tenantId: UUID, number: Configured<NumberPlan>) =
-        db.sql("INSERT INTO telecom_number (id, tenant_id, phone, label, trunk_id, campaign_id, active, menu_id, schedule_id, closed_audio_id) VALUES (:id, :tenant, :phone, :label, :trunk, :campaign, :active, :menu, :schedule, :closed)")
+        db.sql("INSERT INTO telecom_number (id, tenant_id, phone, label, trunk_id, campaign_id, active, menu_id, schedule_id, closed_audio_id, voicemail) VALUES (:id, :tenant, :phone, :label, :trunk, :campaign, :active, :menu, :schedule, :closed, :voicemail)")
             .bind("id", number.id).bind("tenant", tenantId).bind("phone", number.plan.phone).bindNumber(number.plan).await()
 
     override suspend fun updateNumber(tenantId: UUID, number: Configured<NumberPlan>): Boolean =
-        db.sql("UPDATE telecom_number SET label = :label, trunk_id = :trunk, campaign_id = :campaign, active = :active, menu_id = :menu, schedule_id = :schedule, closed_audio_id = :closed, $VERSIONED").bindNumber(number.plan).bindVersion(tenantId, number)
+        db.sql("UPDATE telecom_number SET label = :label, trunk_id = :trunk, campaign_id = :campaign, active = :active, menu_id = :menu, schedule_id = :schedule, closed_audio_id = :closed, voicemail = :voicemail, $VERSIONED").bindNumber(number.plan).bindVersion(tenantId, number)
 
     private fun DatabaseClient.GenericExecuteSpec.bindNumber(p: NumberPlan) = bindOrNull("label", p.label).bind("trunk", p.trunkId).bindOrNull("campaign", p.campaignId).bind("active", p.active)
-        .bindOrNull("menu", p.menuId).bindOrNull("schedule", p.scheduleId).bindOrNull("closed", p.closedAudioId)
+        .bindOrNull("menu", p.menuId).bindOrNull("schedule", p.scheduleId).bindOrNull("closed", p.closedAudioId).bind("voicemail", p.voicemail)
 
     // ---- rutas ----
     override suspend fun routes(tenantId: UUID): List<Configured<RoutePlan>> = db.sql(

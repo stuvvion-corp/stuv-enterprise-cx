@@ -161,6 +161,10 @@ data class CampaignPlan(
     val strategy: DialStrategy = DialStrategy.PREVIEW, val priority: Int = 5, val maxAttempts: Int = 5, val retryMinutes: Int = 120,
     val days: Set<Int> = setOf(1, 2, 3, 4, 5), val opensAt: LocalTime = LocalTime.of(9, 0), val closesAt: LocalTime = LocalTime.of(18, 0), val startsOn: LocalDate? = null, val endsOn: LocalDate? = null,
     val linesPerAgent: Int = 1, val maxAbandonPercent: Int = 3, val recorded: Boolean = false, val goalTotal: Int? = null, val goalDaily: Int? = null,
+    /** Tope de llamadas por hora del marcador. */
+    val hourlyLimit: Int? = null,
+    /** Escuchar si contesta un contestador automático. */
+    val detectMachines: Boolean = false,
 ) {
     fun checked(): CampaignPlan {
         if (purpose == Purpose.DATA_SHARING) throw InvalidInputException("Una campaña es de publicidad, de ventas o de atención.")
@@ -169,6 +173,7 @@ data class CampaignPlan(
         checkRetry(retryMinutes)
         within(linesPerAgent, 1..5, "Las líneas por persona van de 1 a 5.")
         goalTotal?.let { within(it, 1..10_000_000, "La meta de la campaña debe ser mayor que cero.") }
+        hourlyLimit?.let { within(it, 1..100_000, "El tope por hora va de 1 a 100000 llamadas.") }
         goalDaily?.let { within(it, 1..1_000_000, "La meta diaria debe ser mayor que cero.") }
         if (goalTotal != null && goalDaily != null && goalDaily > goalTotal) throw InvalidInputException("La meta diaria no puede superar la de toda la campaña.")
         within(maxAbandonPercent, 1..20, "El abandono máximo va de 1 a 20 %.")

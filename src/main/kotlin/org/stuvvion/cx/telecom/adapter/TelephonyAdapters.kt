@@ -6,6 +6,8 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import java.time.Instant
+import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -13,8 +15,12 @@ import kotlinx.coroutines.flow.fold
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
+import org.springframework.core.io.FileSystemResource
+import org.springframework.core.io.Resource
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
+import org.springframework.http.CacheControl
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -31,13 +37,18 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.shared.adapter.ProviderHttp
+import org.stuvvion.cx.shared.adapter.bytes
 import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
 import org.stuvvion.cx.telecom.application.RecordingStore
+import org.stuvvion.cx.telecom.application.SpeechMaker
 import org.stuvvion.cx.telecom.application.SwitchEvents
 import org.stuvvion.cx.telecom.application.TelecomConfigService
+import org.stuvvion.cx.telecom.application.VoicemailService
 import org.stuvvion.cx.telecom.application.gatewayName
 import org.stuvvion.cx.telecom.domain.CarrierPlan
 import org.stuvvion.cx.telecom.domain.ConfigKind
@@ -46,6 +57,8 @@ import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.RoutePlan
 import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
+import org.stuvvion.cx.telecom.domain.Voicemail
+import tools.jackson.databind.json.JsonMapper
 
 /** Carpeta compartida con el nodo de voz. Vacía = no hay grabaciones que leer. */
 class DiskRecordingStore(directory: String) : RecordingStore {
@@ -97,6 +110,8 @@ data class SaveRouteRequest(val plan: RoutePlan, val version: Long = 0)
 data class SaveMenuRequest(val plan: MenuPlan, val version: Long = 0)
 data class SaveScheduleRequest(val plan: SchedulePlan, val version: Long = 0)
 data class TestCallRequest(val phone: String)
+data class SpeechRequest(val name: String, val text: String)
+data class AttendVoicemailRequest(val note: String? = null)
 
 /** Carriers, troncales, números y rutas. Para restaurar una versión anterior se guarda de nuevo su `plan`. */
 @RestController
@@ -123,6 +138,8 @@ class TelephonyConfigController(private val config: TelecomConfigService) {
     @PostMapping("/menus") @ResponseStatus(HttpStatus.CREATED) suspend fun createMenu(caller: Caller, @RequestBody b: SaveMenuRequest) = config.saveMenu(caller, null, b.plan, 0)
     @PutMapping("/menus/{id}") suspend fun updateMenu(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveMenuRequest) = config.saveMenu(caller, id, b.plan, b.version)
 
+    @GetMapping("/menus/report") suspend fun menuReport(caller: Caller, @RequestParam(defaultValue = "30") days: Int) = config.menuReport(caller, days)
+
     @GetMapping("/schedules") suspend fun schedules(caller: Caller) = config.schedules(caller)
     @PostMapping("/schedules") @ResponseStatus(HttpStatus.CREATED) suspend fun createSchedule(caller: Caller, @RequestBody b: SaveScheduleRequest) = config.saveSchedule(caller, null, b.plan, 0)
     @PutMapping("/schedules/{id}") suspend fun updateSchedule(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveScheduleRequest) = config.saveSchedule(caller, id, b.plan, b.version)
@@ -131,6 +148,8 @@ class TelephonyConfigController(private val config: TelecomConfigService) {
     /** El cuerpo es el WAV tal cual. */
     @PostMapping("/audios", consumes = [MediaType.APPLICATION_OCTET_STREAM_VALUE]) @ResponseStatus(HttpStatus.CREATED)
     suspend fun addAudio(caller: Caller, @RequestParam name: String, @RequestBody content: Flow<DataBuffer>) = config.addAudio(caller, name, content.bytes(MAX_AUDIO))
+    /** El audio lo dice una voz sintética. */
+    @PostMapping("/audios/speech") @ResponseStatus(HttpStatus.CREATED) suspend fun speak(caller: Caller, @RequestBody b: SpeechRequest) = config.speak(caller, b.name, b.text)
     @GetMapping("/audios/{id}/content", produces = ["audio/wav"]) suspend fun audio(caller: Caller, @PathVariable id: UUID): ByteArray = config.audio(caller, id)
 
     /** Se corta en cuanto pasa del límite, sin leer el resto. */
@@ -147,6 +166,41 @@ class TelephonyConfigController(private val config: TelecomConfigService) {
     suspend fun attempts(caller: Caller, @RequestParam trunkId: UUID?, @RequestParam(defaultValue = "false") failures: Boolean, @RequestParam(defaultValue = "50") limit: Int) = config.attempts(caller, trunkId, failures, limit)
 
     private companion object { const val MAX_AUDIO = 18_000_000 }
+}
+
+/** Mensajes del buzón de voz. */
+@RestController
+@RequestMapping("/api/v1/telephony/voicemails")
+class VoicemailController(private val voicemails: VoicemailService) {
+    @GetMapping suspend fun all(caller: Caller, @RequestParam(defaultValue = "false") pending: Boolean, @RequestParam(defaultValue = "50") limit: Int) = voicemails.all(caller, pending, limit).map(::VoicemailView)
+    @GetMapping("/{id}/content", produces = ["audio/wav"]) suspend fun listen(caller: Caller, @PathVariable id: UUID): ResponseEntity<Resource> =
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(FileSystemResource(voicemails.listen(caller, id)))
+    @PostMapping("/{id}/attention") suspend fun attend(caller: Caller, @PathVariable id: UUID, @RequestBody b: AttendVoicemailRequest) = VoicemailView(voicemails.attend(caller, id, b.note))
+}
+
+/** [available] = el audio se puede oír todavía. */
+data class VoicemailView(
+    val id: UUID, val institutionId: UUID?, val phone: String, val ownNumber: String, val createdAt: Instant, val seconds: Int?, val available: Boolean, val attendedAt: Instant?, val attendedBy: String?, val note: String?,
+) {
+    constructor(v: Voicemail) : this(v.id, v.institutionId, v.phone, v.ownNumber, v.createdAt, v.seconds, !v.deleted, v.attendedAt, v.attendedBy, v.note)
+}
+
+/** Voz sintética de Google Cloud. La clave es del servidor, no de un espacio. */
+class GoogleSpeech(private val http: ProviderHttp, private val mapper: JsonMapper, private val url: String, private val key: String, private val voice: String) : SpeechMaker {
+    override val ready = key.isNotBlank()
+
+    override suspend fun speak(text: String): ByteArray {
+        val body = mapOf(
+            "input" to mapOf("text" to text), "voice" to mapOf("languageCode" to voice.split('-').take(2).joinToString("-"), "name" to voice),
+            "audioConfig" to mapOf("audioEncoding" to "LINEAR16", "sampleRateHertz" to 16_000),
+        )
+        val reply = try { http.send(HttpMethod.POST, "$url/v1/text:synthesize", null, MediaType.APPLICATION_JSON, mapper.writeValueAsBytes(body), 30, mapOf("X-Goog-Api-Key" to key)) }
+        catch (e: CancellationException) { throw e } catch (e: Exception) { throw unavailable() }
+        if (!reply.ok) throw if (reply.passing) unavailable() else ConflictException("El servicio de voz rechazó la petición. Revisa su clave y la voz elegida.")
+        return runCatching { Base64.getDecoder().decode(mapper.readTree(reply.body)["audioContent"].stringValue()) }.getOrElse { throw unavailable() }
+    }
+
+    private fun unavailable() = ConflictException("El servicio de voz no responde. Prueba en unos minutos.")
 }
 
 /** El teléfono de quien llama. */

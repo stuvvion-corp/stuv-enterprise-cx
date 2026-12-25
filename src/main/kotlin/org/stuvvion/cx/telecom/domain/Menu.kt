@@ -10,8 +10,8 @@ import java.util.UUID
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.requiredText
 
-/** CAMPAIGN: a la cola de esa campaña. MENU: a otro menú. MESSAGE: oye un audio y se cuelga. */
-enum class StepKind { CAMPAIGN, MENU, MESSAGE, HANGUP }
+/** CAMPAIGN: a la cola de esa campaña. MENU: a otro menú. MESSAGE: oye un audio y se cuelga. VOICEMAIL: oye un audio y deja un mensaje. */
+enum class StepKind { CAMPAIGN, MENU, MESSAGE, HANGUP, VOICEMAIL }
 
 /** Qué se hace con quien llama. [id] = la campaña, el menú o el audio; HANGUP no lleva. */
 data class Step(val kind: StepKind, val id: UUID? = null) {

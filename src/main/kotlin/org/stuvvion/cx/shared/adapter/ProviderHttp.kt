@@ -20,8 +20,9 @@ class ProviderReply(val status: Int, val type: String?, val body: ByteArray) {
 class ProviderHttp(builder: WebClient.Builder) {
     private val web = builder.clone().codecs { it.defaultCodecs().maxInMemorySize(FileType.MAX_BYTES + 1024) }.build()
 
-    suspend fun send(method: HttpMethod, url: String, authorization: String, type: MediaType? = null, body: Any? = null, seconds: Long = 15, headers: Map<String, String> = emptyMap()): ProviderReply {
-        val request = web.method(method).uri(URI(url)).header("Authorization", authorization)
+    suspend fun send(method: HttpMethod, url: String, authorization: String?, type: MediaType? = null, body: Any? = null, seconds: Long = 15, headers: Map<String, String> = emptyMap()): ProviderReply {
+        val request = web.method(method).uri(URI(url))
+        authorization?.let { request.header("Authorization", it) }
         headers.forEach { (name, value) -> request.header(name, value) }
         if (type != null) request.contentType(type)
         if (body != null) request.bodyValue(body)

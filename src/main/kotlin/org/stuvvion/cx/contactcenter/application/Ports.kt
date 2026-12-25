@@ -85,8 +85,16 @@ interface DeskRepository {
     /** Bloquea a quienes dejaron de responder o no aceptaron a tiempo lo que se les ofreció. */
     suspend fun lockAbsent(tenantId: UUID, now: Instant): List<Agent>
 
+    /** Quién la está ayudando, o con quién habla. */
+    suspend fun helperOf(tenantId: UUID, memberId: UUID): UUID?
+    /** Las personas conectadas ahora, por nombre. */
+    suspend fun colleagues(tenantId: UUID, seenAfter: Instant): List<Colleague>
+
     /** Lo que la persona tiene entre manos, bloqueado. */
     suspend fun lockWorkOf(tenantId: UUID, memberId: UUID): Interaction?
+    /** Lo mismo, solo para mostrarlo. */
+    suspend fun workOf(tenantId: UUID, memberId: UUID): InteractionView?
+    suspend fun nameOf(tenantId: UUID, memberId: UUID): String
     suspend fun lock(tenantId: UUID, interactionId: UUID): Interaction?
     suspend fun find(tenantId: UUID, interactionId: UUID): InteractionView?
     suspend fun insert(tenantId: UUID, interaction: Interaction)
@@ -98,6 +106,8 @@ interface DeskRepository {
     suspend fun lockDialer(tenantId: UUID): Boolean
     /** Las que el sistema está marcando en una campaña. */
     suspend fun dialing(tenantId: UUID, campaignId: UUID): Int
+    /** Las que se marcaron por la central, a mano o solas. */
+    suspend fun dialedSince(tenantId: UUID, campaignId: UUID, since: Instant): Int
     suspend fun dialStats(tenantId: UUID, campaignId: UUID, since: Instant): DialStats
     /** Disponibles de la cola, de quien lleva más tiempo esperando a quien menos. */
     suspend fun available(tenantId: UUID, queueId: UUID, seenAfter: Instant): List<UUID>
@@ -113,6 +123,8 @@ interface DeskRepository {
     suspend fun promises(tenantId: UUID, memberId: UUID, limit: Int): List<ContactView>
     suspend fun day(tenantId: UUID, memberId: UUID, since: Instant): AgentDay
 }
+
+data class Colleague(val memberId: UUID, val name: String, val state: AgentState)
 
 /** Tiempos en segundos; null = todavía no hay nada que promediar. */
 data class AgentDay(val closed: Long, val successes: Long, val averageTalk: Long?, val averageWrapUp: Long?)

@@ -35,6 +35,7 @@ import org.stuvvion.cx.contactcenter.domain.InteractionStatus
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.QueuePlan
 import org.stuvvion.cx.shared.domain.Caller
+import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.api.MonitorMode
 
 data class SaveQueueRequest(val plan: QueuePlan, val version: Long)
@@ -59,7 +60,9 @@ data class CloseRequest(
 data class HoldRequest(val held: Boolean)
 data class DigitsRequest(val digits: String)
 data class PauseRecordingRequest(val paused: Boolean)
-data class TransferRequest(val campaignId: UUID)
+/** A la cola de una campaña o a una persona, una de las dos. */
+data class TransferRequest(val campaignId: UUID? = null, val memberId: UUID? = null)
+data class ConsultRequest(val memberId: UUID)
 data class MonitorRequest(val mode: MonitorMode)
 data class QueueRequest(val queueId: UUID)
 data class ReviewRequest(val score: Int, val comment: String)
@@ -126,7 +129,18 @@ class DeskController(private val desk: DeskService) {
     @PutMapping("/calls/{id}/hold") suspend fun hold(caller: Caller, @PathVariable id: UUID, @RequestBody b: HoldRequest) = desk.hold(caller, id, b.held)
     @PostMapping("/calls/{id}/digits") suspend fun digits(caller: Caller, @PathVariable id: UUID, @RequestBody b: DigitsRequest) = desk.digits(caller, id, b.digits)
     @PutMapping("/calls/{id}/recording") suspend fun pauseRecording(caller: Caller, @PathVariable id: UUID, @RequestBody b: PauseRecordingRequest) = desk.pauseRecording(caller, id, b.paused)
-    @PostMapping("/calls/{id}/transfer") suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferRequest) = desk.transfer(caller, id, b.campaignId)
+    @PostMapping("/calls/{id}/transfer") suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferRequest) = when {
+        (b.campaignId == null) == (b.memberId == null) -> throw InvalidInputException("Elige una campaña o una persona.")
+        b.campaignId != null -> desk.transfer(caller, id, b.campaignId)
+        else -> desk.transferTo(caller, id, b.memberId!!)
+    }
+    /** Con quién se puede hablar. */
+    @GetMapping("/colleagues") suspend fun colleagues(caller: Caller) = desk.colleagues(caller)
+    /** Sin cliente: una llamada entre compañeros. */
+    @PostMapping("/colleague") suspend fun call(caller: Caller, @RequestBody b: ConsultRequest) = desk.consult(caller, null, b.memberId)
+    @DeleteMapping("/colleague") suspend fun dismiss(caller: Caller) = desk.dismiss(caller)
+    @PostMapping("/calls/{id}/consultation") suspend fun consult(caller: Caller, @PathVariable id: UUID, @RequestBody b: ConsultRequest) = desk.consult(caller, id, b.memberId)
+    @PostMapping("/calls/{id}/conference") suspend fun conference(caller: Caller, @PathVariable id: UUID) = desk.conference(caller, id)
     @PutMapping("/calls/{id}/customer") suspend fun identify(caller: Caller, @PathVariable id: UUID, @RequestBody b: IdentifyRequest) = desk.identify(caller, id, b.customerId)
     @PostMapping("/calls/{id}/close")
     suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseRequest) = desk.close(caller, id, Closing(b.dispositionId, b.answers, b.notes, b.callbackAt, b.callbackMine, b.pauseId, b.reason))

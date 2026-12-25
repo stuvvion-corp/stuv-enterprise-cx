@@ -15,6 +15,7 @@ import org.springframework.stereotype.Repository
 import org.stuvvion.cx.contactcenter.application.AgentDay
 import org.stuvvion.cx.contactcenter.application.AgentTotal
 import org.stuvvion.cx.contactcenter.application.CampaignTotal
+import org.stuvvion.cx.contactcenter.application.Colleague
 import org.stuvvion.cx.contactcenter.application.ContactView
 import org.stuvvion.cx.contactcenter.application.DeskRepository
 import org.stuvvion.cx.contactcenter.application.DispositionTotal
@@ -102,8 +103,8 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
         db.sql("SELECT member_id, skills FROM contact_agent WHERE tenant_id = :tenant").bind("tenant", tenantId).map { r -> r.uuid("member_id") to r.texts("skills").toSet() }.flow().toList().toMap()
 
     override suspend fun saveState(tenantId: UUID, agent: Agent, by: String) {
-        db.sql("UPDATE contact_agent SET state = :state, pause_id = :pause, since = :since WHERE tenant_id = :tenant AND member_id = :member")
-            .bind("state", agent.state.name).bindOrNull("pause", agent.pauseId).bind("since", agent.since.utc()).bind("tenant", tenantId).bind("member", agent.memberId).await()
+        db.sql("UPDATE contact_agent SET state = :state, pause_id = :pause, since = :since, partner_id = :partner WHERE tenant_id = :tenant AND member_id = :member")
+            .bind("state", agent.state.name).bindOrNull("pause", agent.pauseId).bindOrNull("partner", agent.partnerId).bind("since", agent.since.utc()).bind("tenant", tenantId).bind("member", agent.memberId).await()
         db.sql("INSERT INTO contact_agent_log (tenant_id, member_id, state, pause_id, changed_by, at) VALUES (:tenant, :member, :state, :pause, :by, :at)")
             .bind("tenant", tenantId).bind("member", agent.memberId).bind("state", agent.state.name).bindOrNull("pause", agent.pauseId).bind("by", by).bind("at", agent.since.utc()).await()
     }
@@ -121,11 +122,25 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
            ORDER BY a.member_id FOR UPDATE SKIP LOCKED""",
     ).bind("tenant", tenantId).bind("unseen", (now - ABSENT).utc()).bind("inbound", (now - ANSWER_INBOUND).utc()).bind("outbound", (now - REVIEW_OUTBOUND).utc()).map { r -> r.toAgent() }.flow().toList()
 
-    private fun Readable.toAgent() = Agent(uuid("member_id"), texts("skills").toSet(), AgentState.valueOf(text("state")), uuidOrNull("pause_id"), instant("since"), instant("seen_at"))
+    private fun Readable.toAgent() = Agent(uuid("member_id"), texts("skills").toSet(), AgentState.valueOf(text("state")), uuidOrNull("pause_id"), instant("since"), instant("seen_at"), uuidOrNull("partner_id"))
+
+    override suspend fun helperOf(tenantId: UUID, memberId: UUID): UUID? =
+        db.sql("SELECT member_id FROM contact_agent WHERE tenant_id = :tenant AND partner_id = :member").bind("tenant", tenantId).bind("member", memberId).map { r -> r.uuid("member_id") }.awaitSingleOrNull()
+
+    override suspend fun colleagues(tenantId: UUID, seenAfter: Instant): List<Colleague> = db.sql(
+        """SELECT a.member_id, m.display_name, a.state FROM contact_agent a JOIN member m ON m.tenant_id = a.tenant_id AND m.id = a.member_id
+           WHERE a.tenant_id = :tenant AND a.state <> 'OFFLINE' AND a.seen_at >= :seen ORDER BY lower(m.display_name), a.member_id""",
+    ).bind("tenant", tenantId).bind("seen", seenAfter.utc()).map { r -> Colleague(r.uuid("member_id"), r.text("display_name"), AgentState.valueOf(r.text("state"))) }.flow().toList()
 
     // ---- interacciones ----
     override suspend fun lockWorkOf(tenantId: UUID, memberId: UUID): Interaction? =
         db.sql("SELECT * FROM interaction WHERE tenant_id = :tenant AND agent_id = :member AND status IN $OPEN FOR UPDATE").bind("tenant", tenantId).bind("member", memberId).map { r -> r.toInteraction(mapper) }.awaitSingleOrNull()
+
+    override suspend fun workOf(tenantId: UUID, memberId: UUID): InteractionView? =
+        db.sql("$INTERACTION_VIEW WHERE t.tenant_id = :tenant AND t.agent_id = :member AND t.status IN $OPEN").bind("tenant", tenantId).bind("member", memberId).map { r -> r.toInteractionView(mapper) }.awaitSingleOrNull()
+
+    override suspend fun nameOf(tenantId: UUID, memberId: UUID): String =
+        db.sql("SELECT display_name FROM member WHERE tenant_id = :tenant AND id = :member").bind("tenant", tenantId).bind("member", memberId).map { r -> r.text("display_name") }.awaitOne()
 
     override suspend fun lock(tenantId: UUID, interactionId: UUID): Interaction? =
         db.sql("SELECT * FROM interaction WHERE tenant_id = :tenant AND id = :id FOR UPDATE").bind("tenant", tenantId).bind("id", interactionId).map { r -> r.toInteraction(mapper) }.awaitSingleOrNull()
@@ -162,6 +177,10 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
 
     override suspend fun dialing(tenantId: UUID, campaignId: UUID): Int =
         db.sql("SELECT count(*) AS n FROM interaction WHERE tenant_id = :tenant AND campaign_id = :campaign AND status = 'DIALING'").bind("tenant", tenantId).bind("campaign", campaignId).map { r -> r.long("n").toInt() }.awaitOne()
+
+    override suspend fun dialedSince(tenantId: UUID, campaignId: UUID, since: Instant): Int =
+        db.sql("SELECT count(*) AS n FROM interaction WHERE tenant_id = :tenant AND campaign_id = :campaign AND created_at >= :since AND node IS NOT NULL AND direction = 'OUTBOUND'")
+            .bind("tenant", tenantId).bind("campaign", campaignId).bind("since", since.utc()).map { r -> r.long("n").toInt() }.awaitOne()
 
     /** Las devoluciones de llamada las marca una persona: no cuentan. */
     override suspend fun dialStats(tenantId: UUID, campaignId: UUID, since: Instant): DialStats = db.sql(

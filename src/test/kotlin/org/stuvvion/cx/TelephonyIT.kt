@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.cx.support.FakeApi
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.FakeNode
 import org.stuvvion.cx.support.HttpIT
@@ -308,8 +309,6 @@ class TelephonyIT : HttpIT() {
     }
 
     // ---- menús y horarios ----
-    private fun wav(seconds: Int = 1): ByteArray = ByteBuffer.allocate(44 + 16_000 * seconds).order(ByteOrder.LITTLE_ENDIAN)
-        .put("RIFF".toByteArray()).putInt(36 + 16_000 * seconds).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16).put("data".toByteArray()).putInt(16_000 * seconds).array()
 
     private fun upload(who: Person, name: String, content: ByteArray = wav()): Pair<Int, JsonNode?> =
         http.post().uri { it.path("$phones/audios").queryParam("name", name).build() }.header("Authorization", "Bearer ${FakeManagement.token(who)}").contentType(MediaType.APPLICATION_OCTET_STREAM).bodyValue(content)
@@ -515,6 +514,207 @@ class TelephonyIT : HttpIT() {
         c.agent.until("WRAP_UP")
     }
 
+    // ---- con un compañero ----
+    private fun Person.help(): JsonNode = sync()["help"]
+    private fun Center.attending(): Triple<UUID, UUID, String> {
+        answersOn(inbound())
+        val line = connect()
+        val customer = arrive(own)
+        agent.available()
+        val id = agent.offered()
+        agent.post("$cc/desk/calls/$id/start").ok()
+        FakeNode.order("uuid_bridge $line $customer")
+        return Triple(line, customer, id)
+    }
+
+    @Test fun `a colleague is consulted, joins the call and keeps the customer`() {
+        val c = Center(agents = 2)
+        val (line, customer, id) = c.attending()
+        val (other, otherId) = c.people[1]
+        c.agent.post("$cc/desk/calls/$id/consultation", mapOf("memberId" to otherId)).ok(409) // sin teléfono
+        val helper = c.connect(1)
+        other.available()
+        assertTrue(c.agent.get("$cc/desk/colleagues").ok().single()["reachable"].booleanValue())
+        val desk = c.agent.post("$cc/desk/calls/$id/consultation", mapOf("memberId" to otherId)).ok()
+        assertEquals(otherId, desk["help"].text("colleagueId"))
+        assertTrue(desk["help"]["owner"].booleanValue() && desk["voice"]["held"].booleanValue())
+        FakeNode.order("sched_api +1 none uuid_bridge $line $helper")
+        assertEquals(id, other.help().text("interactionId"))
+        assertEquals("HELPING", other.sync().text("state"))
+        other.put("$cc/desk/state", mapOf("state" to "OFFLINE")).ok(409)
+        c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to false)).ok(409)
+
+        assertTrue(c.agent.post("$cc/desk/calls/$id/conference").ok()["voice"]["joined"].booleanValue())
+        FakeNode.order("sched_api +1 none uuid_transfer $helper 'three_way:$customer")
+        assertTrue(other.help()["joined"].booleanValue())
+        assertTrue(other.delete("$cc/desk/colleague").ok()["help"].isNull) // se va quien ayudaba
+        FakeNode.order("uuid_transfer $helper park: inline")
+        assertEquals("AVAILABLE", other.sync().text("state"))
+        assertEquals("ON_CALL", c.agent.sync().text("state"))
+
+        // Otra consulta, y esta vez se queda con el cliente.
+        c.agent.post("$cc/desk/calls/$id/consultation", mapOf("memberId" to otherId)).ok()
+        assertEquals("WRAP_UP", c.agent.post("$cc/desk/calls/$id/transfer", mapOf("memberId" to otherId)).ok().text("state"))
+        FakeNode.order("uuid_bridge $helper $customer")
+        val passed = other.sync()
+        assertEquals("ON_CALL", passed.text("state"))
+        assertNotEquals(id, passed["work"]["interaction"].text("id"))
+        hangup(customer)
+        assertEquals("TALKED", other.until("WRAP_UP")["voice"].text("outcome"))
+        assertTrue(actions(c.admin).containsAll(listOf("interaction.consulted", "interaction.conference", "interaction.transferred")))
+    }
+
+    @Test fun `a call is offered to one person and goes to the queue if the customer keeps waiting`() {
+        val c = Center(agents = 2)
+        val (_, customer, id) = c.attending()
+        val (other, otherId) = c.people[1]
+        val helper = c.connect(1)
+        other.available()
+        c.agent.post("$cc/desk/calls/$id/transfer", mapOf("memberId" to c.people[0].second)).ok(400)
+        c.agent.post("$cc/desk/calls/$id/transfer", emptyMap<String, Any>()).ok(400)
+        c.agent.post("$cc/desk/calls/$id/transfer", mapOf("memberId" to otherId)).ok()
+        val offered = other.sync()
+        assertEquals("RINGING", offered.text("state"))
+        other.post("$cc/desk/calls/${offered["work"]["interaction"].text("id")}/start").ok()
+        FakeNode.order("uuid_bridge $helper $customer")
+    }
+
+    @Test fun `when someone loses the phone the other goes on, and two people can call each other`() {
+        val c = Center(agents = 2)
+        val (line, customer, id) = c.attending()
+        val (other, otherId) = c.people[1]
+        val helper = c.connect(1)
+        other.available()
+        c.agent.post("$cc/desk/calls/$id/consultation", mapOf("memberId" to otherId)).ok()
+        FakeNode.orders.clear()
+        hangup(helper)
+        FakeNode.order("uuid_bridge $line $customer") // el cliente vuelve
+        eventually("el fin de la consulta") { true.takeIf { c.agent.help().isNull && other.sync().text("state") == "AVAILABLE" } }
+        c.agent.post("$cc/desk/calls/$id/end").ok()
+        hangup(customer)
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+
+        c.connect(1)
+        val desk = c.agent.post("$cc/desk/colleague", mapOf("memberId" to otherId)).ok()
+        assertEquals("HELPING", desk.text("state"))
+        assertTrue(desk["help"]["interactionId"].isNull)
+        c.agent.delete("$cc/desk/colleague").ok()
+        assertEquals("AVAILABLE", other.sync().text("state"))
+        c.agent.delete("$cc/desk/colleague").ok(409)
+    }
+
+    // ---- buzón, contestadores, avisos y cifrado ----
+    @Test fun `out of hours the caller leaves a message that someone listens to and attends`() {
+        val c = Center()
+        val greeting = audio(c, "Deja tu mensaje")
+        number(c, 1, "campaignId" to c.inbound(), "voicemail" to true).ok(400)
+        c.admin.post("$cc/campaigns/${c.admin.get("$cc/campaigns").ok()[0]["campaign"].text("id")}/status", mapOf("status" to "PAUSED", "version" to 2)).ok()
+        number(c, 1, "campaignId" to c.admin.get("$cc/campaigns").ok()[0]["campaign"].text("id"), "closedAudioId" to greeting, "voicemail" to true).ok()
+        val caller = arrive(c.own)
+        val file = FakeNode.order("$caller", "$greeting.wav", "^record:").substringAfter("record:/recordings/").substringBefore(' ')
+        Files.createDirectories(recordings.resolve(file).parent)
+        Files.write(recordings.resolve(file), byteArrayOf(4, 5))
+        assertTrue(c.admin.get("$phones/voicemails").ok().isEmpty)
+        FakeNode.event("RECORD_STOP", caller, "Record-File-Path" to "/recordings/$file", "variable_record_seconds" to "9")
+        val left = eventually("el mensaje") { c.admin.get("$phones/voicemails?pending=true").ok().toList().singleOrNull() }
+        assertEquals(listOf("+593991112222", "9"), listOf(left.text("phone"), left["seconds"].toString()))
+        ended(c, caller, "VOICEMAIL")
+        assertContains(c.admin.get("/api/v1/notices").ok().toString(), "buzón de voz")
+        val path = "$phones/voicemails/${left.text("id")}"
+        assertEquals(listOf<Byte>(4, 5), http.get().uri("$path/content").header("Authorization", "Bearer ${FakeManagement.token(c.admin)}").exchange().expectBody(ByteArray::class.java).returnResult().responseBody?.toList())
+        assertEquals("Devolver mañana", c.admin.post("$path/attention", mapOf("note" to "Devolver mañana")).ok().text("note"))
+        c.admin.post("$path/attention", mapOf("note" to null)).ok(409)
+        assertTrue(c.admin.get("$phones/voicemails?pending=true").ok().isEmpty)
+        c.agent.get("$phones/voicemails").ok(403)
+        Center().admin.post("$path/attention", mapOf("note" to null)).ok(404)
+    }
+
+    @Test fun `an answering machine is hung up if nobody attends, and only pointed out if someone does`() {
+        val c = Center()
+        c.outbound(3, "strategy" to "POWER", "linesPerAgent" to 2, "detectMachines" to true, "hourlyLimit" to 2)
+        c.connect()
+        c.agent.available()
+        c.agent.sync()
+        val (first, second) = dialed(c, 2)
+        answer(first)
+        FakeNode.order("avmd $first start")
+        c.agent.until("ON_CALL")
+        fun beep(channel: UUID) = FakeNode.event("CUSTOM", channel, "Event-Subclass" to "avmd::beep")
+        beep(first)
+        eventually("el aviso") { c.agent.sync()["voice"].takeIf { it["machine"].booleanValue() } }
+        assertTrue(FakeNode.orders.none { it.startsWith("uuid_kill $first") })
+        answer(second)
+        FakeNode.order("avmd $second start")
+        beep(second)
+        FakeNode.order("uuid_kill $second")
+        hangup(second)
+        hangup(first)
+        assertEquals("MACHINE", c.agent.until("WRAP_UP")["voice"].text("outcome"))
+        val id = c.agent.sync()["work"]["interaction"].text("id")
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+        Thread.sleep(1_000)
+        assertEquals(2, FakeNode.orders.count { "gateway/${c.first}." in it }) // el tope por hora
+        assertEquals(setOf("CLOSED", "CANCELLED"), c.admin.get("$cc/interactions").ok().toList().map { it["interaction"].text("status") }.toSet())
+    }
+
+    @Test fun `people are told when a trunk stops answering and when it is back`() {
+        val c = Center()
+        fun notices() = c.admin.get("/api/v1/notices").ok().toString()
+        FakeNode.gateways["${c.second}.1"] = false
+        eventually("el aviso") { true.takeIf { "«Respaldo» dejó de responder" in notices() } }
+        assertFalse("Sin salida" in notices())
+        FakeNode.gateways["${c.first}.1"] = false
+        eventually("el aviso") { true.takeIf { "Sin salida por ahora: Salida." in notices() } }
+        FakeNode.gateways["${c.first}.1"] = true
+        eventually("la vuelta") { true.takeIf { "«Principal» volvió a responder" in notices() } }
+    }
+
+    @Test fun `an encrypted trunk only takes and makes encrypted calls`() {
+        val c = Center()
+        fun plan(vararg extra: Pair<String, Any?>) = mapOf("plan" to mapOf("carrierId" to c.carrier, "name" to "Principal", "host" to "203.0.113.10") + extra, "version" to 1)
+        c.admin.put("$phones/trunks/${c.first}", plan("secureAudio" to true)).ok(400)
+        c.admin.put("$phones/trunks/${c.first}", plan("transport" to "TLS", "port" to 5061, "secureAudio" to true)).ok()
+        assertContains(nodeAsks("gateways").second, """value="203.0.113.10:5061;transport=tls"""")
+        c.answersOn(c.inbound())
+        FakeNode.order("uuid_kill ${arrive(c.own)} NORMAL_TEMPORARY_FAILURE")
+        val safe = UUID.randomUUID()
+        FakeNode.event(
+            "CHANNEL_PARK", safe, "variable_cx_role" to "customer", "Caller-Destination-Number" to c.own, "Caller-Caller-ID-Number" to "0991112222", "variable_sip_network_ip" to "203.0.113.10",
+            "variable_sip_via_protocol" to "tls", "variable_rtp_has_crypto" to "AES_CM_128_HMAC_SHA1_80",
+        )
+        FakeNode.order("$safe", "endless_playback")
+        c.admin.post("$phones/trunks/${c.first}/test", mapOf("phone" to "+593991234567")).ok(201)
+        assertContains(FakeNode.order("originate", "gateway/${c.first}.2"), "rtp_secure_media=mandatory")
+    }
+
+    @Test fun `the browser phone gets a TURN access that expires`() {
+        val c = Center()
+        eventually("el nodo conectado") { c.agent.get("$phones/phone").ok()["available"].booleanValue().takeIf { it } }
+        val turn = c.agent.post("$phones/phone/ticket").ok()["turn"]
+        assertEquals("turn:turn.example:3478?transport=udp", turn["urls"][0].stringValue())
+        val mac = javax.crypto.Mac.getInstance("HmacSHA1").apply { init(javax.crypto.spec.SecretKeySpec("secreto-turn".toByteArray(), "HmacSHA1")) }
+        assertEquals(Base64.getEncoder().encodeToString(mac.doFinal(turn.text("username").toByteArray())), turn.text("credential"))
+        assertFalse(c.people[0].second in turn.text("username"))
+    }
+
+    @Test fun `menu choices are counted and a menu can speak from a text`() {
+        val c = Center()
+        val spoken = c.admin.post("$phones/audios/speech", mapOf("name" to "Bienvenida", "text" to "Hola. Marque uno.")).ok(201)
+        assertEquals(1, spoken["seconds"].intValue())
+        val main = menu(c, "Principal", spoken.text("id"), "options" to mapOf("1" to to("VOICEMAIL", audio(c, "Mensaje"))))
+        number(c, 1, "menuId" to main).ok()
+        val (a, b, d) = List(3) { arrive(c.own).also { FakeNode.order("$it", "cx_step=1") } }
+        chose(a, 1, "1")
+        FakeNode.order("$a", "^record:")
+        chose(b, 1, null)
+        FakeNode.order("uuid_kill $b")
+        ended(c, a, "VOICEMAIL")
+        ended(c, b, "LEFT_MENU")
+        ended(c, d, "LEFT_MENU")
+        val report = c.admin.get("$phones/menus/report").ok().single()
+        assertEquals(listOf("Principal", "2", "1", "1", "1"), listOf(report.text("name"), report["entries"].toString(), report["keys"]["1"].toString(), report["none"].toString(), report["hungUp"].toString()))
+    }
+
     @Test fun `a trunk is tested on its own, without hiding the failure behind another`() {
         val c = Center()
         eventually("el nodo conectado") { c.agent.get("$phones/phone").ok()["available"].booleanValue().takeIf { it } }
@@ -527,7 +727,13 @@ class TelephonyIT : HttpIT() {
     companion object {
         private const val NODE_KEY = "clave-del-nodo"
         private val serial = AtomicInteger(2_100_000 + (System.nanoTime() % 500_000).toInt())
+        private val speech: FakeApi = FakeApi { call ->
+            if (call.headers["x-goog-api-key"] == "clave-de-voz" && "Hola. Marque uno." in call.body) FakeApi.Answer(200, """{"audioContent":"${Base64.getEncoder().encodeToString(wav())}"}""") else FakeApi.Answer(400, "{}")
+        }
         private val recordings = Files.createTempDirectory("grabaciones")
+
+        private fun wav(seconds: Int = 1): ByteArray = ByteBuffer.allocate(44 + 16_000 * seconds).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + 16_000 * seconds).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16).put("data".toByteArray()).putInt(16_000 * seconds).array()
 
         @JvmStatic @DynamicPropertySource
         fun telephony(registry: DynamicPropertyRegistry) {
@@ -537,6 +743,10 @@ class TelephonyIT : HttpIT() {
             registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
             registry.add("cx.telephony.recordings-dir") { recordings.toString() }
             registry.add("cx.telephony.dialer-interval") { "300ms" }
+            registry.add("cx.telephony.turn-urls") { "turn:turn.example:3478?transport=udp" }
+            registry.add("cx.telephony.turn-secret") { "secreto-turn" }
+            registry.add("cx.speech.google-url") { speech.url }
+            registry.add("cx.speech.google-key") { "clave-de-voz" }
         }
     }
 }
