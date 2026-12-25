@@ -19,6 +19,7 @@ enum class Permission(val code: String, val description: String) {
     SECURITY_READ("security.read", "Ver las reglas de acceso y el inicio de sesión de la empresa"),
     SECURITY_MANAGE("security.manage", "Configurar las reglas de acceso y el inicio de sesión de la empresa"),
     INCIDENTS_MANAGE("incidents.manage", "Atender alertas y gestionar incidentes de seguridad"),
+    PRIVACY_MANAGE("privacy.manage", "Atender lo que las personas piden sobre sus datos: entregarlos, corregirlos o eliminarlos"),
     LOCKS_READ("locks.read", "Ver quién tiene bloqueado qué y su historial"),
     LOCKS_MANAGE("locks.manage", "Liberar a la fuerza bloqueos de otras personas"),
     INSTITUTIONS_ALL("institutions.all", "Ver los datos comerciales de todas las instituciones"),
@@ -75,7 +76,7 @@ enum class Permission(val code: String, val description: String) {
     companion object {
         private val PRIVILEGED by lazy {
             setOf(
-                MEMBERS_MANAGE, ROLES_MANAGE, CONFIGURATION_MANAGE, CONFIGURATION_APPROVE, SECURITY_MANAGE, AUDIT_READ, CUSTOMERS_SENSITIVE, TELEPHONY_MANAGE, CALLS_MONITOR, RECORDINGS_LISTEN,
+                MEMBERS_MANAGE, ROLES_MANAGE, CONFIGURATION_MANAGE, CONFIGURATION_APPROVE, SECURITY_MANAGE, PRIVACY_MANAGE, AUDIT_READ, CUSTOMERS_SENSITIVE, TELEPHONY_MANAGE, CALLS_MONITOR, RECORDINGS_LISTEN,
                 CHANNELS_MANAGE, INGESTION_OPERATE, INGESTION_APPROVE, INGESTION_CHANNELS, BANK_UPLOAD, BANK_CORRECT, BANK_USERS, BACKOFFICE_RECONCILE, REVENUE_APPROVE, WORKFLOWS_PUBLISH,
             )
         }

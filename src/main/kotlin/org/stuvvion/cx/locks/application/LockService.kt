@@ -82,7 +82,7 @@ class LockService(
         locks.arrange(caller.tenantId, listOf(lock.resource))
         if (!guard.end(caller.tenantId, lock, LockStatus.FORCED, actor.displayName, why)) throw ConflictException("El bloqueo ya terminó.")
         record(caller, actor, "lock.forced", lock, why)
-        alerts.raise(caller.tenantId, "lock.forced", lock.resource.id, AlertSeverity.INFO, "Se quitó un bloqueo a la fuerza", "${actor.displayName} liberó «${lock.label}», que tenía ${lock.requester}: $why")
+        alerts.raise(caller.tenantId, "lock.forced", lock.resource.id, AlertSeverity.INFO, "Se quitó un bloqueo a la fuerza", "${actor.displayName} quitó a ${lock.requester} un bloqueo de tipo «${lock.resource.type}»: $why")
         find(caller, id)
     }
 

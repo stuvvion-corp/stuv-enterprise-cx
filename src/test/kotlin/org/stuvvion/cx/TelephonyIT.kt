@@ -223,6 +223,14 @@ class TelephonyIT : HttpIT() {
         val attempt = c.attempts().single()
         assertEquals("Principal", attempt.text("trunkName"))
         assertFalse(attempt["attempt"]["answeredAt"].isNull)
+
+        // Al eliminar a la persona se borra también su voz del disco.
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+        val person = c.admin.get("$cc/interactions/$id").ok()["view"]["interaction"]
+        assertTrue(Files.exists(recordings.resolve(file)))
+        forget(c.admin, person.text("customerId"), person.text("phone").removePrefix("+593"))
+        assertFalse(Files.exists(recordings.resolve(file)))
+        assertFalse(c.admin.get("$cc/interactions/$id").ok()["recordings"].single()["available"].booleanValue())
     }
 
     private fun recording(c: Center, id: String, channel: UUID, file: String) {

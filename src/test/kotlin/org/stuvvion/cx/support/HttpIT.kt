@@ -1,7 +1,10 @@
 package org.stuvvion.cx.support
 
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
@@ -67,6 +70,21 @@ abstract class HttpIT : HttpSteps() {
 
     /** Espacio creado, con su propietaria como primera administradora. */
     protected fun workspace(): Person = owner().also { it.post("/api/v1/tenant").ok(201) }
+
+    protected fun privacyRequest(admin: Person, kind: String, id: String, type: String = "CUSTOMER") =
+        admin.post("/api/v1/privacy-requests", mapOf("kind" to kind, "subjectType" to type, "subjectId" to id, "requester" to "La persona titular", "replyTo" to "titular@ejemplo.ec", "receivedOn" to "${LocalDate.now(ZoneId.of("America/Guayaquil"))}")).ok(201)["request"].text("id")
+
+    /** Atiende una solicitud de eliminación de principio a fin y comprueba que no queda ninguno de [needles] en ninguna tabla del espacio. */
+    protected fun forget(admin: Person, id: String, vararg needles: String, type: String = "CUSTOMER") {
+        for (needle in needles) assertTrue(TestDatabase.findText(admin.organization, listOf(needle)).isNotEmpty(), "«$needle» no estaba: la prueba no probaría nada")
+        val path = "/api/v1/privacy-requests/${privacyRequest(admin, "ERASURE", id, type)}"
+        admin.post("$path/verification", mapOf("proof" to "Mostró su cédula", "version" to 1)).ok()
+        admin.post("$path/approval", mapOf("version" to 2)).ok()
+        // Los avisos internos se entregan en segundo plano: mientras haya alguno por entregar, se rechaza.
+        val done = eventually("la eliminación") { admin.post("$path/fulfilment", mapOf("text" to "Se eliminaron tus datos", "version" to 3)).takeIf { it.status != 409 || "avisos internos" !in it.body.text("message") } }.ok()
+        assertEquals("DONE", done["request"].text("status"))
+        assertEquals(emptyMap(), TestDatabase.findText(admin.organization, needles.toList()))
+    }
 
     companion object {
         val JSON: JsonMapper = HttpSteps.JSON

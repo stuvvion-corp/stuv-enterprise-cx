@@ -7,9 +7,12 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.UUID
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.fold
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
@@ -31,6 +34,8 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.api.FileStore
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.application.PhoneService
@@ -48,7 +53,8 @@ import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 
 /** Carpeta compartida con el nodo de voz. Vacía = no hay grabaciones que leer. */
-class DiskRecordingStore(directory: String) : RecordingStore {
+class DiskRecordingStore(directory: String) : RecordingStore, FileEraser {
+    override val fileStore = FileStore.RECORDING
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     override val ready = base != null
     /** Primero con otro nombre: el nodo nunca lee un archivo a medias. */
@@ -62,6 +68,8 @@ class DiskRecordingStore(directory: String) : RecordingStore {
     }
     override fun find(file: String): Path? = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
     override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
+    override suspend fun eraseFile(file: String) = ready && withContext(Dispatchers.IO) { try { delete(file); true } catch (e: IOException) { log.error("recording not erased: {}", e.javaClass.name); false } }
+    private val log = LoggerFactory.getLogger(javaClass)
 }
 
 /** Mantiene la conexión con la central y las tareas periódicas. */

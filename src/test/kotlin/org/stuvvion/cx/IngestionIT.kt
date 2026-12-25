@@ -138,6 +138,12 @@ class IngestionIT : HttpIT() {
         viewer.download("$base/batches/$id/file", 403)
         assertFalse("0102030400" in viewer.download("$base/batches/$id/report"))
         viewer.post("$base/batches/$id/discard", mapOf("reason" to "x")).ok(403)
+
+        // Quien pide que lo eliminen desaparece también de los registros del lote; el resto del archivo sigue igual.
+        val luis = s.admin.get("/api/v1/customers?search=Luis").ok().toList().firstOrNull()?.text("id") ?: s.admin.get("/api/v1/customers?search=1710034065").ok().toList().single().text("id")
+        forget(s.admin, luis, "Luis", "0102030401", "1710034065", "991234568")
+        assertEquals("Ana Paz", s.rows(id)[0].cell("nombre").text("value"))
+        assertTrue(s.rows(id).first { it["number"].intValue() == 3 }.cell("nombre")["value"].isNull)
     }
 
     @Test fun `each bank sees only its own files`() {

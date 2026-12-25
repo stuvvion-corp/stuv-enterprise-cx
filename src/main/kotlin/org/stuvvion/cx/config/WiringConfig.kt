@@ -142,6 +142,10 @@ import org.stuvvion.cx.operations.application.WorkQueueRepository
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.application.PrivacyRepository
+import org.stuvvion.cx.privacy.application.PrivacyService
+import org.stuvvion.cx.privacy.application.PrivacySweeper
 import org.stuvvion.cx.revenue.application.BillingRepository
 import org.stuvvion.cx.revenue.application.BillingService
 import org.stuvvion.cx.revenue.application.ContractRepository
@@ -230,6 +234,13 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun lockGuard(repository: LockRepository, alerts: Alerts, tx: TenantTransaction, clock: Clock) = LockGuard(repository, alerts, tx, clock)
     /** Lo que se puede bloquear es cada servicio que implementa [LockTarget]. */
     @Bean fun lockService(guard: LockGuard, repository: LockRepository, targets: List<LockTarget>, access: AccessService, alerts: Alerts, audit: AuditRecorder, clock: Clock) = LockService(guard, repository, targets, access, alerts, audit, clock)
+
+    // ---- protección de datos ----
+    /** Cada almacén de archivos en disco implementa [FileEraser]. */
+    @Bean fun privacySweeper(repository: PrivacyRepository, erasers: List<FileEraser>, settings: R2dbcSettingRepository, locks: LockGuard, tx: TenantTransaction) = PrivacySweeper(repository, erasers, settings, locks, tx)
+    @Bean fun privacyService(
+        repository: PrivacyRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, locks: LockGuard, sweeper: PrivacySweeper, access: AccessService, audit: AuditRecorder, clock: Clock,
+    ) = PrivacyService(repository, customers, institutions, access, settings, locks, sweeper, access, audit, clock)
 
     // ---- eventos ----
     @Bean fun eventPublisher(repository: EventRepository, clock: Clock) = OutboxPublisher(repository, clock)
@@ -338,7 +349,7 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
-    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String): RecordingStore = DiskRecordingStore(directory)
+    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String) = DiskRecordingStore(directory)
     @Bean fun voiceSwitch(
         @Value("\${cx.telephony.nodes}") nodes: String, @Value("\${cx.telephony.esl-password}") password: String, @Value("\${cx.telephony.node-recordings-dir}") recordings: String,
         @Value("\${cx.telephony.music}") music: String, clock: Clock,
@@ -366,7 +377,7 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     /** Un proveedor nuevo es otro adaptador en esta lista. */
     @Bean fun channelAdapters(mapper: JsonMapper, clock: Clock, @Value("\${cx.omnichannel.simulator}") simulator: Boolean) =
         ChannelAdapters(listOfNotNull(WebChatAdapter(), LinkVideoAdapter(), if (simulator) SimulatedAdapter(mapper, clock) else null))
-    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String): AttachmentStore = DiskAttachmentStore(directory)
+    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String) = DiskAttachmentStore(directory)
     @Bean fun channelJournal(audit: AuditRecorder) = ChannelJournal(audit)
     @Bean fun channelConfigService(
         channels: ChannelRepository, adapters: ChannelAdapters, desk: ContactDesk, institutions: OrganizationService, box: SecretBox, access: AccessService, journal: ChannelJournal, clock: Clock,

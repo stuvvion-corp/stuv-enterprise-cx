@@ -51,3 +51,8 @@ GRANT EXECUTE ON FUNCTION sso_tenant(text) TO stuvcx_app;
 GRANT USAGE ON SEQUENCE lock_fence TO stuvcx_app;
 GRANT UPDATE ON resource_lock, security_alert, security_incident TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_expired_locks(), frequent_denials(timestamptz, int) TO stuvcx_app;
+-- Protección de datos. Lo que hay en estos dos registros se ejecuta con el rol propietario: la aplicación solo los lee.
+REVOKE INSERT ON privacy_table, retention_table FROM stuvcx_app;
+GRANT UPDATE ON privacy_request TO stuvcx_app;
+GRANT DELETE ON erased_file TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION erase_person(uuid), purge_expired(text, int), tenants_with_retention() TO stuvcx_app;

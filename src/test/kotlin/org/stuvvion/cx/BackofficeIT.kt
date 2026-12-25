@@ -255,6 +255,16 @@ class BackofficeIT : HttpIT() {
         val history = eventually("el historial") { s.admin.get("/api/v1/customers/$customer/timeline").ok().toList().map { it.text("text") }.takeIf { t -> t.any { "entregado. Recibió Eva" in it } } }
         assertTrue(history.any { "No estaba" in it })
         assertFailsWith<SQLException> { sql(s.admin, "UPDATE delivery SET result = 'x' WHERE status = 'DELIVERED'") }
+
+        // Con una tarea abierta todavía no se puede eliminar a la persona; después, la operación queda sin decir de quién fue.
+        val request = "/api/v1/privacy-requests/${privacyRequest(s.admin, "ERASURE", customer)}"
+        s.admin.post("$request/verification", mapOf("proof" to "Cédula", "version" to 1)).ok()
+        s.admin.post("$request/approval", mapOf("version" to 2)).ok()
+        s.admin.post("$request/fulfilment", mapOf("text" to "x", "version" to 3)).let { assertEquals(409, it.status); assertContains(it.body.text("message"), "tareas sin cerrar") }
+        s.admin.post("$request/rejection", mapOf("text" to "Tiene una entrega en curso", "version" to 3)).ok()
+        for (task in s.tasks()) s.admin.post("/api/v1/tasks/${task.text("id")}/cancellation", mapOf("text" to "Ya no hace falta")).ok()
+        forget(s.admin, customer, "Av. Loja 123", "\"Eva\"", "Recibió Eva", ",Eva,")
+        assertEquals("(eliminado)", s.operation("D-1")["deliveries"].toList().first()["plan"].text("address"))
     }
 
     // ---- casos ----
@@ -282,6 +292,9 @@ class BackofficeIT : HttpIT() {
         assertEquals(1, agent.get("/api/v1/cases?open=true&customerId=$customer").ok().size())
         assertEquals(1, agent.get("/api/v1/cases?search=1").ok().size())
         assertFailsWith<SQLException> { sql(s.admin, "UPDATE service_case SET title = 'x' WHERE closed_at IS NOT NULL") }
+        for (case in agent.get("/api/v1/cases?open=true&customerId=$customer").ok().toList()) agent.post("/api/v1/cases/${case["case"].text("id")}/resolution", mapOf("text" to "Repetido")).ok()
+        for (task in s.tasks().filter { it.text("status") !in setOf("DONE", "CANCELLED") }) s.admin.post("/api/v1/tasks/${task.text("id")}/cancellation", mapOf("text" to "x")).ok()
+        forget(s.admin, customer, "Rosa", "Cobro doble", "Llamé al banco", "Comprobante 9", "Se devolvió")
     }
 
     // ---- conciliación y portal ----

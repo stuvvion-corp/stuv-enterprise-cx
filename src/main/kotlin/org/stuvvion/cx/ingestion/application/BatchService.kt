@@ -102,6 +102,7 @@ class BatchService(
             val batch = visible(caller, view, id)
             if (!view.clear) throw ForbiddenOperationException("Para descargar el original te falta el permiso «${Permission.CUSTOMERS_SENSITIVE.description}».")
             if (batch.quarantine == Quarantine.INFECTED) throw ConflictException("El archivo tiene un programa malicioso y no se puede descargar.")
+            requireOriginal(caller, batch.fileId)
             record(caller, actor, "import_batch.downloaded", id)
             batches.file(caller.tenantId, batch.fileId)!!
         }
@@ -205,6 +206,7 @@ class BatchService(
         val old = visible(caller, viewOf(caller, actor), id, lock = true)
         if (old.quarantine != null && !old.released) throw ConflictException("El archivo está en cuarentena.")
         if (old.status !in setOf(BatchStatus.REVIEW, BatchStatus.NEEDS_TEMPLATE, BatchStatus.FAILED, BatchStatus.DISCARDED)) throw ConflictException("Este lote no se puede volver a procesar.")
+        requireOriginal(caller, old.fileId)
         if (templateId != null) usableTemplate(caller, old.institutionId, templateId)
         val next = Batch(
             UUID.randomUUID(), old.institutionId, old.fileId, old.parentId, old.channel, old.channelId, old.sender, actor.memberId, actor.email, clock.instant(), BatchStatus.RECEIVED, templateId, released = old.released,
@@ -217,6 +219,10 @@ class BatchService(
     }
 
     // ---- interno ----
+    private suspend fun requireOriginal(caller: Caller, fileId: UUID) {
+        if (batches.chunk(caller.tenantId, fileId, 0) == null) throw ConflictException("El archivo original ya se eliminó: cumplió su plazo de conservación.")
+    }
+
     private suspend fun discarded(caller: Caller, actor: Actor, batch: Batch, why: String): Batch {
         batches.log(caller.tenantId, batch.id, false, "Descartado: $why", clock.instant(), actor.email)
         record(caller, actor, "import_batch.discarded", batch.id, mapOf("status" to batch.status.name), mapOf("reason" to why))

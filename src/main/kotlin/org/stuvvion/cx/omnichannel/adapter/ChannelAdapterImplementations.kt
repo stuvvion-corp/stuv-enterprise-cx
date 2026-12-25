@@ -11,9 +11,11 @@ import java.util.HexFormat
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import java.io.IOException
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 import org.stuvvion.cx.omnichannel.application.AttachmentStore
 import org.stuvvion.cx.omnichannel.application.Delivery
 import org.stuvvion.cx.omnichannel.application.IncomingFile
@@ -26,6 +28,8 @@ import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.omnichannel.application.Webhook
 import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.api.FileStore
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import tools.jackson.core.JacksonException
@@ -112,7 +116,8 @@ class SimulatedAdapter(private val mapper: JsonMapper, private val clock: Clock)
 }
 
 /** Una carpeta del servidor. Vacía = no se admiten adjuntos. El nombre original solo está en la base. */
-class DiskAttachmentStore(directory: String) : AttachmentStore {
+class DiskAttachmentStore(directory: String) : AttachmentStore, FileEraser {
+    override val fileStore = FileStore.ATTACHMENT
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     override val ready = base != null
 
@@ -126,6 +131,8 @@ class DiskAttachmentStore(directory: String) : AttachmentStore {
     }
     override suspend fun read(file: String): ByteArray? = withContext(Dispatchers.IO) { path(file)?.takeIf(Files::isRegularFile)?.let(Files::readAllBytes) }
     override suspend fun delete(file: String) { withContext(Dispatchers.IO) { path(file)?.let(Files::deleteIfExists) } }
+    override suspend fun eraseFile(file: String) = ready && try { delete(file); true } catch (e: IOException) { log.error("attachment not erased: {}", e.javaClass.name); false }
+    private val log = LoggerFactory.getLogger(javaClass)
 
     private fun path(file: String) = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) }
 }

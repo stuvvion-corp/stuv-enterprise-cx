@@ -1,6 +1,8 @@
 package org.stuvvion.cx.support
 
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Instant
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -22,11 +24,17 @@ abstract class SecureIT : HttpIT() {
     protected fun code(reply: Reply) = reply.body.text("code")
 
     companion object {
+        val attachments: Path = Files.createTempDirectory("adjuntos")
+        val recordings: Path = Files.createTempDirectory("grabaciones")
+
         @JvmStatic @DynamicPropertySource
         fun secure(registry: DynamicPropertyRegistry) {
             registry.add("cx.telephony.key") { "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" }
             registry.add("cx.public.url") { "https://api.cx.andino.ec" }
             registry.add("cx.sso.insecure") { true }
+            registry.add("cx.omnichannel.simulator") { "true" }
+            registry.add("cx.omnichannel.attachments-dir") { attachments.toString() }
+            registry.add("cx.telephony.recordings-dir") { recordings.toString() }
             registry.add("cx.cors.allowed-origins") { "https://cx.andino.ec" }
         }
         fun path(address: String) = URI(address).let { "${it.rawPath}?${it.rawQuery}" }
