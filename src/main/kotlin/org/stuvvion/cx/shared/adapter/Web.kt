@@ -1,14 +1,17 @@
 package org.stuvvion.cx.shared.adapter
 
+import java.net.InetSocketAddress
 import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.MethodParameter
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.ReactiveSecurityContextHolder
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -75,8 +78,19 @@ fun companyTokenKey(box: SecretBox): ByteArray = box.sign("company-session-token
 /** Dirección de quien llama. Detrás de un proxy, la cabecera que este escribe siempre; sin configurarla, la de la conexión. */
 @Component
 class ClientAddress(@Value("\${cx.public.client-ip-header:}") private val header: String) {
-    fun of(exchange: ServerWebExchange): String? =
-        if (header.isNotBlank()) exchange.request.headers.getFirst(header)?.trim()?.take(64) else exchange.request.remoteAddress?.address?.hostAddress?.substringBefore('%')
+    fun of(exchange: ServerWebExchange): String? = of(exchange.request.headers, exchange.request.remoteAddress)
+    fun of(headers: HttpHeaders, connection: InetSocketAddress?): String? =
+        if (header.isNotBlank()) headers.getFirst(header)?.trim()?.take(64) else connection?.address?.hostAddress?.substringBefore('%')
+}
+
+/** Quién llama y desde dónde. Lleva siempre sesión: sin ella pasaría por un proceso interno, al que no se le piden ni el segundo paso ni las reglas de acceso. */
+fun Jwt.toCaller(correlationId: String, address: String?): Caller {
+    val session = getClaimAsString("sid")
+    return Caller(
+        tenantId = UUID.fromString(getClaimAsString("org_id")), subject = UUID.fromString(subject), owner = getClaimAsString("role") == "OWNER", correlationId = correlationId, accessToken = tokenValue,
+        // Sin identificador de sesión, el segundo paso vale solo para este token.
+        session = Session(key = fingerprint(session ?: tokenValue), address = address, company = if (getClaimAsString("iss") == COMPANY_ISSUER) UUID.fromString(session) else null),
+    )
 }
 
 /** El tenant sale siempre del token, nunca de la dirección ni del cuerpo. */
@@ -87,19 +101,7 @@ class CallerArgumentResolver(private val addresses: ClientAddress) : HandlerMeth
     override fun resolveArgument(parameter: MethodParameter, context: BindingContext, exchange: ServerWebExchange): Mono<Any> =
         ReactiveSecurityContextHolder.getContext().map { security ->
             val jwt = (security.authentication as JwtAuthenticationToken).token
-            val company = jwt.getClaimAsString("iss") == COMPANY_ISSUER
-            val session = Session(
-                // Sin identificador de sesión, el segundo paso vale solo para este token.
-                key = fingerprint(jwt.getClaimAsString("sid") ?: jwt.tokenValue), address = addresses.of(exchange),
-                company = if (company) UUID.fromString(jwt.getClaimAsString("sid")) else null,
-            )
-            Caller(
-                tenantId = UUID.fromString(jwt.getClaimAsString("org_id")),
-                subject = UUID.fromString(jwt.subject),
-                owner = jwt.getClaimAsString("role") == "OWNER",
-                correlationId = exchange.request.headers.getFirst("X-Correlation-Id")?.takeIf(CORRELATION::matches) ?: UUID.randomUUID().toString(),
-                accessToken = jwt.tokenValue, session = session,
-            )
+            jwt.toCaller(exchange.request.headers.getFirst("X-Correlation-Id")?.takeIf(CORRELATION::matches) ?: UUID.randomUUID().toString(), addresses.of(exchange))
         }
 
     private companion object { val CORRELATION = Regex("[A-Za-z0-9._-]{8,64}") }

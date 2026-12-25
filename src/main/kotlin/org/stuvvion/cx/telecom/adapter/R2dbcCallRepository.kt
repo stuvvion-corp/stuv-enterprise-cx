@@ -10,6 +10,9 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.realtime.api.Signal
+import org.stuvvion.cx.realtime.api.Signals
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bool
 import org.stuvvion.cx.shared.adapter.instant
@@ -37,20 +40,27 @@ import org.stuvvion.cx.telecom.domain.Line
 import org.stuvvion.cx.telecom.domain.Stage
 
 @Repository
-class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
+class R2dbcCallRepository(private val db: DatabaseClient, private val signals: Signals) : CallRepository {
     private fun query(sql: String, tenantId: UUID) = db.sql(sql).bind("tenant", tenantId)
 
     // ---- llamadas ----
-    override suspend fun insert(tenantId: UUID, call: Call) = query(
+    override suspend fun insert(tenantId: UUID, call: Call) { query(
         """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, route_id, node, created_at, channel, member_id, status, held, recorded, muted_recording, answered_at, ended_at, outcome, stage, menu_id, steps)
            VALUES (:id, :tenant, :interaction, :direction, :phone, :own, :route, :node, :created, :channel, :member, :status, :held, :recorded, :paused, :answered, :ended, :outcome, :stage, :menu, :steps)""", tenantId,
     ).bind("direction", if (call.inbound) "INBOUND" else "OUTBOUND").bind("phone", call.phone).bind("own", call.ownNumber).bindOrNull("route", call.routeId)
         .bind("node", call.node).bind("created", call.createdAt.utc()).bindProgress(call).await()
+        changed(tenantId, call.memberId)
+    }
 
-    override suspend fun update(tenantId: UUID, call: Call) = query(
+    override suspend fun update(tenantId: UUID, call: Call) { query(
         """UPDATE telecom_call SET interaction_id = :interaction, channel = :channel, member_id = :member, status = :status, held = :held, recorded = :recorded, muted_recording = :paused, answered_at = :answered, ended_at = :ended,
            outcome = :outcome, stage = :stage, menu_id = :menu, steps = :steps WHERE tenant_id = :tenant AND id = :id""", tenantId,
     ).bindProgress(call).await()
+        changed(tenantId, call.memberId)
+    }
+
+    /** Quien atiende ve en su escritorio cómo va la llamada y si su línea está abierta. */
+    private suspend fun changed(tenantId: UUID, memberId: UUID?) { if (memberId != null) signals.changed(tenantId, Signal(Topic.DESK, memberId)) }
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(c: Call) = bind("id", c.id).bind("channel", c.channel).bindOrNull("member", c.memberId).bind("status", c.state.name).bind("held", c.held)
         .bind("recorded", c.recorded).bind("paused", c.recordingPaused).bindOrNull("answered", c.answeredAt?.utc()).bindOrNull("ended", c.endedAt?.utc()).bindOrNull("outcome", c.outcome?.name)
@@ -126,11 +136,12 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
             """INSERT INTO telecom_line (tenant_id, member_id, node, channel, since) VALUES (:tenant, :member, :node, :channel, :since)
                ON CONFLICT (tenant_id, member_id) DO UPDATE SET node = excluded.node, channel = excluded.channel, since = excluded.since""", tenantId,
         ).bind("member", line.memberId).bind("node", line.node).bind("channel", line.channel).bind("since", line.since.utc()).await()
+        changed(tenantId, line.memberId)
         return before
     }
 
     override suspend fun closeLine(tenantId: UUID, channel: UUID): Line? =
-        query("DELETE FROM telecom_line WHERE tenant_id = :tenant AND channel = :channel RETURNING *", tenantId).bind("channel", channel).map { r -> r.toLine() }.awaitSingleOrNull()
+        query("DELETE FROM telecom_line WHERE tenant_id = :tenant AND channel = :channel RETURNING *", tenantId).bind("channel", channel).map { r -> r.toLine() }.awaitSingleOrNull()?.also { changed(tenantId, it.memberId) }
 
     private fun Readable.toLine() = Line(uuid("member_id"), text("node"), uuid("channel"), instant("since"))
 

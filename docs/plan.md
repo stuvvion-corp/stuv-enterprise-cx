@@ -120,7 +120,7 @@ Pendiente de la sección 11 de la especificación:
 - Plazo de conservación y borrado de mensajes y adjuntos, con asesoría legal.
 - Que quien escribe por el chat web pueda enviar archivos; elegir archivos en Android e iPhone.
 - Formularios al cerrar una conversación, envíos masivos y respuestas automáticas (Fase 11).
-- WebSocket en lugar de consultas periódicas, cuando la latencia o el volumen lo justifiquen; y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
+- Medir la capacidad con las conexiones en directo (`/api/v1/realtime`); y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
 - Prueba de carga.
 
 ## Fase 7: completado y pendiente

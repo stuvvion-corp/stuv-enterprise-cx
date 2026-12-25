@@ -33,6 +33,9 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.realtime.api.LiveSource
+import org.stuvvion.cx.realtime.api.LiveView
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
@@ -73,15 +76,29 @@ class DeskService(
     private val desk: DeskRepository, private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val customers: Customers, private val region: RegionalPolicy,
     private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val events: EventPublisher, private val picker: ContactPicker,
     private val telephony: Telephony, private val clock: Clock,
-) {
+) : LiveSource {
     /** Confirma que la persona sigue ahí y, si está disponible, le entrega lo siguiente. */
-    suspend fun sync(caller: Caller): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+    suspend fun sync(caller: Caller): Desk = gate.allow(caller, Permission.CONTACT_AGENT) { actor -> sync(caller, actor) }
+
+    private suspend fun sync(caller: Caller, actor: Actor): Desk {
         val now = clock.instant()
         releaseAbsent(caller.tenantId, now)
         val agent = desk.lockAgent(caller.tenantId, actor.memberId, now)
         desk.seen(caller.tenantId, actor.memberId, now)
         if (agent.state == AgentState.AVAILABLE) assign(caller, actor, agent, now)
-        view(caller, actor, now)
+        return view(caller, actor, now)
+    }
+
+    // ---- en directo ----
+    override val topic = Topic.DESK
+    override val pace: Duration = Duration.ofMillis(250)
+
+    /** Quien espera trabajo mira cada pocos segundos: que toque llamar a un contacto depende de la hora, y de eso no avisa nadie. */
+    override suspend fun view(caller: Caller, id: UUID?): LiveView = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+        val desk = sync(caller, actor)
+        val waiting = desk.state == AgentState.AVAILABLE
+        val queues = if (waiting) catalog.queues(caller.tenantId).filter { actor.memberId in it.plan.agentIds }.map { it.id } else emptyList()
+        LiveView(desk, desk.copy(now = Instant.EPOCH), queues.toSet() + actor.memberId, if (waiting) Duration.ofSeconds(5) else Duration.ofSeconds(25), desk.since)
     }
 
     suspend fun options(caller: Caller): DeskOptions = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
