@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
+import org.springframework.web.reactive.function.client.WebClient
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
@@ -99,6 +100,26 @@ import org.stuvvion.cx.ingestion.application.MalwareScanner
 import org.stuvvion.cx.ingestion.application.Spool
 import org.stuvvion.cx.ingestion.application.TemplateRepository
 import org.stuvvion.cx.ingestion.application.TemplateService
+import org.stuvvion.cx.intelligence.adapter.ClaudeModel
+import org.stuvvion.cx.intelligence.adapter.WhisperTranscriber
+import org.stuvvion.cx.intelligence.application.AiDesk
+import org.stuvvion.cx.intelligence.application.AiUseRepository
+import org.stuvvion.cx.intelligence.application.Analyst
+import org.stuvvion.cx.intelligence.application.AssistantService
+import org.stuvvion.cx.intelligence.application.DialogueRepository
+import org.stuvvion.cx.intelligence.application.LanguageModel
+import org.stuvvion.cx.intelligence.application.Listener
+import org.stuvvion.cx.intelligence.application.QualityRepository
+import org.stuvvion.cx.intelligence.application.QualityService
+import org.stuvvion.cx.intelligence.application.SpeechService
+import org.stuvvion.cx.intelligence.application.Transcriber
+import org.stuvvion.cx.intelligence.application.DashboardService
+import org.stuvvion.cx.intelligence.application.FindingRepository
+import org.stuvvion.cx.intelligence.application.FindingService
+import org.stuvvion.cx.intelligence.application.LeadModelRepository
+import org.stuvvion.cx.intelligence.application.MetricRepository
+import org.stuvvion.cx.intelligence.application.Observatory
+import org.stuvvion.cx.intelligence.application.PredictionService
 import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
@@ -299,6 +320,31 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun settlementService(
         billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
     ) = SettlementService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
+
+    // ---- inteligencia ----
+    @Bean fun dashboardService(metrics: MetricRepository, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, clock: Clock) = DashboardService(metrics, settings, institutions, access, clock)
+    @Bean fun findingService(findings: FindingRepository, tasks: Tasks, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) = FindingService(findings, tasks, institutions, access, audit, clock)
+    @Bean fun predictionService(models: LeadModelRepository, institutions: OrganizationService, access: AccessService) = PredictionService(models, institutions, access)
+    @Bean fun languageModel(@Value("\${cx.ai.key}") key: String, @Value("\${cx.ai.model}") model: String, @Value("\${cx.ai.url}") url: String, mapper: JsonMapper): LanguageModel = ClaudeModel(key, model, url, mapper)
+    @Bean fun transcriber(
+        web: WebClient.Builder, @Value("\${cx.transcription.url}") url: String, @Value("\${cx.transcription.key}") key: String, @Value("\${cx.transcription.model}") model: String, @Value("\${cx.transcription.language}") language: String,
+    ): Transcriber = WhisperTranscriber(web, url, key, model, language)
+    @Bean fun aiDesk(model: LanguageModel, uses: AiUseRepository, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) = AiDesk(model, uses, settings, settings, tx, clock)
+    @Bean fun assistantService(
+        conversations: ConversationService, calls: SupervisionService, dialogues: DialogueRepository, ai: AiDesk, uses: AiUseRepository, model: LanguageModel, transcriber: Transcriber, settings: R2dbcSettingRepository,
+        institutions: OrganizationService, access: AccessService,
+    ) = AssistantService(conversations, calls, dialogues, ai, uses, model, transcriber, settings, institutions, access)
+    @Bean fun speechService(dialogues: DialogueRepository, calls: SupervisionService, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        SpeechService(dialogues, calls, settings, institutions, access, audit, clock)
+    @Bean fun qualityService(
+        quality: QualityRepository, dialogues: DialogueRepository, calls: SupervisionService, desk: ContactDesk, ai: AiDesk, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock,
+    ) = QualityService(quality, dialogues, calls, desk, ai, institutions, access, audit, clock)
+    @Bean fun listener(
+        metrics: MetricRepository, dialogues: DialogueRepository, quality: QualityRepository, uses: AiUseRepository, transcriber: Transcriber, telephony: Telephony, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
+    ) = Listener(metrics, dialogues, quality, uses, transcriber, telephony, settings, settings, tx, clock)
+    @Bean fun analyst(
+        metrics: MetricRepository, observatory: Observatory, findings: FindingRepository, models: LeadModelRepository, settings: R2dbcSettingRepository, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = Analyst(metrics, observatory, findings, models, settings, events, tx, clock)
 
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
