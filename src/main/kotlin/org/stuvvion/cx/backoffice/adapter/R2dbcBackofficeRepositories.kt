@@ -15,6 +15,11 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.backoffice.api.Milestone
+import org.stuvvion.cx.backoffice.api.OperationFact
+import org.stuvvion.cx.backoffice.api.OperationHistories
+import org.stuvvion.cx.backoffice.api.OperationHistory
+import org.stuvvion.cx.backoffice.api.SaleLink
 import org.stuvvion.cx.backoffice.application.BackofficeSummary
 import org.stuvvion.cx.backoffice.application.BankStatusView
 import org.stuvvion.cx.backoffice.application.CaseFilter
@@ -169,16 +174,16 @@ class R2dbcOperationRepository(private val db: DatabaseClient, private val mappe
         db.sql("SELECT EXISTS (SELECT 1 FROM bank_operation WHERE tenant_id = :tenant AND sale_id = :sale) AS found").bind("tenant", tenantId).bind("sale", saleId).map { r -> r.bool("found") }.awaitOne()
 
     override suspend fun append(tenantId: UUID, operationId: UUID, event: OperationEvent) = db.sql(
-        """INSERT INTO operation_event (tenant_id, operation_id, bank_text, status_id, applied, happened_on, text, batch_id, row_number, at, actor)
-           VALUES (:tenant, :operation, :bank, :status, :applied, :day, :text, :batch, :row, :at, :actor)""",
+        """INSERT INTO operation_event (tenant_id, operation_id, bank_text, status_id, applied, happened_on, text, batch_id, row_number, at, actor, milestone)
+           VALUES (:tenant, :operation, :bank, :status, :applied, :day, :text, :batch, :row, :at, :actor, :milestone)""",
     ).bind("tenant", tenantId).bind("operation", operationId).bindOrNull("bank", event.bankText).bindOrNull("status", event.statusId).bind("applied", event.applied).bind("day", event.happenedOn).bind("text", event.text)
-        .bindOrNull("batch", event.batchId).bindOrNull("row", event.row).bind("at", event.at.utc()).bind("actor", event.actor).await()
+        .bindOrNull("batch", event.batchId).bindOrNull("row", event.row).bind("at", event.at.utc()).bind("actor", event.actor).bindOrNull("milestone", event.milestone?.name).await()
 
     override suspend fun events(tenantId: UUID, operationId: UUID): List<EventView> = db.sql(
         "SELECT e.*, s.name AS status_name FROM operation_event e LEFT JOIN operation_status s ON s.tenant_id = e.tenant_id AND s.id = e.status_id WHERE e.tenant_id = :tenant AND e.operation_id = :operation ORDER BY e.seq",
     ).bind("tenant", tenantId).bind("operation", operationId).map { r ->
         EventView(
-            OperationEvent(r.textOrNull("bank_text"), r.uuidOrNull("status_id"), r.bool("applied"), r.date("happened_on"), r.text("text"), r.uuidOrNull("batch_id"), r.intOrNull("row_number"), r.instant("at"), r.text("actor"), r.long("seq")),
+            OperationEvent(r.textOrNull("bank_text"), r.uuidOrNull("status_id"), r.bool("applied"), r.date("happened_on"), r.text("text"), r.uuidOrNull("batch_id"), r.intOrNull("row_number"), r.instant("at"), r.text("actor"), r.long("seq"), r.textOrNull("milestone")?.let(Milestone::valueOf)),
             r.textOrNull("status_name"),
         )
     }.flow().toList()
@@ -255,6 +260,34 @@ class R2dbcOperationRepository(private val db: DatabaseClient, private val mappe
             FROM bank_operation t LEFT JOIN operation_status s ON s.tenant_id = t.tenant_id AND s.id = t.status_id ${customer("t.customer_id", "t.tenant_id")}
             LEFT JOIN institution i ON i.tenant_id = t.tenant_id AND i.id = t.institution_id"""
     }
+}
+
+/** Las entregas del equipo cuentan como hecho solo si el banco no dijo lo mismo. */
+@Repository
+class R2dbcOperationHistories(private val db: DatabaseClient) : OperationHistories {
+    override suspend fun of(tenantId: UUID, ids: Set<UUID>): List<OperationHistory> {
+        val facts = db.sql(
+            """SELECT f.* FROM (
+                 SELECT e.operation_id, e.milestone, e.status_id, e.happened_on, e.at, e.seq FROM operation_event e
+                 WHERE e.tenant_id = :tenant AND e.operation_id = ANY(:ids) AND e.applied AND e.status_id IS NOT NULL
+                 UNION ALL
+                 SELECT o.id, 'DELIVERED', NULL, o.delivered_on, max(d.closed_at), 0 FROM bank_operation o JOIN delivery d ON d.tenant_id = o.tenant_id AND d.operation_id = o.id AND d.status = 'DELIVERED'
+                 WHERE o.tenant_id = :tenant AND o.id = ANY(:ids) AND o.delivered_on IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM operation_event e WHERE e.tenant_id = o.tenant_id AND e.operation_id = o.id AND e.applied AND e.milestone = 'DELIVERED' AND e.happened_on <= o.delivered_on) GROUP BY o.id
+               ) f ORDER BY f.at, f.seq""",
+        ).bind("tenant", tenantId).bindIds("ids", ids)
+            .map { r -> r.uuid("operation_id") to OperationFact(Milestone.valueOf(r.text("milestone")), r.uuidOrNull("status_id"), r.date("happened_on"), r.instant("at")) }.flow().toList().groupBy({ it.first }, { it.second })
+        return db.sql(
+            """SELECT o.*, CASE s.status WHEN 'REGISTERED' THEN 'VALID' WHEN 'CANCELLED' THEN 'CANCELLED' ELSE 'NONE' END AS sale_link FROM bank_operation o LEFT JOIN sale s ON s.tenant_id = o.tenant_id AND s.id = o.sale_id
+               WHERE o.tenant_id = :tenant AND o.id = ANY(:ids) ORDER BY o.id""",
+        ).bind("tenant", tenantId).bindIds("ids", ids).map { r ->
+            val id = r.uuid("id")
+            OperationHistory(id, r.uuidOrNull("institution_id"), r.text("reference"), r.textOrNull("product"), r.decimalOrNull("amount"), r.uuidOrNull("customer_id"), SaleLink.valueOf(r.text("sale_link")), facts[id].orEmpty())
+        }.flow().toList()
+    }
+
+    override suspend fun statuses(tenantId: UUID): Map<UUID, String> =
+        db.sql("SELECT id, name FROM operation_status WHERE tenant_id = :tenant ORDER BY (plan->>'position')::int, lower(name)").bind("tenant", tenantId).map { r -> r.uuid("id") to r.text("name") }.flow().toList().toMap()
 }
 
 @Repository

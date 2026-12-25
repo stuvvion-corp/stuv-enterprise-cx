@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import org.stuvvion.cx.backoffice.api.Milestone
 import org.stuvvion.cx.operations.api.Priority
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.optionalText
@@ -15,9 +16,10 @@ data class BankOperation(
     val statusId: UUID?, val statusOn: LocalDate?, val waitingId: UUID?, val deliveredOn: LocalDate?, val activatedOn: LocalDate?, val data: Map<String, String>, val reportedOn: LocalDate, val createdAt: Instant, val version: Long,
 )
 
-/** [applied] false = el banco lo dijo, pero no cambió el estado; [text] explica por qué. */
+/** [applied] false = el banco lo dijo, pero no cambió el estado; [text] explica por qué. [milestone] es lo que representaba el estado en ese momento, aunque después se cambie su definición. */
 data class OperationEvent(
     val bankText: String?, val statusId: UUID?, val applied: Boolean, val happenedOn: LocalDate, val text: String, val batchId: UUID?, val row: Int?, val at: Instant, val actor: String, val seq: Long = 0,
+    val milestone: Milestone? = null,
 )
 
 /** UNEXPECTED_STATUS: un cambio de estado que las reglas no permiten. DATA_CHANGED: otro producto o monto. OTHER_CUSTOMER: el documento es de otra persona que la de la venta. */

@@ -16,6 +16,7 @@ import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
 import org.stuvvion.cx.backoffice.api.BankOperations
+import org.stuvvion.cx.backoffice.api.OperationHistories
 import org.stuvvion.cx.backoffice.application.BackofficeJournal
 import org.stuvvion.cx.backoffice.application.CaseRepository
 import org.stuvvion.cx.backoffice.application.CaseService
@@ -126,6 +127,15 @@ import org.stuvvion.cx.operations.application.WorkQueueRepository
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.revenue.application.BillingRepository
+import org.stuvvion.cx.revenue.application.BillingService
+import org.stuvvion.cx.revenue.application.ContractRepository
+import org.stuvvion.cx.revenue.application.ContractService
+import org.stuvvion.cx.revenue.application.LedgerRepository
+import org.stuvvion.cx.revenue.application.LedgerService
+import org.stuvvion.cx.revenue.application.RatingService
+import org.stuvvion.cx.revenue.application.RevenueJournal
+import org.stuvvion.cx.revenue.application.SettlementService
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
 import org.stuvvion.cx.shared.application.ProfileDirectory
@@ -274,6 +284,21 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun reconciliationService(
         repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
     ) = ReconciliationService(repository, sales, institutions, settings, access, journal, tx, clock)
+
+    // ---- ingresos ----
+    @Bean fun revenueJournal(audit: AuditRecorder, events: EventPublisher) = RevenueJournal(audit, events)
+    @Bean fun ratingService(ledger: LedgerRepository, contracts: ContractRepository, histories: OperationHistories, settings: R2dbcSettingRepository, journal: RevenueJournal, tx: TenantTransaction, clock: Clock) =
+        RatingService(ledger, contracts, histories, settings, journal, tx, clock)
+    @Bean fun contractService(
+        contracts: ContractRepository, ledger: LedgerRepository, rating: RatingService, histories: OperationHistories, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
+    ) = ContractService(contracts, ledger, rating, histories, institutions, settings, access, journal, clock)
+    @Bean fun ledgerService(ledger: LedgerRepository, rating: RatingService, institutions: OrganizationService, access: AccessService, tx: TenantTransaction) = LedgerService(ledger, rating, institutions, access, tx)
+    @Bean fun billingService(
+        billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
+    ) = BillingService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
+    @Bean fun settlementService(
+        billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
+    ) = SettlementService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
 
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)

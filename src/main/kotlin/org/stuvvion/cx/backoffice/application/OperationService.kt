@@ -6,12 +6,12 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.stuvvion.cx.backoffice.api.BankOperations
+import org.stuvvion.cx.backoffice.api.Milestone
 import org.stuvvion.cx.backoffice.api.Reported
 import org.stuvvion.cx.backoffice.api.ReportedOperation
 import org.stuvvion.cx.backoffice.domain.BankOperation
 import org.stuvvion.cx.backoffice.domain.BankStatus
 import org.stuvvion.cx.backoffice.domain.ExceptionKind
-import org.stuvvion.cx.backoffice.domain.Milestone
 import org.stuvvion.cx.backoffice.domain.OperationEvent
 import org.stuvvion.cx.backoffice.domain.OperationException
 import org.stuvvion.cx.backoffice.domain.OperationStatus
@@ -169,14 +169,14 @@ class OperationService(
                 raise(source, operation, ExceptionKind.UNEXPECTED_STATUS, why, Proposal(statusId = to.id, on = on))
                 heard
             }
-            Verdict.SAME -> heard.copy(statusOn = on).also { append(source, operation, OperationEvent(text, to.id, true, on, "Sigue en «${to.plan.name}»", source.batchId, source.row, clock.instant(), source.by)) }
+            Verdict.SAME -> heard.copy(statusOn = on).also { append(source, operation, OperationEvent(text, to.id, true, on, "Sigue en «${to.plan.name}»", source.batchId, source.row, clock.instant(), source.by, milestone = to.plan.milestone)) }
             Verdict.ACCEPTED -> accept(source, heard, from, to, on, listOfNotNull("Pasó a «${to.plan.name}»", reason).joinToString(". "), reason)
             Verdict.LATE -> error("ya se comprobó la fecha")
         }
     }
 
     private suspend fun accept(source: Source, operation: BankOperation, from: OperationStatus?, to: OperationStatus, on: LocalDate, text: String, reason: String?): BankOperation {
-        append(source, operation, OperationEvent(operation.bankText, to.id, true, on, text, source.batchId, source.row, clock.instant(), source.by))
+        append(source, operation, OperationEvent(operation.bankText, to.id, true, on, text, source.batchId, source.row, clock.instant(), source.by, milestone = to.plan.milestone))
         var after = operation.copy(statusId = to.id, statusOn = on)
         journal.publish(
             source.tenantId, "OperationStatusChanged", after, source.by, source.correlation, text,

@@ -34,3 +34,12 @@ GRANT UPDATE (detail, proposal, accepted, note, closed_at, closed_by) ON operati
 GRANT UPDATE (explanation, explained_by, explained_at) ON reconciliation_item TO stuvcx_app;
 GRANT DELETE ON reconciliation_item TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_decided_statuses() TO stuvcx_app;
+-- Ingresos. Un movimiento del libro no cambia: solo el lote en que está.
+GRANT UPDATE ON contract, contract_version, billing_batch TO stuvcx_app;
+GRANT UPDATE (batch_id) ON revenue_line TO stuvcx_app;
+GRANT UPDATE (obstacle, rated_at) ON revenue_operation TO stuvcx_app;
+GRANT UPDATE (accepted, note, closed_at, closed_by) ON revenue_adjustment TO stuvcx_app;
+GRANT UPDATE (credited, note, closed_at, closed_by) ON revenue_dispute TO stuvcx_app;
+GRANT UPDATE (voided_reason, voided_at, voided_by) ON billing_payment TO stuvcx_app;
+GRANT UPDATE, DELETE ON revenue_queue TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
