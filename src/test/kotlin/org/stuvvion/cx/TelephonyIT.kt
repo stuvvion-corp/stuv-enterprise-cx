@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
@@ -22,6 +23,7 @@ import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import tools.jackson.databind.JsonNode
 
 /** Fase 5: telefonía propia, con un nodo de mentira que habla el protocolo real. */
@@ -243,6 +245,10 @@ class TelephonyIT : HttpIT() {
         fun listen(who: Person) = http.get().uri(path).header("Authorization", "Bearer ${FakeManagement.token(who)}").exchange().expectBody(ByteArray::class.java).returnResult()
         assertEquals(listOf<Byte>(1, 2, 3), listen(c.admin).responseBody?.toList())
         assertEquals(403, listen(c.agent).status.value())
+        // Al terminar queda cifrada en el disco y se oye igual.
+        runBlocking { context.getBean(RecordingSealer::class.java).let { it.run(); it.run() } }
+        assertEquals("CXV1", Files.readAllBytes(recordings.resolve(file)).decodeToString(0, 4))
+        assertEquals(listOf<Byte>(1, 2, 3), listen(c.admin).responseBody?.toList())
         assertContains(actions(c.admin), "recording.listened")
     }
 

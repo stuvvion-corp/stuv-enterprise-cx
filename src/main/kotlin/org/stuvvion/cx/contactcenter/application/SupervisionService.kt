@@ -1,6 +1,5 @@
 package org.stuvvion.cx.contactcenter.application
 
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -14,6 +13,7 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
@@ -118,7 +118,7 @@ class SupervisionService(
     }
 
     /** Cada escucha de una grabación queda auditada. */
-    suspend fun recording(caller: Caller, id: UUID, recordingId: UUID): Path = gate.allow(caller, Permission.RECORDINGS_LISTEN) { actor ->
+    suspend fun recording(caller: Caller, id: UUID, recordingId: UUID): StoredContent = gate.allow(caller, Permission.RECORDINGS_LISTEN) { actor ->
         visible(caller, actor, id)
         val file = telephony.recordingFile(caller.tenantId, id, recordingId) ?: throw NotFoundException("Esa grabación no está disponible.")
         journal.record(caller, actor, "recording.listened", "interaction", id, after = mapOf("recordingId" to recordingId))

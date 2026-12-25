@@ -56,3 +56,6 @@ REVOKE INSERT ON privacy_table, retention_table FROM stuvcx_app;
 GRANT UPDATE ON privacy_request TO stuvcx_app;
 GRANT DELETE ON erased_file TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION erase_person(uuid), purge_expired(text, int), tenants_with_retention() TO stuvcx_app;
+-- Cifrado de archivos.
+GRANT UPDATE ON content_key TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_secrets() TO stuvcx_app;

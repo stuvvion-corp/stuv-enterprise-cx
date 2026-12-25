@@ -68,7 +68,7 @@ class Courier(
                 val plan = channels.templates(tenantId).first { it.id == id }.plan
                 plan.externalName?.let { name -> OutgoingTemplate(name, plan.language, plan.variables.map { message.templateValues.orEmpty()[it].orEmpty() }) }
             }
-            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(it.file) ?: return@inTenant null) }
+            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(tenantId, it.file) ?: return@inTenant null) }
             val secret = channels.secrets(tenantId)[channel.id]?.takeIf { box.ready }?.let { box.open(it, channel.id) }
             Job(Outgoing(message.id, channel.kind, channel.plan.settings, secret, view.address, view.conversation.subject, message.body, template, files), adapter)
         } ?: return Delivery.Rejected("El canal está desactivado, su proveedor no está disponible o falta un adjunto", false)

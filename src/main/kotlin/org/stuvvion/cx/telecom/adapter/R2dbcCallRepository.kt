@@ -162,6 +162,13 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
         query("SELECT * FROM telecom_recording WHERE tenant_id = :tenant AND deleted_at IS NULL AND started_at < :before ORDER BY started_at LIMIT :limit", tenantId)
             .bind("before", before.utc()).bind("limit", limit).map { r -> r.toRecording() }.flow().toList()
 
+    override suspend fun unsealed(tenantId: UUID, abandoned: Instant, limit: Int): List<Recording> =
+        query("SELECT * FROM telecom_recording WHERE tenant_id = :tenant AND deleted_at IS NULL AND sealed_at IS NULL AND (seconds IS NOT NULL OR started_at < :abandoned) ORDER BY started_at LIMIT :limit", tenantId)
+            .bind("abandoned", abandoned.utc()).bind("limit", limit).map { r -> r.toRecording() }.flow().toList()
+
+    override suspend fun markSealed(tenantId: UUID, recordingId: UUID, at: Instant): Boolean =
+        query("UPDATE telecom_recording SET sealed_at = :at WHERE tenant_id = :tenant AND id = :id AND deleted_at IS NULL", tenantId).bind("at", at.utc()).bind("id", recordingId).fetch().awaitRowsUpdated() == 1L
+
     override suspend fun markDeleted(tenantId: UUID, recordingId: UUID, at: Instant) =
         query("UPDATE telecom_recording SET deleted_at = :at WHERE tenant_id = :tenant AND id = :id", tenantId).bind("at", at.utc()).bind("id", recordingId).await()
 

@@ -116,7 +116,7 @@ class ConversationService(
     suspend fun file(caller: Caller, id: UUID, attachmentId: UUID): Pair<Attachment, ByteArray> = gate.allowAny(caller, ATTENDERS) { actor ->
         visible(caller, actor, id)
         val attachment = conversations.attachments(caller.tenantId, id, setOf(attachmentId)).singleOrNull() ?: throw NotFoundException("No existe ese adjunto.")
-        attachment to (store.read(attachment.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
+        attachment to (store.read(caller.tenantId, attachment.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
     }
 
     // ---- atender ----
@@ -161,7 +161,7 @@ class ConversationService(
         if (!store.ready) throw ConflictException("El servidor no tiene configurado dónde guardar adjuntos.")
         val type = FileType.of(contentType, bytes)
         val clean = FileType.name(name)
-        Attachment(UUID.randomUUID(), id, null, store.save(bytes), clean, type.contentType, bytes.size.toLong()).also { conversations.insert(caller.tenantId, it, actor.memberId, clock.instant()) }
+        Attachment(UUID.randomUUID(), id, null, store.save(caller.tenantId, bytes), clean, type.contentType, bytes.size.toLong()).also { conversations.insert(caller.tenantId, it, actor.memberId, clock.instant()) }
     }
 
     /** Abre una sala y envía su enlace por la misma conversación. Devuelve el enlace para quien atiende. */

@@ -14,7 +14,12 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.r2dbc.core.DatabaseClient
 import org.stuvvion.cx.privacy.application.PrivacySweeper
+import org.stuvvion.cx.shared.adapter.AesSecretBox
+import org.stuvvion.cx.shared.adapter.KeyRotation
+import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.Person
 import org.stuvvion.cx.support.SecureIT
 import org.stuvvion.cx.support.TestDatabase
@@ -25,6 +30,8 @@ import tools.jackson.databind.JsonNode
 @Tag("integration")
 class PrivacyIT : SecureIT() {
     @Autowired lateinit var sweeper: PrivacySweeper
+    @Autowired lateinit var db: DatabaseClient
+    @Autowired lateinit var tx: TenantTransaction
     private val base = "/api/v1/privacy-requests"
     private val today get() = LocalDate.now(ZoneId.of("America/Guayaquil"))
 
@@ -45,7 +52,7 @@ class PrivacyIT : SecureIT() {
         val id = admin.post("/api/v1/omnichannel/channels/$channel/simulate", mapOf("from" to "0998887766", "name" to "Rosita", "text" to text)).ok().text("conversationId")
         val path = "/api/v1/omnichannel/conversations/$id"
         admin.post("$path/claim").ok()
-        val file = http.post().uri { it.path("$path/attachments").queryParam("name", "cedula-rosita.pdf").build() }.header("Authorization", "Bearer ${org.stuvvion.cx.support.FakeManagement.token(admin)}")
+        val file = http.post().uri { it.path("$path/attachments").queryParam("name", "cedula-rosita.pdf").build() }.header("Authorization", "Bearer ${FakeManagement.token(admin)}")
             .header("Content-Type", "application/pdf").bodyValue("%PDF-datos".toByteArray()).exchange().expectBody(String::class.java).returnResult().let { assertEquals(201, it.status.value(), it.responseBody); JSON.readTree(it.responseBody).text("id") }
         admin.post("$path/messages", mapOf("text" to "Hola Rosita", "attachmentIds" to listOf(file))).ok()
         if (customer != null) admin.post("$path/customer", mapOf("customerId" to customer)).ok()
@@ -192,6 +199,36 @@ class PrivacyIT : SecureIT() {
         assertEquals(stored + 1, files())
         assertContains(admin.get("/api/v1/omnichannel/conversations/$fresh").ok()["messages"].toList().map { it["message"].text("body") }, "Mensaje reciente")
         assertEquals("CLOSED", admin.get("/api/v1/omnichannel/conversations/$old").ok()["view"]["conversation"].text("status"))
+    }
+
+    @Test fun `files are kept encrypted and every secret moves to a new server key`() {
+        val admin = workspace()
+        val before = Files.walk(attachments).use { it.filter(Files::isRegularFile).toList() }.toSet()
+        val id = conversation(admin, null, "Hola")
+        val stored = Files.walk(attachments).use { it.filter(Files::isRegularFile).toList() }.single { it !in before }
+        assertEquals("CXV1", Files.readAllBytes(stored).decodeToString(0, 4))
+        fun file() = admin.get("/api/v1/omnichannel/conversations/$id").ok()["messages"].toList().flatMap { it["attachments"].toList() }.single().text("id").let { file ->
+            http.get().uri("/api/v1/omnichannel/conversations/$id/attachments/$file").header("Authorization", "Bearer ${FakeManagement.token(admin)}").exchange().expectBody(String::class.java).returnResult().responseBody
+        }
+        assertEquals("%PDF-datos", file())
+
+        val columns = TestDatabase.superuser().use { c ->
+            c.createStatement().executeQuery("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND data_type = 'bytea'").let { r -> generateSequence { if (r.next()) r.getString(1) to r.getString(2) else null }.toSet() }
+        }
+        // Lo demás no se cifra con la clave del servidor: huellas, audios de la empresa y originales, que usan la clave del espacio.
+        val others = setOf("channel_contact" to "token_hash", "telecom_audio" to "content", "import_file_chunk" to "data")
+        assertEquals(columns - others, KeyRotation.covered, "Una columna cifrada nueva se agrega a KeyRotation.")
+
+        val newKey = "bnVldmEtY2xhdmUtbnVldmEtY2xhdmUtbnVldmEtMzI="
+        val rotating = AesSecretBox(newKey, listOf("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="))
+        try {
+            assertTrue(runBlocking { KeyRotation(db, tx, rotating).rotate() }.let { it.renewed >= 2 && it.unreadable == 0 })
+            assertEquals(KeyRotation.Outcome(0, 0), runBlocking { KeyRotation(db, tx, AesSecretBox(newKey)).rotate() }, "la anterior ya no hace falta")
+        } finally {
+            // Las demás pruebas de este proceso siguen con la clave de siempre.
+            runBlocking { KeyRotation(db, tx, AesSecretBox("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", listOf(newKey))).rotate() }
+        }
+        assertEquals("%PDF-datos", file())
     }
 
     @Test fun `the application role can neither erase on its own nor rewrite history`() {

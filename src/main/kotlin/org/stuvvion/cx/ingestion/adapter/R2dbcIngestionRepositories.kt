@@ -53,6 +53,7 @@ import org.stuvvion.cx.shared.adapter.toJson
 import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
+import org.stuvvion.cx.shared.application.ContentVault
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.readValue
 
@@ -102,18 +103,19 @@ class R2dbcTemplateRepository(private val db: DatabaseClient, private val mapper
 }
 
 @Repository
-class R2dbcBatchRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : BatchRepository {
+class R2dbcBatchRepository(private val db: DatabaseClient, private val mapper: JsonMapper, private val vault: ContentVault) : BatchRepository {
     // ---- archivos ----
     override suspend fun insert(tenantId: UUID, file: StoredFile) = db.sql(
         "INSERT INTO import_file (id, tenant_id, institution_id, name, size, sha256, received_at) VALUES (:id, :tenant, :institution, :name, :size, :sha, :at)",
     ).bind("id", file.id).bind("tenant", tenantId).bindOrNull("institution", file.institutionId).bind("name", file.name).bind("size", file.size).bind("sha", file.sha256).bind("at", file.receivedAt.utc()).await()
 
     override suspend fun appendChunk(tenantId: UUID, fileId: UUID, position: Int, data: ByteArray) =
-        db.sql("INSERT INTO import_file_chunk (tenant_id, file_id, position, data) VALUES (:tenant, :file, :position, :data)").bind("tenant", tenantId).bind("file", fileId).bind("position", position).bind("data", data).await()
+        db.sql("INSERT INTO import_file_chunk (tenant_id, file_id, position, data) VALUES (:tenant, :file, :position, :data)").bind("tenant", tenantId).bind("file", fileId).bind("position", position)
+            .bind("data", vault.seal(tenantId, "$fileId/$position", data)).await()
 
     override suspend fun chunk(tenantId: UUID, fileId: UUID, position: Int): ByteArray? =
         db.sql("SELECT data FROM import_file_chunk WHERE tenant_id = :tenant AND file_id = :file AND position = :position").bind("tenant", tenantId).bind("file", fileId).bind("position", position)
-            .map { r -> r.get("data", ByteArray::class.java)!! }.awaitSingleOrNull()
+            .map { r -> r.get("data", ByteArray::class.java)!! }.awaitSingleOrNull()?.let { vault.open(tenantId, "$fileId/$position", it) }
 
     override suspend fun file(tenantId: UUID, id: UUID): StoredFile? = db.sql("SELECT * FROM import_file WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id)
         .map { r -> StoredFile(r.uuid("id"), r.uuidOrNull("institution_id"), r.text("name"), r.long("size"), r.text("sha256"), r.instant("received_at")) }.awaitSingleOrNull()

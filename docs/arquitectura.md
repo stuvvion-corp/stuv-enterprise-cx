@@ -42,6 +42,11 @@
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
 39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
+41. **El segundo paso es de CX.** Management confirma quién es la persona; CX decide si esa sesión basta para lo que pide. Se comprueba en cada petición, junto con las reglas de acceso, y nadie puede exigirlo sin tener activo el suyo: así no se queda fuera.
+42. **El proveedor de la empresa no da acceso.** Solo confirma la identidad de alguien ya invitado, y la cuenta queda vinculada por su identificador, no por el correo. CX emite su propia sesión, corta y revocable.
+43. **Bloqueos para personas, transacciones para datos.** Un bloqueo caduca y avisa; la corrección la siguen dando las versiones y PostgreSQL. Un proceso exclusivo comprueba su bloqueo dentro de cada transacción que escribe, así que uno que se quedó atrás no pisa al que lo reemplazó.
+44. **Eliminar sin reescribir la historia.** Cada tabla con datos personales declara en la base cómo se exporta y cómo se elimina. Solo dos funciones, propiedad del migrador, pueden aplicarlo: leen a quién de una solicitud aprobada y el plazo de la configuración, no de quien llama. La aplicación sigue sin poder cambiar la historia.
+45. **Una clave por espacio.** Los archivos se cifran con la clave de su espacio, y esa con la del servidor. Cambiar la del servidor no obliga a reescribir archivos.
 
 ## Vista
 ```

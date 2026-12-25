@@ -1,11 +1,11 @@
 package org.stuvvion.cx.telecom.application
 
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.api.CallOutcome
@@ -173,8 +173,8 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
     override suspend fun recordings(tenantId: UUID, interactionId: UUID): List<RecordingView> =
         calls.recordings(tenantId, interactionId).map { RecordingView(it.id, it.startedAt, it.seconds, it.seconds != null && !it.deleted) }
 
-    override suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): Path? =
-        calls.recordings(tenantId, interactionId).find { it.id == recordingId && it.seconds != null && !it.deleted }?.let { store.find(it.file) }
+    override suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): StoredContent? =
+        calls.recordings(tenantId, interactionId).find { it.id == recordingId && it.seconds != null && !it.deleted }?.let { store.recording(tenantId, it.file) }
 
     suspend fun channelOf(tenantId: UUID, memberId: UUID): UUID? = calls.line(tenantId, memberId)?.channel
 

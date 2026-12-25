@@ -30,6 +30,7 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
 import org.stuvvion.cx.privacy.api.FileEraser
 import org.stuvvion.cx.privacy.api.FileStore
+import org.stuvvion.cx.shared.application.ContentVault
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import tools.jackson.core.JacksonException
@@ -116,20 +117,23 @@ class SimulatedAdapter(private val mapper: JsonMapper, private val clock: Clock)
 }
 
 /** Una carpeta del servidor. Vacía = no se admiten adjuntos. El nombre original solo está en la base. */
-class DiskAttachmentStore(directory: String) : AttachmentStore, FileEraser {
+class DiskAttachmentStore(directory: String, private val vault: ContentVault) : AttachmentStore, FileEraser {
     override val fileStore = FileStore.ATTACHMENT
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     override val ready = base != null
 
-    override suspend fun save(bytes: ByteArray): String = withContext(Dispatchers.IO) {
+    override suspend fun save(tenantId: UUID, bytes: ByteArray): String {
         val name = UUID.randomUUID().toString()
         val file = "${name.take(2)}/$name"
-        val path = base!!.resolve(file)
-        Files.createDirectories(path.parent)
-        Files.write(path, bytes)
-        file
+        val sealed = vault.seal(tenantId, file, bytes)
+        withContext(Dispatchers.IO) {
+            val path = base!!.resolve(file)
+            Files.createDirectories(path.parent)
+            Files.write(path, sealed)
+        }
+        return file
     }
-    override suspend fun read(file: String): ByteArray? = withContext(Dispatchers.IO) { path(file)?.takeIf(Files::isRegularFile)?.let(Files::readAllBytes) }
+    override suspend fun read(tenantId: UUID, file: String): ByteArray? = withContext(Dispatchers.IO) { path(file)?.takeIf(Files::isRegularFile)?.let(Files::readAllBytes) }?.let { vault.open(tenantId, file, it) }
     override suspend fun delete(file: String) { withContext(Dispatchers.IO) { path(file)?.let(Files::deleteIfExists) } }
     override suspend fun eraseFile(file: String) = ready && try { delete(file); true } catch (e: IOException) { log.error("attachment not erased: {}", e.javaClass.name); false }
     private val log = LoggerFactory.getLogger(javaClass)

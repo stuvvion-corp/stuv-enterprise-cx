@@ -22,7 +22,7 @@ Cuenta AWS, red, nodo, ECR, respaldos, SSM para secretos, Nginx/TLS, identidad d
 ## Riesgos
 1. **Capacidad del servidor.** Los límites de memoria de los servicios activos del compose suman 4,96 GB sobre 8 GB (sin CMS heredado). Cabe la API de CX (~640 MB), no la telefonía ni workers pesados junto al resto. Hay que medir antes de la Fase 4 y decidir nodo propio para medios.
 2. **Punto único de falla.** Un solo servidor y PostgreSQL en su disco raíz. RPO/RTO no definidos ni restauración de CX probada.
-3. **MFA.** La especificación lo exige y el inicio de sesión de clientes en Management no tiene TOTP. Debe añadirse en Management antes de tratar datos bancarios.
+3. **MFA.** CX tiene su propia verificación en dos pasos, pero viene opcional. Hay que exigirla (`security.secondStep`) antes de tratar datos bancarios.
 4. **Telefonía.** Requiere puertos UDP/TCP nuevos (SIP/RTP) en el Security Group, contrato con carrier e IP autorizada. Plazos externos.
 5. **ARM64.** Todas las imágenes, incluidas las de telecomunicaciones, deben compilar para ARM64.
 6. **Datos personales y bancarios.** LOPDP: finalidad, retención, encargado de tratamiento y contratos con cada banco antes de cargar datos reales.

@@ -10,6 +10,8 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.ReactiveTransactionManager
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
 import org.stuvvion.cx.audit.api.AuditSignals
@@ -160,8 +162,11 @@ import org.stuvvion.cx.security.application.AlertRecorder
 import org.stuvvion.cx.security.application.SecurityDesk
 import org.stuvvion.cx.security.application.SecurityRepository
 import org.stuvvion.cx.security.application.SecurityWatch
+import org.stuvvion.cx.shared.adapter.AesContentVault
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
+import org.stuvvion.cx.shared.adapter.R2dbcContentKeys
+import org.stuvvion.cx.shared.application.ContentVault
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
@@ -174,6 +179,7 @@ import org.stuvvion.cx.telecom.application.CallRepository
 import org.stuvvion.cx.telecom.application.CallerJourney
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import org.stuvvion.cx.telecom.application.RecordingStore
 import org.stuvvion.cx.telecom.application.SwitchEvents
 import org.stuvvion.cx.telecom.application.TelecomConfigRepository
@@ -348,8 +354,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = SettlementService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
 
     // ---- telefonía ----
-    @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
-    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String) = DiskRecordingStore(directory)
+    @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String, @Value("\${cx.keys.previous}") previous: List<String>): SecretBox = AesSecretBox(key, previous)
+    @Bean fun contentVault(box: SecretBox, db: DatabaseClient, manager: ReactiveTransactionManager): ContentVault = AesContentVault(box.ready, R2dbcContentKeys(db, manager, box))
+    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String, vault: ContentVault) = DiskRecordingStore(directory, vault)
     @Bean fun voiceSwitch(
         @Value("\${cx.telephony.nodes}") nodes: String, @Value("\${cx.telephony.esl-password}") password: String, @Value("\${cx.telephony.node-recordings-dir}") recordings: String,
         @Value("\${cx.telephony.music}") music: String, clock: Clock,
@@ -372,12 +379,14 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun recordingRetention(calls: CallRepository, store: RecordingStore, voices: VoiceDirectory, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) =
         RecordingRetention(calls, store, voices, settings, tx, clock)
 
+    @Bean fun recordingSealer(calls: CallRepository, store: RecordingStore, vault: ContentVault, voices: VoiceDirectory, tx: TenantTransaction, clock: Clock) = RecordingSealer(calls, store, vault, voices, tx, clock)
+
     // ---- omnicanal ----
     @Bean fun contactDesk(catalog: CatalogRepository, desk: DeskRepository): ContactDesk = ContactDeskService(catalog, desk)
     /** Un proveedor nuevo es otro adaptador en esta lista. */
     @Bean fun channelAdapters(mapper: JsonMapper, clock: Clock, @Value("\${cx.omnichannel.simulator}") simulator: Boolean) =
         ChannelAdapters(listOfNotNull(WebChatAdapter(), LinkVideoAdapter(), if (simulator) SimulatedAdapter(mapper, clock) else null))
-    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String) = DiskAttachmentStore(directory)
+    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String, vault: ContentVault) = DiskAttachmentStore(directory, vault)
     @Bean fun channelJournal(audit: AuditRecorder) = ChannelJournal(audit)
     @Bean fun channelConfigService(
         channels: ChannelRepository, adapters: ChannelAdapters, desk: ContactDesk, institutions: OrganizationService, box: SecretBox, access: AccessService, journal: ChannelJournal, clock: Clock,
