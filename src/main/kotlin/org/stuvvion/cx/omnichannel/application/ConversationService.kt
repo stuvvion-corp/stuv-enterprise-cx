@@ -16,6 +16,10 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.omnichannel.api.ReadyText
+import org.stuvvion.cx.omnichannel.api.WrittenConversation
+import org.stuvvion.cx.omnichannel.api.WrittenConversations
+import org.stuvvion.cx.omnichannel.api.WrittenMessage
 import org.stuvvion.cx.omnichannel.domain.Attachment
 import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.ChannelKind
@@ -62,7 +66,7 @@ class ConversationService(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val desk: ContactDesk, private val customers: Customers,
     private val people: Directory, private val region: RegionalPolicy, private val workload: WorkloadPolicy, private val institutions: Institutions, private val closer: ConversationCloser,
     private val store: AttachmentStore, private val gate: AccessGate, private val journal: ChannelJournal, private val clock: Clock,
-) {
+) : WrittenConversations {
     // ---- bandeja ----
     /** Renueva la presencia y, si la persona está disponible y tiene hueco, le entrega lo que espera. */
     suspend fun sync(caller: Caller): Inbox = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
@@ -117,6 +121,17 @@ class ConversationService(
         visible(caller, actor, id)
         val attachment = conversations.attachments(caller.tenantId, id, setOf(attachmentId)).singleOrNull() ?: throw NotFoundException("No existe ese adjunto.")
         attachment to (store.read(attachment.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
+    }
+
+    override suspend fun written(caller: Caller, actor: Actor, id: UUID): WrittenConversation? {
+        val c = try { visible(caller, actor, id).conversation } catch (e: NotFoundException) { return null }
+        val channel = channel(caller, c)
+        val names = listOfNotNull(conversations.contact(caller.tenantId, c.contactId)?.name, c.customerId?.let { customers.find(caller.tenantId, it)?.name })
+        val said = conversations.messages(caller.tenantId, id, null, READ_AT_ONCE).map { it.message }.filter { it.direction != MessageDirection.NOTE && it.body.isNotBlank() }
+        return WrittenConversation(
+            id, c.institutionId, c.agentId, channel.kind.name, c.subject, c.agentId == actor.memberId && c.status == ConversationStatus.ASSIGNED, names, said.map { WrittenMessage(it.direction == MessageDirection.OUT, it.body, it.createdAt) },
+            templates(caller, channel.kind).map { ReadyText(it.id, it.plan.name, it.plan.body) },
+        )
     }
 
     // ---- atender ----
@@ -353,6 +368,7 @@ class ConversationService(
 
     private companion object {
         const val PAGE = 50
+        const val READ_AT_ONCE = 200
         val ATTENDERS = setOf(Permission.CONTACT_AGENT, Permission.CONTACT_SUPERVISE)
         val OFFERS = setOf(Purpose.MARKETING, Purpose.SALES)
     }

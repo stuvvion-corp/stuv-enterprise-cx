@@ -46,6 +46,9 @@
 42. **Nada cruza instituciones.** Las sumas, los hallazgos y el modelo de leads de una institución salen solo de sus datos: lo aprendido con los clientes de un banco no se usa para otro.
 43. **Recomendar no es decidir.** Un hallazgo dice qué vio, con qué método y con qué datos; una persona lo acepta o lo descarta, y eso no cambia después. Aceptarlo no modifica campañas, plazos, contratos ni estados.
 44. **Migraciones en paralelo.** Cada rama usa su rango de números y Flyway acepta que lleguen desordenadas (`out-of-order`). Una migración no puede suponer que otra rama ya se aplicó.
+45. **La IA propone texto y nada más.** El modelo no recibe herramientas ni acceso a datos: lee una conversación con los datos personales ocultos y devuelve un borrador, un resumen o respuestas a preguntas. Está apagada hasta que el servidor tiene clave y el espacio la acepta. Cada consulta queda registrada.
+46. **La nota de calidad la pone una persona.** Las reglas revisan todas las atenciones y proponen; la IA solo contesta preguntas que una regla no puede medir, y solo cuando alguien lo pide. Nadie confirma las suyas.
+47. **Grabación en dos canales.** Cliente a la izquierda y quien atiende a la derecha. Ocupa el doble, pero se sabe con certeza quién dijo cada cosa. La transcripción vive lo mismo que su grabación.
 
 ## Vista
 ```

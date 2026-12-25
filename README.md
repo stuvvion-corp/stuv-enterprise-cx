@@ -23,7 +23,7 @@ Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8)
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `backoffice` | Operaciones de los bancos con sus estados, equivalencias, excepciones, entregas, casos y conciliación con las ventas. |
 | `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes de facturación, facturas y pagos registrados, ajustes y objeciones. |
-| `intelligence` | Tableros por área, pronósticos, personal necesario, hallazgos con su evidencia y probabilidad de conversión de los leads ([detalle](docs/inteligencia.md)). |
+| `intelligence` | Tableros por área, pronósticos, personal necesario, hallazgos con su evidencia, probabilidad de conversión de los leads, asistencia al agente, transcripción, temas y calidad ([detalle](docs/inteligencia.md)). |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
