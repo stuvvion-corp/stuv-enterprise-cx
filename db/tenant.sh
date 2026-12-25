@@ -19,9 +19,12 @@ tenant() { [[ "${1:-}" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]
 # La misma huella de migraciones en las dos bases, o las columnas podrían no coincidir.
 SCHEMA="SELECT md5(string_agg(version || ':' || checksum, ',' ORDER BY version)) FROM flyway_schema_history WHERE success AND version IS NOT NULL"
 
+# Registros que llenan las migraciones, iguales en todas las bases: no son de ningún espacio.
+GLOBAL="'flyway_schema_history','privacy_table','retention_table'"
+
 export_tenant() {
   local t orphan; t=$(tenant "${1:-}")
-  orphan=$(sql "$FROM" -c "SELECT string_agg(c.relname, ', ') FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname NOT IN ('tenant','flyway_schema_history')
+  orphan=$(sql "$FROM" -c "SELECT string_agg(c.relname, ', ') FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname NOT IN ('tenant',$GLOBAL)
     AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)")
   [ -z "$orphan" ] || die "hay tablas que no dicen de qué espacio es cada fila: $orphan"
   [ "$(sql "$FROM" -c "SELECT count(*) FROM tenant WHERE id = '$t'")" = 1 ] || die "ese espacio no está en la base de origen"
@@ -29,7 +32,7 @@ export_tenant() {
   schema=$(sql "$FROM" -c "$SCHEMA")
   tables=$(sql "$FROM" -c "SELECT quote_ident(c.relname), CASE c.relname WHEN 'tenant' THEN 'id' ELSE 'tenant_id' END, string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum)
     FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
-    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname NOT IN ('flyway_schema_history','tenant_closure') GROUP BY c.relname ORDER BY c.relname")
+    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname NOT IN ('tenant_closure',$GLOBAL) GROUP BY c.relname ORDER BY c.relname")
   # Una sola transacción de lectura: todas las tablas se copian como estaban en el mismo instante. Cada orden escribe un trozo del guion que leerá «import».
   { echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"
     echo "SELECT \$q\$SELECT pg_temp.begin_import('$schema');\$q\$;"
