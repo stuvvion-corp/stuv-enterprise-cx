@@ -13,8 +13,8 @@ import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 
-/** CUSTOMERS crea o completa fichas de clientes. RECORDS guarda los registros validados, por ejemplo la respuesta de un banco. */
-enum class ImportTarget { CUSTOMERS, RECORDS }
+/** CUSTOMERS crea o completa fichas de clientes. OPERATIONS lleva al back office lo que un banco dice de cada operación. RECORDS solo guarda los registros validados. */
+enum class ImportTarget { CUSTOMERS, OPERATIONS, RECORDS }
 
 /** DELIMITED cubre CSV y TXT con separador; FIXED_WIDTH, los TXT de posiciones fijas. */
 enum class FileFormat(val spreadsheet: Boolean = false, val nested: Boolean = false) { XLSX(true), XLS(true), DELIMITED, FIXED_WIDTH, JSON(nested = true), XML(nested = true) }
@@ -93,11 +93,12 @@ data class TemplatePlan(
         unique("números de columna", checked.mapNotNull { it.position })
         when (target) {
             ImportTarget.CUSTOMERS -> checkCustomers(checked)
-            ImportTarget.RECORDS -> {
+            ImportTarget.OPERATIONS, ImportTarget.RECORDS -> {
                 val keys = checked.filter { it.key }
                 if (keys.isEmpty()) throw InvalidInputException("Marca la columna que identifica cada registro, como el número de solicitud.")
                 if (keys.all { it.type.identifiesPerson }) throw InvalidInputException("Un registro no se identifica solo por los datos de la persona: marca también su número de operación.")
                 if (consents.isNotEmpty()) throw InvalidInputException("Los consentimientos solo se registran al importar clientes.")
+                if (target == ImportTarget.OPERATIONS) checkOperations(checked)
             }
         }
         val evidence = optionalText(consentEvidence, "Prueba del consentimiento", 300)
@@ -110,13 +111,29 @@ data class TemplatePlan(
 
     private fun checkCustomers(columns: List<ColumnPlan>) {
         val byField = columns.associateBy { it.field }
-        fun expect(field: String, vararg types: ValueType) = byField[field]?.let { if (it.type !in types) throw InvalidInputException("La columna «${it.label}» debe ser de tipo ${types.joinToString(" o ") { t -> t.name }}.") }
+        fun expect(field: String, vararg types: ValueType) = byField.expect(field, *types)
         if (byField[NAME]?.required != true) throw InvalidInputException("Para importar clientes hace falta una columna «$NAME» obligatoria.")
         if (listOf(DOCUMENT, EMAIL, PHONE).none { it in byField }) throw InvalidInputException("Para importar clientes hace falta al menos una columna «$DOCUMENT», «$EMAIL» o «$PHONE».")
         expect(DOCUMENT, ValueType.DOCUMENT, ValueType.CEDULA, ValueType.RUC)
         expect(EMAIL, ValueType.EMAIL)
         expect(PHONE, ValueType.PHONE)
     }
+
+    /** Las columnas con estos nombres tienen un significado; las demás se guardan con la operación, salvo las sensibles. */
+    private fun checkOperations(columns: List<ColumnPlan>) {
+        val byField = columns.associateBy { it.field }
+        byField.expect(STATUS, ValueType.TEXT)
+        byField.expect(STATUS_DATE, ValueType.DATE)
+        byField.expect(REASON, ValueType.TEXT)
+        byField.expect(PRODUCT, ValueType.TEXT)
+        byField.expect(AMOUNT, ValueType.DECIMAL, ValueType.INTEGER)
+        byField.expect(NAME, ValueType.TEXT)
+        byField.expect(DOCUMENT, ValueType.DOCUMENT, ValueType.CEDULA, ValueType.RUC)
+        if (STATUS_DATE in byField && STATUS !in byField) throw InvalidInputException("La columna «$STATUS_DATE» solo sirve junto a «$STATUS».")
+    }
+
+    private fun Map<String, ColumnPlan>.expect(field: String, vararg types: ValueType) =
+        this[field]?.let { if (it.type !in types) throw InvalidInputException("La columna «${it.label}» debe ser de tipo ${types.joinToString(" o ") { t -> t.name }}.") }
 
     /** Por el nombre del archivo; `*` equivale a cualquier texto. Sin patrón, vale cualquiera. */
     fun acceptsName(name: String): Boolean {
@@ -129,6 +146,13 @@ data class TemplatePlan(
         const val DOCUMENT = "documento"
         const val EMAIL = "correo"
         const val PHONE = "telefono"
+        const val STATUS = "estado"
+        const val STATUS_DATE = "fecha_estado"
+        const val REASON = "motivo"
+        const val PRODUCT = "producto"
+        const val AMOUNT = "monto"
+        /** Lo que el back office entiende de un archivo de operaciones. */
+        val OPERATION_FIELDS = setOf(STATUS, STATUS_DATE, REASON, PRODUCT, AMOUNT, NAME, DOCUMENT)
         val CHARSETS = setOf("UTF-8", "ISO-8859-1", "windows-1252", "UTF-16")
     }
 }

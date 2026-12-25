@@ -25,7 +25,7 @@ import org.stuvvion.cx.ingestion.adapter.distrust
 import org.stuvvion.cx.ingestion.application.FileKind
 import org.stuvvion.cx.ingestion.application.ReadOptions
 import org.stuvvion.cx.ingestion.application.Slice
-import org.stuvvion.cx.ingestion.application.csvLine
+import org.stuvvion.cx.shared.domain.csvLine
 import org.stuvvion.cx.ingestion.domain.ChannelPlan
 import org.stuvvion.cx.ingestion.domain.ColumnPlan
 import org.stuvvion.cx.ingestion.domain.FileFormat

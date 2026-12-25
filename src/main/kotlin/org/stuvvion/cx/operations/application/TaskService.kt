@@ -18,6 +18,7 @@ import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.operations.api.NewTask
 import org.stuvvion.cx.operations.api.Priority
+import org.stuvvion.cx.operations.api.TaskRef
 import org.stuvvion.cx.operations.api.Tasks
 import org.stuvvion.cx.operations.domain.Distribution
 import org.stuvvion.cx.operations.domain.EntryKind
@@ -114,9 +115,7 @@ class TaskService(
 
     suspend fun complete(caller: Caller, id: UUID, result: String): WorkItemDetail = own(caller, id) { actor, item, queue ->
         val text = requiredText(result, "Resultado", 500)
-        if (queue.plan.evidenceRequired && !items.hasEvidence(caller.tenantId, id)) throw ConflictException("Esta cola exige registrar una evidencia antes de completar.")
-        // Si estaba en espera, el plazo vuelve a contar: así se sabe si se cumplió.
-        close(caller.tenantId, item.resumed(clock.instant(), calendar(caller.tenantId, queue)), queue, ItemStatus.DONE, text, actor.email, caller.correlationId)
+        done(caller.tenantId, item, queue, text, actor.email, caller.correlationId)
         record(caller, actor, "task.completed", id, null, mapOf("result" to text))
     }
 
@@ -180,6 +179,14 @@ class TaskService(
         val item = items.lock(tenantId, taskId)?.takeIf { !it.status.closed } ?: return
         close(tenantId, item, queue(tenantId, item.queueId), ItemStatus.CANCELLED, reason, by, correlationId)
     }
+
+    override suspend fun finish(tenantId: UUID, taskId: UUID, result: String, by: String, correlationId: String) {
+        val item = items.lock(tenantId, taskId)?.takeIf { !it.status.closed } ?: return
+        done(tenantId, item, queue(tenantId, item.queueId), result, by, correlationId)
+    }
+
+    override suspend fun about(tenantId: UUID, subjectId: UUID) =
+        items.about(tenantId, subjectId).map { v -> TaskRef(v.item.id, v.item.title, v.queueName, v.assigneeName, v.item.status.name, v.item.dueAt, v.item.result) }
 
     // ---- periódico ----
     /** Libera lo de quien ya no puede trabajar, reparte lo pendiente y avisa de lo vencido. Cada espacio en su transacción: el fallo de uno no detiene a los demás. */
@@ -246,6 +253,12 @@ class TaskService(
     private suspend fun change(tenantId: UUID, item: WorkItem, text: String, by: String) {
         items.update(tenantId, item)
         items.append(tenantId, item.id, EntryKind.CHANGE, text, clock.instant(), by)
+    }
+
+    private suspend fun done(tenantId: UUID, item: WorkItem, queue: WorkQueue, result: String, by: String, correlationId: String) {
+        if (queue.plan.evidenceRequired && !items.hasEvidence(tenantId, item.id)) throw ConflictException("La cola «${queue.plan.name}» exige registrar una evidencia antes de completar la tarea.")
+        // Si estaba en espera, el plazo vuelve a contar: así se sabe si se cumplió.
+        close(tenantId, item.resumed(clock.instant(), calendar(tenantId, queue)), queue, ItemStatus.DONE, result, by, correlationId)
     }
 
     private suspend fun close(tenantId: UUID, item: WorkItem, queue: WorkQueue, status: ItemStatus, result: String, by: String, correlationId: String) {

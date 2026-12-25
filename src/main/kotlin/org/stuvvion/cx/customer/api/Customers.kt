@@ -46,6 +46,8 @@ data class ImportOutcome(val customerId: UUID, val created: Boolean)
 interface Customers {
     /** Crea la ficha o, si su documento ya existe en la misma institución, añade los contactos que falten. Nunca cambia el nombre ni pisa un consentimiento ya registrado. */
     suspend fun import(caller: Caller, actor: Actor, customer: ImportedCustomer): ImportOutcome
+    /** Quién tiene ese documento en [institutionId]; null si nadie. */
+    suspend fun byDocument(tenantId: UUID, institutionId: UUID?, document: String): CustomerRef?
     /** Si la ficha se unió a otra, devuelve la que sobrevive. */
     suspend fun find(tenantId: UUID, id: UUID): CustomerRef?
     /** La ficha y las que se unieron a ella: lo registrado con cualquiera de esos identificadores es suyo. */

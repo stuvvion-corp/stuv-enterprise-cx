@@ -1,14 +1,20 @@
 package org.stuvvion.cx.ingestion.application
 
+import java.math.BigDecimal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.backoffice.api.BankOperations
+import org.stuvvion.cx.backoffice.api.Reported
+import org.stuvvion.cx.backoffice.api.ReportedOperation
 import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.ImportedCustomer
 import org.stuvvion.cx.events.api.DomainEvent
@@ -40,7 +46,7 @@ private class LostClaim : RuntimeException()
  */
 class BatchWorker(
     private val batches: BatchRepository, private val templates: TemplateRepository, private val directory: IngestionDirectory, private val intake: IntakeService, private val files: FileTools, private val scanner: MalwareScanner,
-    private val customers: Customers, private val events: EventPublisher, private val audit: AuditTrail, private val spool: Spool, private val tx: TenantTransaction, private val clock: Clock, private val maxRows: Int,
+    private val customers: Customers, private val operations: BankOperations, private val events: EventPublisher, private val audit: AuditTrail, private val spool: Spool, private val tx: TenantTransaction, private val clock: Clock, private val maxRows: Int,
     private val onFailure: (Exception) -> Unit,
 ) {
     /** Un paso por espacio, para que uno con mucho trabajo no deje esperando a los demás. false = no había nada. */
@@ -196,7 +202,7 @@ class BatchWorker(
                 val pending = tx.inTenant(tenantId) { batches.rows(tenantId, batch.id, RowStatus.VALID, 0, APPLY) }
                 if (pending.isEmpty()) break
                 try {
-                    writing { pending.forEach { customer(plan, it) } }
+                    writing { pending.forEach { use(plan, it) } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: LostClaim) {
@@ -210,7 +216,11 @@ class BatchWorker(
                 val done = batch.copy(status = BatchStatus.COMPLETED, counts = batches.count(tenantId, batch.id), finishedAt = clock.instant())
                 batches.save(tenantId, done)
                 val c = done.counts
-                val text = if (plan.target == ImportTarget.RECORDS) "Terminado: ${c.applied} aceptados y ${c.rejected} rechazados" else "Terminado: ${c.applied} clientes nuevos, ${c.existing} que ya existían, ${c.rejected} rechazados y ${c.failed} que no se pudieron aplicar"
+                val text = "Terminado: " + when (plan.target) {
+                    ImportTarget.RECORDS -> "${c.applied} aceptados y ${c.rejected} rechazados"
+                    ImportTarget.CUSTOMERS -> "${c.applied} clientes nuevos, ${c.existing} que ya existían, ${c.rejected} rechazados y ${c.failed} que no se pudieron aplicar"
+                    ImportTarget.OPERATIONS -> "${c.applied} operaciones nuevas o con cambios, ${c.existing} sin novedades, ${c.rejected} rechazadas y ${c.failed} que no se pudieron aplicar"
+                }
                 batches.log(tenantId, batch.id, false, text, clock.instant(), SYSTEM)
                 record("import_batch.completed", mapOf("applied" to c.applied, "existing" to c.existing, "rejected" to c.rejected, "failed" to c.failed))
                 events.publish(
@@ -223,7 +233,7 @@ class BatchWorker(
         }
 
         private suspend fun alone(plan: TemplatePlan, row: ImportedRow) = try {
-            writing { customer(plan, row) }
+            writing { use(plan, row) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: LostClaim) {
@@ -232,6 +242,24 @@ class BatchWorker(
             if (e !is CxException) onFailure(e)
             writing { batches.update(tenantId, batch.id, row.copy(status = RowStatus.FAILED, issues = listOf(Issue(null, (e as? CxException)?.message ?: "No se pudo guardar.")))) }
             Unit
+        }
+
+        private suspend fun use(plan: TemplatePlan, row: ImportedRow) = if (plan.target == ImportTarget.OPERATIONS) operation(plan, row) else customer(plan, row)
+
+        private var receivedAt: Instant? = null
+
+        private suspend fun operation(plan: TemplatePlan, row: ImportedRow) {
+            // Volver a procesar un archivo antiguo no lo hace más reciente: vale el día en que llegó.
+            val received = receivedAt ?: batches.file(tenantId, batch.fileId)!!.receivedAt.also { receivedAt = it }
+            val extra = plan.columns.filter { !it.key && !it.sensitive && it.field !in TemplatePlan.OPERATION_FIELDS }.mapNotNull { c -> row.data[c.field]?.let { c.label to it } }.toMap()
+            val result = operations.report(
+                claim.caller(tenantId), responsible(),
+                ReportedOperation(
+                    batch.institutionId, row.key!!, row.data[TemplatePlan.STATUS], row.data[TemplatePlan.STATUS_DATE]?.let(LocalDate::parse), row.data[TemplatePlan.REASON], row.data[TemplatePlan.PRODUCT],
+                    row.data[TemplatePlan.AMOUNT]?.let(::BigDecimal), row.data[TemplatePlan.NAME], row.data[TemplatePlan.DOCUMENT], extra, received, batch.id, row.number,
+                ),
+            )
+            batches.update(tenantId, batch.id, row.copy(status = if (result == Reported.SAME) RowStatus.EXISTING else RowStatus.APPLIED))
         }
 
         private suspend fun customer(plan: TemplatePlan, row: ImportedRow) {

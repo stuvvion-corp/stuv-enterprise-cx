@@ -1,5 +1,6 @@
 package org.stuvvion.cx.operations.api
 
+import java.time.Instant
 import java.util.UUID
 
 /** De menor a mayor. */
@@ -11,6 +12,9 @@ data class NewTask(
     val subjectType: String?, val subjectId: UUID?, val runId: UUID?, val by: String, val correlationId: String,
 )
 
+/** Una tarea, vista desde el registro del que trata. [status]: OPEN, IN_PROGRESS, WAITING, DONE o CANCELLED. */
+data class TaskRef(val id: UUID, val title: String, val queue: String, val assignee: String?, val status: String, val dueAt: Instant?, val result: String?)
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Tasks {
     /** Colas activas, por id. */
@@ -21,4 +25,8 @@ interface Tasks {
     suspend fun escalate(tenantId: UUID, taskId: UUID, priority: Priority?, queueId: UUID?, reason: String, by: String): Boolean
     /** Cancela la tarea si sigue abierta. */
     suspend fun withdraw(tenantId: UUID, taskId: UUID, reason: String, by: String, correlationId: String)
+    /** Completa la tarea si sigue abierta. Falla si a su cola le falta una evidencia. */
+    suspend fun finish(tenantId: UUID, taskId: UUID, result: String, by: String, correlationId: String)
+    /** Las tareas que tratan de [subjectId], las abiertas primero. */
+    suspend fun about(tenantId: UUID, subjectId: UUID): List<TaskRef>
 }

@@ -103,6 +103,9 @@ class R2dbcWorkItemRepository(private val db: DatabaseClient) : WorkItemReposito
     override suspend fun find(tenantId: UUID, id: UUID): WorkItemView? =
         db.sql("$VIEW WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toView() }.awaitSingleOrNull()
 
+    override suspend fun about(tenantId: UUID, subjectId: UUID): List<WorkItemView> =
+        db.sql("$VIEW WHERE t.tenant_id = :tenant AND t.subject_id = :subject ORDER BY $ORDER LIMIT 50").bind("tenant", tenantId).bind("subject", subjectId).map { r -> r.toView() }.flow().toList()
+
     override suspend fun lock(tenantId: UUID, id: UUID): WorkItem? =
         db.sql("SELECT * FROM work_item WHERE tenant_id = :tenant AND id = :id FOR UPDATE").bind("tenant", tenantId).bind("id", id).map { r -> r.toItem() }.awaitSingleOrNull()
 

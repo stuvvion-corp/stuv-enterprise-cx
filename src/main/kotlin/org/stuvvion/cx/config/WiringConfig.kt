@@ -15,6 +15,18 @@ import org.springframework.web.reactive.result.method.annotation.ArgumentResolve
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
+import org.stuvvion.cx.backoffice.api.BankOperations
+import org.stuvvion.cx.backoffice.application.BackofficeJournal
+import org.stuvvion.cx.backoffice.application.CaseRepository
+import org.stuvvion.cx.backoffice.application.CaseService
+import org.stuvvion.cx.backoffice.application.DeliveryRepository
+import org.stuvvion.cx.backoffice.application.DeliveryService
+import org.stuvvion.cx.backoffice.application.OperationRepository
+import org.stuvvion.cx.backoffice.application.OperationService
+import org.stuvvion.cx.backoffice.application.ReconciliationRepository
+import org.stuvvion.cx.backoffice.application.ReconciliationService
+import org.stuvvion.cx.backoffice.application.StatusRepository
+import org.stuvvion.cx.backoffice.application.StatusService
 import org.stuvvion.cx.banking.application.PortalService
 import org.stuvvion.cx.configuration.adapter.R2dbcSettingRepository
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
@@ -44,6 +56,7 @@ import org.stuvvion.cx.events.application.EventDispatcher
 import org.stuvvion.cx.events.application.EventRepository
 import org.stuvvion.cx.events.application.FailedEventService
 import org.stuvvion.cx.events.application.OutboxPublisher
+import org.stuvvion.cx.growth.api.Sales
 import org.stuvvion.cx.growth.application.ActivityRepository
 import org.stuvvion.cx.growth.application.ActivityService
 import org.stuvvion.cx.growth.application.AutomationRepository
@@ -243,6 +256,25 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun runService(workflows: WorkflowRepository, runs: RunRepository, tasks: Tasks, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
         RunService(workflows, runs, tasks, institutions, access, audit, clock)
 
+    // ---- back office ----
+    @Bean fun backofficeJournal(audit: AuditRecorder, events: EventPublisher) = BackofficeJournal(audit, events)
+    @Bean fun operationStatusService(statuses: StatusRepository, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: BackofficeJournal, clock: Clock) =
+        StatusService(statuses, institutions, settings, access, journal, clock)
+    @Bean fun operationService(
+        operations: OperationRepository, statuses: StatusRepository, deliveries: DeliveryRepository, sales: Sales, customers: Customers, tasks: Tasks, institutions: OrganizationService, settings: R2dbcSettingRepository,
+        access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = OperationService(operations, statuses, deliveries, sales, customers, tasks, institutions, settings, access, journal, tx, clock)
+    @Bean fun deliveryService(
+        deliveries: DeliveryRepository, operations: OperationRepository, statuses: StatusRepository, service: OperationService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
+        journal: BackofficeJournal, clock: Clock,
+    ) = DeliveryService(deliveries, operations, statuses, service, institutions, settings, access, journal, clock)
+    @Bean fun caseService(
+        cases: CaseRepository, operations: OperationRepository, customers: Customers, tasks: Tasks, institutions: OrganizationService, access: AccessService, journal: BackofficeJournal, clock: Clock,
+    ) = CaseService(cases, operations, customers, tasks, institutions, access, journal, clock)
+    @Bean fun reconciliationService(
+        repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = ReconciliationService(repository, sales, institutions, settings, access, journal, tx, clock)
+
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
     @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String): RecordingStore = DiskRecordingStore(directory)
@@ -319,11 +351,11 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
     ) = ChannelService(channels, batches, templates, directory, intake, spool, secrets, SshKeyCheck(), institutions, access, tx, audit, clock)
     @Bean fun batchWorker(
-        batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, files: FileTools, scanner: MalwareScanner, customers: Customers, events: EventPublisher, audit: AuditRecorder,
+        batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, files: FileTools, scanner: MalwareScanner, customers: Customers, operations: BankOperations, events: EventPublisher, audit: AuditRecorder,
         spool: Spool, tx: TenantTransaction, clock: Clock, @Value("\${cx.ingestion.max-rows}") maxRows: Int,
     ): BatchWorker {
         val log = LoggerFactory.getLogger(BatchWorker::class.java)
-        return BatchWorker(batches, templates, directory, intake, files, scanner, customers, events, audit, spool, tx, clock, maxRows) { log.error("batch step failed: {}", it.javaClass.name) }
+        return BatchWorker(batches, templates, directory, intake, files, scanner, customers, operations, events, audit, spool, tx, clock, maxRows) { log.error("batch step failed: {}", it.javaClass.name) }
     }
     @Bean fun sftpIntake(
         channels: ChannelService, spool: Spool, @Value("\${cx.ingestion.spool-dir}") directory: String, @Value("\${cx.ingestion.sftp-port}") port: Int, @Value("\${cx.ingestion.sftp-host-key}") hostKey: String,

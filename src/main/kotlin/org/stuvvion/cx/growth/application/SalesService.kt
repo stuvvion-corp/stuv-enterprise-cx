@@ -2,10 +2,13 @@ package org.stuvvion.cx.growth.application
 
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.growth.api.SaleRef
+import org.stuvvion.cx.growth.api.Sales
 import org.stuvvion.cx.growth.domain.HistoryEntry
 import org.stuvvion.cx.growth.domain.Lead
 import org.stuvvion.cx.growth.domain.Opportunity
@@ -36,7 +39,7 @@ fun interface OpportunityOpener {
 class SalesService(
     private val sales: SalesRepository, private val customers: Customers, private val institutions: Institutions,
     private val gate: AccessGate, private val journal: GrowthJournal, private val clock: Clock,
-) : OpportunityOpener {
+) : OpportunityOpener, Sales {
     // ---- etapas ----
     suspend fun stages(caller: Caller): List<Stage> = gate.allow(caller, Permission.GROWTH_READ) { sales.stages(caller.tenantId) }
 
@@ -164,6 +167,12 @@ class SalesService(
         journal.publish(caller, actor, "SaleRegistered", sale.id, institutionId, customerId, "${sale.product} por USD ${sale.amount.toPlainString()}", facts(sale))
         return sale.id
     }
+
+    // ---- para otros contextos ----
+    override suspend fun find(tenantId: UUID, id: UUID): SaleRef? = sales.sale(tenantId, id)?.sale?.ref()
+    override suspend fun byReference(tenantId: UUID, institutionId: UUID?, reference: String): SaleRef? = sales.saleByReference(tenantId, institutionId, reference)?.ref()
+    override suspend fun between(tenantId: UUID, institutionId: UUID?, from: Instant, to: Instant, limit: Int): List<SaleRef> = sales.salesBetween(tenantId, institutionId, from, to, limit).map { it.ref() }
+    private fun Sale.ref() = SaleRef(id, institutionId, customerId, externalReference, product, amount, status == SaleStatus.CANCELLED, soldAt)
 
     // ---- interno ----
     private suspend fun save(caller: Caller, actor: Actor, before: Opportunity, after: Opportunity, action: String, text: String): OpportunityView {
