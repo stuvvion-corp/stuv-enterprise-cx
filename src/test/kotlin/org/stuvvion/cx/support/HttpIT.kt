@@ -64,7 +64,7 @@ abstract class HttpIT {
 
     companion object {
         val JSON: JsonMapper = JsonMapper.builder().build()
-        private val enabled = List(100) { UUID.randomUUID() }
+        private val enabled = List(500) { UUID.randomUUID() }
         private val next = java.util.concurrent.atomic.AtomicInteger()
         private fun newOrganization() = enabled[next.getAndIncrement()]
 
@@ -81,6 +81,8 @@ abstract class HttpIT {
             registry.add("cx.management.url") { FakeManagement.url }
             registry.add("cx.public.client-ip-header") { "X-Real-IP" }
             registry.add("cx.events.poll-interval") { "200ms" }
+            registry.add("cx.operations.sweep-interval") { "300ms" }
+            registry.add("cx.workflow.interval") { "200ms" }
             registry.add("cx.mail.host") { "127.0.0.1" }
             registry.add("cx.mail.port") { FakeSmtp.port }
             registry.add("cx.mail.from") { "no-responder@andino.ec" }
