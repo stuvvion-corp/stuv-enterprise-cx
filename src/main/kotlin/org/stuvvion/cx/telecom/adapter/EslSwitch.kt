@@ -166,7 +166,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
 
     /** Donde hay tonos, las acciones se separan con ^ y no con comas, que forman parte del tono. Todos los datos son UUID, teléfonos normalizados o dígitos ya comprobados: nada de lo que escribe una persona llega sin filtrar. */
     private fun command(order: Order): String = when (order) {
-        is Order.Dial -> "bgapi originate {origination_uuid=${order.channel},cx_out=true,hangup_after_bridge=true,ignore_early_media=true,originate_timeout=${order.timeout.seconds}," +
+        is Order.Dial -> "bgapi originate {origination_uuid=${order.channel},cx_out=true,RECORD_STEREO=true,hangup_after_bridge=true,ignore_early_media=true,originate_timeout=${order.timeout.seconds}," +
             (if (order.secure) "rtp_secure_media=mandatory," else "") + (if (order.detectMachines) "execute_on_answer=avmd_start," else "") + "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
         is Order.Ringback -> "bgapi uuid_broadcast ${order.line} tone_stream://%(1200,4600,425);loops=-1 aleg"
         is Order.Connect -> "bgapi uuid_bridge ${order.line} ${order.channel}\nJob-UUID: ${order.channel}"
@@ -175,7 +175,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
         is Order.Join -> "bgapi uuid_bridge ${order.line} ${order.channel}" + THEN + "bgapi sched_api +1 none uuid_transfer ${order.helper} 'three_way:${order.channel},park:' inline"
         is Order.TakeMessage -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^sleep:300^playback:$recordings/${order.greeting}^playback:tone_stream://%(400,100,800)^" +
             "record:$recordings/${order.file} ${order.seconds} 100 $SILENCE^hangup:NORMAL_CLEARING' inline"
-        is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline"
+        is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:$music' inline"
         is Order.Menu -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:cx_step=${order.step}^set:cx_key=^sleep:300^" + (
             if (order.keys.isEmpty()) "playback:$recordings/${order.file}"
             else "play_and_get_digits:1 1 ${order.attempts} ${order.seconds * 1000} none $recordings/${order.file} silence_stream://250 cx_key [${order.keys.joinToString("")}]"

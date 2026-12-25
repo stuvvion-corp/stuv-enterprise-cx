@@ -15,7 +15,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 8 | Back office y conciliación | 7 | En revisión (sin archivos reales de ningún banco) |
 | 9 | Operaciones y workflow | 8 | Fusionada; lo ligado al back office, en revisión con la 8 |
 | 10 | Revenue | 8, 9 | En revisión (sin contratos reales; la factura electrónica espera la clave de STUVVION Facturación) |
-| 11 | Inteligencia e IA | datos de 3–10 | Pendiente |
+| 11 | Inteligencia e IA | datos de 3–10 | En revisión |
 | 12 | Escala empresarial | métricas reales | Pendiente |
 | 13 | Nube privada / on-premise | 12 | Pendiente |
 
@@ -197,3 +197,25 @@ Pendiente:
 - **Emitir la primera factura:** falta la clave de STUVVION Facturación y el punto de emisión, que se registran en Ingresos. Conexión directa con un sistema contable: hoy, el CSV de asientos.
 - Ajustes que el sistema proponga, y repartir ingresos por campaña o persona.
 - Probar con un contrato real y medir con volumen real.
+
+## Fase 11: completado y pendiente
+Completado (métodos y rutas en `inteligencia.md`):
+- **Tableros:** ejecutivo, Contact Center, marketing, ventas, operaciones, ingresos y calidad de datos, comparados con el periodo anterior y con exportación a CSV.
+- **Pronósticos** con su error medido y **personal necesario** por cola y media hora.
+- **Hallazgos:** anomalías, optimización de campañas, cuellos de botella, conciliación, ingresos sin cobrar y calidad de datos, con su evidencia y la decisión de una persona.
+- **Probabilidad de conversión de los leads**, por institución y con motivos.
+- **Asistencia al agente:** plantillas sugeridas sin IA; respuesta sugerida y resumen con Claude.
+- **Transcripción** de las llamadas con Whisper, **temas** y ritmo de la conversación.
+- **Calidad automática:** pautas con reglas, nota propuesta para cada atención y confirmación de una persona.
+- Permisos `intelligence.read` e `intelligence.decide`, y un inicio nuevo para los flujos.
+
+**No está probado** con la API de Claude ni con un Whisper reales, porque no hay claves ni servidor: las pruebas usan imitaciones que hablan sus protocolos. La grabación en dos canales sí se probó con FreeSWITCH 1.10.12.
+Tampoco está probado con datos reales ni con volumen: los umbrales son un punto de partida y hay que ajustarlos con los primeros meses de operación.
+
+Pendiente:
+- Ayuda durante la llamada, mientras se habla: necesita transcripción en directo.
+- Incluir las transcripciones, los borradores de la IA y las probabilidades en la exportación y el borrado de datos de una persona (LOPDP).
+- La nota de las conversaciones escritas no suma todavía en el indicador «Calidad» del tablero, que es de llamadas.
+- Metas por indicador, tableros que cada persona arme y envío programado de reportes.
+- Feriados y campañas futuras en el pronóstico.
+- Medir el repaso diario con millones de llamadas.

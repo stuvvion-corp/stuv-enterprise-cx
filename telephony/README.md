@@ -43,6 +43,7 @@ Las de CX están en `.env.example`. Las contraseñas y claves se generan por amb
 | `/internal/telephony` de CX | Solo el nodo. Nginx no debe publicar `/internal`. |
 
 El contenedor necesita red `host`: publicar miles de puertos UDP uno a uno no funciona bien. Con `tty: true` los avisos salen al registro en el momento.
+Cada llamada se graba en dos canales, el cliente a la izquierda y quien atiende a la derecha: unos 1,9 MB por minuto.
 La carpeta `/recordings` tiene que ser la misma para el nodo y para CX (los dos usan el usuario 10001).
 
 ## Cifrado con el carrier

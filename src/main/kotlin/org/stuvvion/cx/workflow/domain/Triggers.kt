@@ -80,6 +80,13 @@ object Triggers {
             "RevenueDisputeOpened", "Se objeta un cobro", "revenue_dispute",
             listOf(Fact("reference", "Número de operación"), Fact("concept", "Concepto"), Fact("amount", "Monto objetado", FactType.NUMBER), reason, Fact("batch", "Lote", FactType.NUMBER)),
         ),
+        Trigger(
+            "FindingOpened", "Se detecta un hallazgo", "finding",
+            listOf(
+                Fact("title", "Hallazgo"), Fact("severity", "Gravedad", options = listOf("LOW", "MEDIUM", "HIGH")),
+                Fact("area", "Área", options = listOf("CONTACT_CENTER", "MARKETING", "SALES", "OPERATIONS", "REVENUE", "DATA_QUALITY")),
+            ),
+        ),
         Trigger("WorkItemCreated", "Se crea una tarea", TASK, task),
         Trigger("WorkItemOverdue", "Vence el plazo de una tarea", TASK, task),
         Trigger(TASK_DONE, "Se completa una tarea", TASK, task + Fact("result", "Resultado")),

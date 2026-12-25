@@ -8,6 +8,7 @@ poi = "5.5.1"
 sshd = "2.19.0"
 bouncycastle = "1.84"
 greenmail = "2.1.18"
+anthropic = "3.27.0"
 
 [libraries]
 boot-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux" }
@@ -35,6 +36,9 @@ sshd-sftp = { module = "org.apache.sshd:sshd-sftp", version.ref = "sshd" }
 bouncycastle-provider = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 angus-mail = { module = "org.eclipse.angus:angus-mail" }
+
+# Solo se usa si hay una clave de IA configurada.
+anthropic = { module = "com.anthropic:anthropic-java", version.ref = "anthropic" }
 
 springdoc-webflux-ui = { module = "org.springdoc:springdoc-openapi-starter-webflux-ui", version.ref = "springdoc" }
 
