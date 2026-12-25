@@ -167,6 +167,12 @@ class RealtimeIT : HttpIT() {
         assertEquals("AVAILABLE", line.view("DESK", 3).text("state"))
     }
 
+    @Test fun `a ping gets an answer, so the application knows the network is alive`() {
+        val line = line(workspace())
+        line.say("type" to "ping")
+        assertEquals("pong", line.next()?.text("type"))
+    }
+
     @Test fun `a connection without a valid token does not last`() {
         val c = Center()
         val invalid = Line().apply { say("type" to "auth", "token" to "no") }

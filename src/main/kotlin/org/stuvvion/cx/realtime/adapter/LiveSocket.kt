@@ -46,7 +46,7 @@ import reactor.core.publisher.Mono
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** Todo lo que manda el servidor. `type`: ready, view, error. */
+/** Todo lo que manda el servidor. `type`: ready, view, error, pong. */
 data class LiveMessage(val type: String, val topic: String? = null, val body: Any? = null, val status: Int? = null, val code: String? = null, val message: String? = null)
 
 @Configuration
@@ -66,7 +66,7 @@ class RealtimeConfig {
  *  - `{"type":"auth","token":"…"}` antes de 10 s, y otra vez con el token nuevo antes de que caduque el anterior;
  *  - `{"type":"watch","topics":["DESK","INBOX","CONVERSATION:id"]}`: lo que quiere seguir, en lugar de lo anterior;
  *  - `{"type":"refresh","topic":"DESK"}`: volver a mirar ya;
- *  - `{"type":"ping"}` cada 15 s. Tras 40 s de silencio se cierra: de esta conexión depende la presencia en el Contact Center.
+ *  - `{"type":"ping"}` cada 15 s, y se le contesta `pong`: así nota que la red se cortó. Tras 40 s de silencio se cierra: de esta conexión depende la presencia en el Contact Center.
  *
  * Seguir DESK o INBOX equivale a consultar `desk/sync` o la bandeja: mantiene la presencia y reparte trabajo.
  */
@@ -131,7 +131,7 @@ class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecod
             val json = runCatching { mapper.readTree(text) }.getOrNull() ?: return close(CloseStatus.BAD_DATA)
             when (json.string("type")) {
                 "auth" -> signIn(json.string("token").orEmpty())
-                "ping" -> {}
+                "ping" -> out.send(LiveMessage("pong"))
                 "watch" -> if (caller == null) close(UNAUTHORIZED) else watch(scope, json["topics"]?.toList().orEmpty().mapNotNull { t -> Subject.of(t.stringValue("")) }.toSet())
                 "refresh" -> Subject.of(json.string("topic").orEmpty())?.let { following[it]?.second?.trySend(Unit) }
             }
