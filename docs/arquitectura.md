@@ -42,6 +42,10 @@
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
 39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
+41. **Inteligencia lee, no escribe.** Es el único módulo que consulta las tablas de los demás, dentro de RLS y sin modificarlas. Lo hace en segundo plano y guarda sumas por día e institución (`metric_day`), que se pueden rehacer. Los tableros solo leen esas sumas.
+42. **Nada cruza instituciones.** Las sumas, los hallazgos y el modelo de leads de una institución salen solo de sus datos: lo aprendido con los clientes de un banco no se usa para otro.
+43. **Recomendar no es decidir.** Un hallazgo dice qué vio, con qué método y con qué datos; una persona lo acepta o lo descarta, y eso no cambia después. Aceptarlo no modifica campañas, plazos, contratos ni estados.
+44. **Migraciones en paralelo.** Cada rama usa su rango de números y Flyway acepta que lleguen desordenadas (`out-of-order`). Una migración no puede suponer que otra rama ya se aplicó.
 
 ## Vista
 ```

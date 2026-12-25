@@ -99,6 +99,14 @@ import org.stuvvion.cx.ingestion.application.MalwareScanner
 import org.stuvvion.cx.ingestion.application.Spool
 import org.stuvvion.cx.ingestion.application.TemplateRepository
 import org.stuvvion.cx.ingestion.application.TemplateService
+import org.stuvvion.cx.intelligence.application.Analyst
+import org.stuvvion.cx.intelligence.application.DashboardService
+import org.stuvvion.cx.intelligence.application.FindingRepository
+import org.stuvvion.cx.intelligence.application.FindingService
+import org.stuvvion.cx.intelligence.application.LeadModelRepository
+import org.stuvvion.cx.intelligence.application.MetricRepository
+import org.stuvvion.cx.intelligence.application.Observatory
+import org.stuvvion.cx.intelligence.application.PredictionService
 import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
@@ -299,6 +307,14 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun settlementService(
         billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
     ) = SettlementService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
+
+    // ---- inteligencia ----
+    @Bean fun dashboardService(metrics: MetricRepository, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, clock: Clock) = DashboardService(metrics, settings, institutions, access, clock)
+    @Bean fun findingService(findings: FindingRepository, tasks: Tasks, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) = FindingService(findings, tasks, institutions, access, audit, clock)
+    @Bean fun predictionService(models: LeadModelRepository, institutions: OrganizationService, access: AccessService) = PredictionService(models, institutions, access)
+    @Bean fun analyst(
+        metrics: MetricRepository, observatory: Observatory, findings: FindingRepository, models: LeadModelRepository, settings: R2dbcSettingRepository, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = Analyst(metrics, observatory, findings, models, settings, events, tx, clock)
 
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
