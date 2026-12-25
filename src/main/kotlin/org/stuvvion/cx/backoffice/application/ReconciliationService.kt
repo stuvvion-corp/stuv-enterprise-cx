@@ -32,7 +32,7 @@ class ReconciliationService(
     private val tx: TenantTransaction, private val clock: Clock,
 ) {
     /** El banco ve solo las cerradas. */
-    suspend fun all(caller: Caller): List<ReconciliationView> = viewing(caller) { reach -> repository.all(caller.tenantId, reach, 200) }
+    suspend fun all(caller: Caller): List<ReconciliationView> = viewing(caller) { reach -> repository.all(caller.tenantId, reach, 200).map { it.shownTo(reach) } }
 
     suspend fun items(caller: Caller, id: UUID, result: MatchResult?, after: UUID?, limit: Int): List<ReconciledItem> = viewing(caller) { reach ->
         visible(caller, reach, id)
@@ -117,7 +117,8 @@ class ReconciliationService(
         const val TYPE = "reconciliation"
         const val MAX = 50_000
         fun notFound() = NotFoundException("No existe esa conciliación.")
-        /** La explicación la lee el banco; quién la escribió, no. */
+        /** El banco lee las explicaciones y la observación; quién del equipo las escribió, no. */
+        fun ReconciliationView.shownTo(reach: Reach) = if (reach.staff) this else copy(reconciliation = reconciliation.copy(createdBy = "", closedBy = null))
         fun ReconciledItem.shownTo(reach: Reach) = if (reach.staff) this else copy(explainedBy = null)
     }
 }

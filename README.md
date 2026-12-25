@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Tareas y workflow (Fase 9, la parte que no depende del back office), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
+Back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -21,6 +21,7 @@ Tareas y workflow (Fase 9, la parte que no depende del back office), ingesta de 
 | `workflow` | Flujos por pasos que inician los eventos de negocio o una persona: decisiones, tareas, aprobaciones, esperas y versiones. |
 | `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
+| `backoffice` | Operaciones de los bancos con sus estados, equivalencias, excepciones, entregas, casos y conciliación con las ventas. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
@@ -47,6 +48,10 @@ Cada institución usa la clave de su canal, que se crea en Archivos → Canales 
 curl -H "X-Api-Key: $CLAVE" -H "Content-Type: application/octet-stream" --data-binary @respuestas.csv "$CX/intake/v1/files?name=respuestas.csv"
 curl -H "X-Api-Key: $CLAVE" "$CX/intake/v1/files/$ID"   # estado y resultado
 ```
+
+## Operaciones de los bancos
+Una plantilla de archivo con destino «Operaciones del banco» lleva cada fila al back office. La columna que identifica el registro es el número de operación; CX reconoce además `estado`, `fecha_estado`, `motivo`, `producto`, `monto`, `documento` y `nombre`.
+Un estado que CX no conoce espera a que alguien con `backoffice.statuses` diga a qué equivale. `BACKOFFICE_INTERVAL` (2 s) es cada cuánto se aplican las equivalencias decididas.
 
 ## Desarrollo
 Requiere Java 25 (o `-PjavaVersion=21`), Docker y Management en local.

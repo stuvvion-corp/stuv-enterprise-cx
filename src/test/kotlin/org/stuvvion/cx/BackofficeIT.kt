@@ -324,7 +324,9 @@ class BackofficeIT : HttpIT() {
         assertFailsWith<SQLException> { sql(s.admin, "UPDATE reconciliation_item SET explanation = 'x'") }
         assertFailsWith<SQLException> { sql(s.admin, "DELETE FROM reconciliation_item") }
 
-        assertEquals(1, banker.get(base).ok().size())
+        val shown = banker.get(base).ok().toList().single()["reconciliation"]
+        assertEquals("" to "Marzo", shown.text("createdBy") to shown.text("note"))
+        assertTrue(shown["closedBy"].isNull)
         assertTrue(items(banker).all { it["explainedBy"].isNull })
         banker.post("$base/$id/calculation").ok(403)
         val report = http.get().uri("$base/$id/report").header("Authorization", "Bearer ${FakeManagement.token(banker)}").exchange().expectBody(String::class.java).returnResult().responseBody!!
