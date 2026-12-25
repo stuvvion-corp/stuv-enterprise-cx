@@ -60,6 +60,8 @@ enum class Permission(val code: String, val description: String) {
     WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
     WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
     APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos"),
+    BROADCASTS_MANAGE("broadcasts.manage", "Escribir envíos masivos de correo, SMS y WhatsApp"),
+    BROADCASTS_SEND("broadcasts.send", "Lanzar, pausar y cancelar envíos masivos"),
     KNOWLEDGE_READ("knowledge.read", "Consultar la base de conocimiento"),
     KNOWLEDGE_MANAGE("knowledge.manage", "Escribir los artículos de la base de conocimiento"),
     KNOWLEDGE_PUBLISH("knowledge.publish", "Publicar, archivar y restaurar los artículos");

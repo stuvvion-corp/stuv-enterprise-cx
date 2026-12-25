@@ -6,11 +6,11 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.annotation.Order
 import org.springframework.http.HttpMethod
+import org.springframework.security.authentication.UserDetailsRepositoryReactiveAuthenticationManager
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
 import org.springframework.security.config.web.server.ServerHttpSecurity
 import org.springframework.security.core.userdetails.MapReactiveUserDetailsService
 import org.springframework.security.core.userdetails.User
-import org.springframework.security.authentication.UserDetailsRepositoryReactiveAuthenticationManager
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator
 import org.springframework.security.oauth2.core.OAuth2Error
@@ -32,6 +32,7 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
  *  - nodo de voz → clave propia, por la red privada.
  *  - chat web y avisos de proveedores → públicos: cada uno comprueba su propia clave o firma.
  *  - páginas web publicadas → abiertas; `PublicPageController` limita su uso.
+ *  - enlaces de los mensajes enviados → abiertos: el identificador del mensaje es la llave.
  *  - /intake   → clave del canal de cada institución.
  *  - resto     → solo salud; todo lo demás denegado.
  * Los permisos de CX no van en el token: los comprueba cada operación contra la base.
@@ -104,7 +105,7 @@ class SecurityConfig {
 
     @Bean @Order(5)
     fun publicPagesChain(http: ServerHttpSecurity): SecurityWebFilterChain =
-        http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/p/*"))
+        http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/p/*", "/m/**"))
             .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .authorizeExchange { it.pathMatchers(HttpMethod.GET).permitAll().pathMatchers(HttpMethod.POST).permitAll().anyExchange().denyAll() }.build()
 

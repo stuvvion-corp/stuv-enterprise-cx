@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.util.UUID
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.customer.api.Audience
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
 import org.stuvvion.cx.customer.api.CustomerRef
@@ -13,6 +14,8 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.ImportOutcome
 import org.stuvvion.cx.customer.api.ImportedCustomer
 import org.stuvvion.cx.customer.api.NewCustomer
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.api.documentType
@@ -26,8 +29,6 @@ import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.api.Purpose
-import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
 import org.stuvvion.cx.customer.domain.SegmentCriteria
@@ -295,6 +296,15 @@ class CustomerService(
         val addresses = customers.contacts(tenantId, family).filter { it.active && it.type == type }.sortedBy { it.label != "Principal" }.map { it.value }.distinct()
         return Writable(CustomerRef(customer.id, customer.name, customer.institutionId), addresses, customers.consents(tenantId, family).find { it.channel == channel && it.purpose == purpose }?.granted)
     }
+
+    override suspend fun audience(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience {
+        val scope = institutions.scope(caller, actor)
+        val segment = segments.all(caller.tenantId).find { it.id == segmentId && scope.sees(it.criteria.institutionId) } ?: throw InvalidInputException("No existe ese segmento.")
+        return customers.audience(caller.tenantId, scope, segment.criteria, institutionId, channel, purpose)
+    }
+
+    override suspend fun segmentWritable(tenantId: UUID, segmentId: UUID, institutionId: UUID?, channel: ContactChannel, purpose: Purpose, after: UUID?, limit: Int): List<Writable>? =
+        segments.all(tenantId).find { it.id == segmentId }?.let { customers.writable(tenantId, it.criteria, institutionId, channel, purpose, after, limit) }
 
     override suspend fun optOut(tenantId: UUID, customerId: UUID, channel: ContactChannel, purposes: Set<Purpose>, evidence: String, by: String) =
         purposes.forEach { customers.append(tenantId, customerId, Consent(channel, it, false, evidence, clock.instant(), by)) }

@@ -123,6 +123,7 @@ interface ConversationRepository {
     /** Siguiente mensaje por enviar, reservado hasta [lease]. Respeta el orden dentro de cada conversación. */
     suspend fun claim(tenantId: UUID, now: Instant, lease: Instant): Message?
     suspend fun lockMessage(tenantId: UUID, id: UUID): Message?
+    suspend fun optedOut(tenantId: UUID, channelId: UUID, address: String): Boolean
     suspend fun lockSent(tenantId: UUID, channelId: UUID, reference: String): Message?
     suspend fun saveDelivery(tenantId: UUID, message: Message)
 

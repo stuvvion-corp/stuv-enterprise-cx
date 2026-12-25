@@ -48,3 +48,7 @@ GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
 -- Documentos y base de conocimiento. De un documento solo cambia que se quitó.
 GRANT UPDATE (removed_by, removed_at, removed_reason) ON document TO stuvcx_app;
 GRANT UPDATE ON knowledge_article, knowledge_feedback TO stuvcx_app;
+-- Mensajes a clientes. De un mensaje cambia su entrega, nunca a quién ni qué decía.
+GRANT UPDATE ON broadcast, customer_notice, address_block TO stuvcx_app;
+GRANT UPDATE (status, reason, attempts, next_attempt_at, external_id, sent_at, clicks, unsubscribed_at) ON outbound_message TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION outreach_tenants(), outbound_message_tenant(uuid) TO stuvcx_app;

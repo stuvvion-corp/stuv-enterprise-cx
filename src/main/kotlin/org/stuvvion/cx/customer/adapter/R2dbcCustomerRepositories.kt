@@ -11,12 +11,14 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.customer.api.Audience
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
 import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
+import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.application.CustomerRepository
 import org.stuvvion.cx.customer.application.MatchRepository
 import org.stuvvion.cx.customer.application.MergeView
@@ -53,6 +55,7 @@ import org.stuvvion.cx.shared.adapter.uuidOrNull
 import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 private fun Readable.toCustomer() = Customer(
     uuid("id"), uuidOrNull("institution_id"), CustomerKind.valueOf(text("kind")), text("name"),
@@ -88,6 +91,19 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
     override suspend fun reach(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach> = db.sql(
         "$REACH WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid AND (:after::uuid IS NULL OR c.id > :after) ORDER BY c.id LIMIT :limit",
     ).bind("tenant", tenantId).bindCriteria(scope, criteria).bindOrNull("own", institutionId).bind("reach_purpose", purpose.name).bindOrNull("after", after).bind("limit", limit).map { r -> r.toReach() }.flow().toList()
+
+    override suspend fun audience(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience = db.sql(
+        """SELECT count(*) AS total, count(*) FILTER (WHERE cardinality(addresses) > 0 AND CASE WHEN :w_purpose = 'SERVICE' THEN consent IS DISTINCT FROM false ELSE consent IS TRUE END) AS writable
+           FROM ($WRITABLE WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid) w""",
+    ).bind("tenant", tenantId).bindCriteria(scope, criteria).bindOrNull("own", institutionId).bindWritable(channel, purpose).map { r -> Audience(r.long("total"), r.long("writable")) }.awaitOne()
+
+    override suspend fun writable(tenantId: UUID, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose, after: UUID?, limit: Int): List<Writable> = db.sql(
+        "$WRITABLE WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid AND (:after::uuid IS NULL OR c.id > :after) ORDER BY c.id LIMIT :limit",
+    ).bind("tenant", tenantId).bindCriteria(InstitutionScope(true, emptySet()), criteria).bindOrNull("own", institutionId).bindWritable(channel, purpose).bindOrNull("after", after).bind("limit", limit)
+        .map { r -> Writable(CustomerRef(r.uuid("id"), r.text("name"), r.uuidOrNull("institution_id")), r.texts("addresses"), r.get("consent", Boolean::class.javaObjectType)) }.flow().toList()
+
+    private fun DatabaseClient.GenericExecuteSpec.bindWritable(channel: ContactChannel, purpose: Purpose) =
+        bind("w_type", if (channel == ContactChannel.EMAIL) "EMAIL" else "PHONE").bind("w_channel", channel.name).bind("w_purpose", purpose.name)
 
     private fun Readable.toReach() = Reach(CustomerRef(uuid("id"), text("name"), uuidOrNull("institution_id")), texts("phones"), get("consent", Boolean::class.javaObjectType))
 
@@ -200,6 +216,14 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
                 AND p.active AND p.type = 'PHONE' GROUP BY p.value ORDER BY bool_and(p.label <> 'Principal'), p.value) AS phones,
             (SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
                 AND e.channel = 'VOICE' AND e.purpose = :reach_purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1) AS consent
+            FROM customer c"""
+
+        /** Como [REACH], para escribir por un canal. */
+        const val WRITABLE = """SELECT c.id, c.name, c.institution_id,
+            ARRAY(SELECT p.value FROM customer_contact p JOIN customer f ON f.tenant_id = p.tenant_id AND f.id = p.customer_id WHERE p.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND p.active AND p.type = :w_type GROUP BY p.value ORDER BY bool_and(p.label <> 'Principal'), p.value) AS addresses,
+            (SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND e.channel = :w_channel AND e.purpose = :w_purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1) AS consent
             FROM customer c"""
 
         /** El consentimiento que cuenta es el último, sumando las fichas unidas. */

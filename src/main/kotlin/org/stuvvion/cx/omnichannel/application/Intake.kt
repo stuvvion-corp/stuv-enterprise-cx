@@ -9,6 +9,8 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.omnichannel.api.SentListener
+import org.stuvvion.cx.omnichannel.api.SentStatus
 import org.stuvvion.cx.omnichannel.domain.Attachment
 import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.Contact
@@ -37,7 +39,7 @@ internal const val SYSTEM = "sistema"
 class Intake(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val directory: ChannelDirectory, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val store: AttachmentStore, private val box: SecretBox, private val gate: AccessGate, private val journal: ChannelJournal,
-    private val guard: FileGuard, private val tx: TenantTransaction, private val clock: Clock,
+    private val guard: FileGuard, private val listeners: List<SentListener>, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     /** Aviso de un proveedor. Se puede repetir sin efecto. */
     suspend fun webhook(channelId: UUID, request: Webhook) {
@@ -63,8 +65,11 @@ class Intake(
         for (signal in signals) tx.inTenant(tenantId) {
             when (signal) {
                 is Signal.Incoming -> try { accept(tenantId, channel, signal) } catch (_: InvalidInputException) { /* Una dirección ilegible no debe hacer que el proveedor repita todo el aviso. */ }
-                is Signal.StatusChanged -> conversations.lockSent(tenantId, channelId, signal.reference)?.takeIf { it.status.advancesTo(signal.status) }?.let {
-                    settled(tenantId, it.copy(status = signal.status, error = signal.error?.take(300), nextAttemptAt = null))
+                is Signal.StatusChanged -> {
+                    val message = conversations.lockSent(tenantId, channelId, signal.reference)
+                    // Lo que no es de una conversación lo escribió otro contexto.
+                    if (message == null) SentStatus.entries.find { it.name == signal.status.name }?.let { status -> listeners.forEach { it.changed(tenantId, channelId, signal.reference, status, signal.error) } }
+                    else if (message.status.advancesTo(signal.status)) settled(tenantId, message.copy(status = signal.status, error = signal.error?.take(300), nextAttemptAt = null))
                 }
             }
         }

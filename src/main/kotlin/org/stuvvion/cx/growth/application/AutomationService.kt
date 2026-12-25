@@ -6,17 +6,24 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import org.stuvvion.cx.configuration.api.RegionalPolicy
+import org.stuvvion.cx.customer.api.ContactChannel
+import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.events.api.DomainEvent
 import org.stuvvion.cx.events.api.EventConsumer
 import org.stuvvion.cx.growth.domain.Activity
 import org.stuvvion.cx.growth.domain.AutomationRule
 import org.stuvvion.cx.growth.domain.Lead
+import org.stuvvion.cx.growth.domain.RuleMessage
 import org.stuvvion.cx.growth.domain.RulePlan
 import org.stuvvion.cx.growth.domain.RuleTrigger
 import org.stuvvion.cx.growth.domain.SaleStatus
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.outreach.api.Outreach
+import org.stuvvion.cx.outreach.api.OutreachMessage
+import org.stuvvion.cx.outreach.api.OutreachResult
+import org.stuvvion.cx.outreach.api.Recipient
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.shared.domain.InvalidInputException
@@ -38,7 +45,7 @@ interface AutomationRepository {
 
 /** Reglas de automatización, vistas desde el panel. */
 class AutomationService(
-    private val rules: AutomationRepository, private val campaigns: CampaignRepository, private val institutions: Institutions, private val gate: AccessGate, private val journal: GrowthJournal, private val clock: Clock,
+    private val rules: AutomationRepository, private val campaigns: CampaignRepository, private val institutions: Institutions, private val outreach: Outreach, private val gate: AccessGate, private val journal: GrowthJournal, private val clock: Clock,
 ) {
     suspend fun all(caller: Caller): List<RuleView> = gate.allow(caller, Permission.GROWTH_READ) { actor -> rules.all(caller.tenantId, institutions.scope(caller, actor)) }
 
@@ -65,19 +72,25 @@ class AutomationService(
             val campaign = campaigns.find(caller.tenantId, id)
             if (campaign == null || campaign.institutionId != institutionId) throw InvalidInputException("No existe esa campaña en la institución de la regla.")
         }
+        valid.message?.takeIf { valid.active }?.let { outreach.check(caller.tenantId, institutionId, it.channelId, it.templateId, FIELDS) }
         (valid.assignees - known).forEach { institutions.requireAssignable(caller.tenantId, it, institutionId) }
         return valid
     }
 
     private fun snapshot(r: AutomationRule) = mapOf(
         "name" to r.plan.name, "institutionId" to r.institutionId, "trigger" to r.plan.trigger.name, "campaignId" to r.plan.campaignId, "minScore" to r.plan.minScore, "assignees" to r.plan.assignees,
-        "assignOwner" to r.plan.assignOwner, "task" to r.plan.task?.let { "${it.type.name}: ${it.subject} (+${it.days} días)" }, "active" to r.plan.active,
+        "assignOwner" to r.plan.assignOwner, "task" to r.plan.task?.let { "${it.type.name}: ${it.subject} (+${it.days} días)" }, "message" to r.plan.message?.let { mapOf("channelId" to it.channelId, "templateId" to it.templateId, "purpose" to it.purpose.name) }, "active" to r.plan.active,
     )
+
+    companion object {
+        /** Lo que la plantilla de un mensaje puede contar, además de los datos de siempre. */
+        val FIELDS = setOf("interes", "producto", "valor")
+    }
 }
 
 /** Aplica las reglas cuando llega su evento. Lo que hace no genera eventos nuevos, así que una regla nunca dispara otra. */
 class AutomationRunner(
-    private val rules: AutomationRepository, private val leads: LeadRepository, private val sales: SalesRepository, private val activities: ActivityRepository, private val institutions: Institutions,
+    private val rules: AutomationRepository, private val leads: LeadRepository, private val sales: SalesRepository, private val activities: ActivityRepository, private val institutions: Institutions, private val outreach: Outreach,
     private val region: RegionalPolicy, private val journal: GrowthJournal, private val clock: Clock,
 ) : EventConsumer {
     override val name = "growth.automation"
@@ -85,25 +98,46 @@ class AutomationRunner(
 
     /** Sobre qué actúa la regla, tal como está ahora: el evento pudo tardar en llegar. */
     private data class Target(
-        val id: UUID, val institutionId: UUID?, val campaignId: UUID?, val ownerId: UUID?, val lead: Lead? = null, val customerId: UUID? = null, val opportunityId: UUID? = null,
+        val id: UUID, val institutionId: UUID?, val campaignId: UUID?, val ownerId: UUID?, val lead: Lead? = null, val customerId: UUID? = null, val opportunityId: UUID? = null, val facts: Map<String, String?> = emptyMap(),
     )
 
     override suspend fun handle(event: DomainEvent) {
         val trigger = RuleTrigger.entries.first { it.event == event.type }
         var target = target(event.tenantId, trigger, event.entityId) ?: return
         for (rule in rules.active(event.tenantId, trigger, target.institutionId)) {
-            if (rule.plan.matches(target.campaignId, target.lead?.score)) target = apply(event.tenantId, rule, target)
+            if (rule.plan.matches(target.campaignId, target.lead?.score)) {
+                rule.plan.message?.let { write(event, rule, it, target) }
+                target = if (rule.plan.assignOwner || rule.plan.task != null) apply(event.tenantId, rule, target) else target.also { rules.nextTurn(event.tenantId, rule.id) }
+            }
         }
     }
 
     private suspend fun target(tenantId: UUID, trigger: RuleTrigger, id: UUID): Target? = when (trigger) {
         RuleTrigger.LEAD_CREATED, RuleTrigger.LEAD_QUALIFIED ->
-            leads.find(tenantId, id)?.lead?.takeIf { !it.status.closed }?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, lead = it) }
-        RuleTrigger.OPPORTUNITY_LOST -> sales.opportunity(tenantId, id)?.opportunity?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, customerId = it.customerId, opportunityId = id) }
+            leads.find(tenantId, id)?.lead?.takeIf { !it.status.closed }?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, lead = it, facts = mapOf("interes" to it.interest)) }
+        RuleTrigger.OPPORTUNITY_LOST -> sales.opportunity(tenantId, id)?.opportunity?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, customerId = it.customerId, opportunityId = id, facts = mapOf("producto" to it.name, "valor" to it.amount.toPlainString())) }
         RuleTrigger.SALE_REGISTERED -> sales.sale(tenantId, id)?.sale?.takeIf { it.status == SaleStatus.REGISTERED }?.let { sale ->
             val owner = sale.opportunityId?.let { sales.opportunity(tenantId, it) }?.opportunity?.ownerId
-            Target(id, sale.institutionId, sale.campaignId, owner, customerId = sale.customerId, opportunityId = sale.opportunityId)
+            Target(id, sale.institutionId, sale.campaignId, owner, customerId = sale.customerId, opportunityId = sale.opportunityId, facts = mapOf("producto" to sale.product, "valor" to sale.amount.toPlainString()))
         }
+    }
+
+    /** Al lead se le contesta por lo que pidió; para ofrecerle algo hace falta que lo haya aceptado. Con un cliente manda su consentimiento. */
+    private suspend fun write(event: DomainEvent, rule: AutomationRule, message: RuleMessage, target: Target) {
+        val lead = target.lead
+        val channel = outreach.channelOf(event.tenantId, message.channelId)
+        val address = if (channel == ContactChannel.EMAIL) lead?.email else lead?.phone
+        val sent = when {
+            lead != null && message.purpose != Purpose.SERVICE && channel != null && channel !in lead.consentChannels -> OutreachResult.Skipped("No autorizó mensajes por este canal")
+            else -> outreach.send(
+                event.tenantId,
+                OutreachMessage(
+                    target.institutionId, message.channelId, message.templateId, message.purpose, Recipient(target.customerId, address, lead?.name), AutomationService.FIELDS.associateWith { target.facts[it] ?: "—" },
+                    "Automatización: ${rule.plan.name}", "rule:${rule.id}:${event.id}",
+                ),
+            )
+        }
+        journal.note(event.tenantId, target.id, "automatización «${rule.plan.name}»", when (sent) { is OutreachResult.Queued -> "Se le envió un mensaje"; is OutreachResult.Skipped -> "No se le escribió: ${sent.reason}" })
     }
 
     private suspend fun apply(tenantId: UUID, rule: AutomationRule, target: Target): Target {

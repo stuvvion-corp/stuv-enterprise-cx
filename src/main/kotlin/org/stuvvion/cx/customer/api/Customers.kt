@@ -22,6 +22,9 @@ data class Reach(val customer: CustomerRef, val phones: List<String>, val consen
 /** Cómo se puede escribir a un cliente por un canal. [consent] = como en [Reach]. */
 data class Writable(val customer: CustomerRef, val addresses: List<String>, val consent: Boolean?)
 
+/** De un segmento: cuántos son de la institución y a cuántos se puede escribir. */
+data class Audience(val total: Long, val writable: Long)
+
 /** [marketingConsents] son los canales que la persona aceptó en [consentAt]. */
 data class NewCustomer(
     val institutionId: UUID?, val kind: CustomerKind, val name: String, val email: String?, val phone: String?,
@@ -63,6 +66,10 @@ interface Customers {
     suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String)
     /** Como [reach], para escribirle por [channel]: sus teléfonos o sus correos. */
     suspend fun writable(tenantId: UUID, id: UUID, channel: ContactChannel, purpose: Purpose): Writable?
+    /** Falla si quien actúa no ve el segmento. */
+    suspend fun audience(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience
+    /** Los clientes de un segmento que son de [institutionId], tengan o no permiso, ordenados por id a partir de [after]. null si el segmento ya no existe. */
+    suspend fun segmentWritable(tenantId: UUID, segmentId: UUID, institutionId: UUID?, channel: ContactChannel, purpose: Purpose, after: UUID?, limit: Int): List<Writable>?
     /** El propio cliente pidió por [channel] que no le escriban para [purposes]. [evidence] es lo que escribió. */
     suspend fun optOut(tenantId: UUID, customerId: UUID, channel: ContactChannel, purposes: Set<Purpose>, evidence: String, by: String)
 }

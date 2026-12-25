@@ -112,6 +112,7 @@ import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
 import org.stuvvion.cx.omnichannel.adapter.TwilioSmsAdapter
 import org.stuvvion.cx.omnichannel.adapter.WebChatAdapter
 import org.stuvvion.cx.omnichannel.adapter.WhatsAppAdapter
+import org.stuvvion.cx.omnichannel.api.SentListener
 import org.stuvvion.cx.omnichannel.application.AttachmentStore
 import org.stuvvion.cx.omnichannel.application.ChannelAdapters
 import org.stuvvion.cx.omnichannel.application.ChannelConfigService
@@ -135,6 +136,7 @@ import org.stuvvion.cx.operations.application.WorkQueueRepository
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.outreach.application.OutreachService
 import org.stuvvion.cx.revenue.application.BillingRepository
 import org.stuvvion.cx.revenue.application.BillingService
 import org.stuvvion.cx.revenue.application.ContractRepository
@@ -233,11 +235,11 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         LandingService(pages, campaigns, institutions, access, journal, clock)
     @Bean fun publicLandingService(pages: LandingRepository, leads: LeadRepository, settings: R2dbcSettingRepository, journal: GrowthJournal, tx: TenantTransaction, clock: Clock) =
         PublicLandingService(pages, leads, settings, settings, journal, tx, clock)
-    @Bean fun automationService(rules: AutomationRepository, campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
-        AutomationService(rules, campaigns, institutions, access, journal, clock)
+    @Bean fun automationService(rules: AutomationRepository, campaigns: CampaignRepository, institutions: OrganizationService, outreach: OutreachService, access: AccessService, journal: GrowthJournal, clock: Clock) =
+        AutomationService(rules, campaigns, institutions, outreach, access, journal, clock)
     @Bean fun automationRunner(
-        rules: AutomationRepository, leads: LeadRepository, sales: SalesRepository, activities: ActivityRepository, institutions: OrganizationService, settings: R2dbcSettingRepository, journal: GrowthJournal, clock: Clock,
-    ) = AutomationRunner(rules, leads, sales, activities, institutions, settings, journal, clock)
+        rules: AutomationRepository, leads: LeadRepository, sales: SalesRepository, activities: ActivityRepository, institutions: OrganizationService, outreach: OutreachService, settings: R2dbcSettingRepository, journal: GrowthJournal, clock: Clock,
+    ) = AutomationRunner(rules, leads, sales, activities, institutions, outreach, settings, journal, clock)
 
     // ---- contact center ----
     @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)
@@ -359,8 +361,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = ChannelConfigService(channels, adapters, desk, institutions, box, access, journal, clock)
     @Bean fun intake(
         channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
-        store: AttachmentStore, box: SecretBox, access: AccessService, journal: ChannelJournal, guard: FileGuard, tx: TenantTransaction, clock: Clock,
-    ) = Intake(channels, conversations, adapters, directory, customers, settings, institutions, store, box, access, journal, guard, tx, clock)
+        store: AttachmentStore, box: SecretBox, access: AccessService, journal: ChannelJournal, guard: FileGuard, listeners: List<SentListener>, tx: TenantTransaction, clock: Clock,
+    ) = Intake(channels, conversations, adapters, directory, customers, settings, institutions, store, box, access, journal, guard, listeners, tx, clock)
     @Bean fun courier(
         channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, box: SecretBox, tx: TenantTransaction, clock: Clock,
     ) = Courier(channels, conversations, adapters, directory, intake, store, box, tx, clock)

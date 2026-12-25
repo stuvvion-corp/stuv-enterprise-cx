@@ -13,6 +13,7 @@ import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
 import org.stuvvion.cx.customer.api.ContactChannel
+import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.growth.application.AutomationRepository
 import org.stuvvion.cx.growth.application.LandingRepository
 import org.stuvvion.cx.growth.application.PageResults
@@ -24,6 +25,7 @@ import org.stuvvion.cx.growth.domain.AutomationRule
 import org.stuvvion.cx.growth.domain.LandingPage
 import org.stuvvion.cx.growth.domain.PageContent
 import org.stuvvion.cx.growth.domain.PageStatus
+import org.stuvvion.cx.growth.domain.RuleMessage
 import org.stuvvion.cx.growth.domain.RulePlan
 import org.stuvvion.cx.growth.domain.RuleTask
 import org.stuvvion.cx.growth.domain.RuleTrigger
@@ -107,13 +109,14 @@ class R2dbcAutomationRepository(private val db: DatabaseClient) : AutomationRepo
         db.sql("SELECT * FROM automation_rule WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toRule() }.awaitSingleOrNull()
 
     override suspend fun insert(tenantId: UUID, rule: AutomationRule, at: Instant) = db.sql(
-        """INSERT INTO automation_rule (id, tenant_id, institution_id, name, trigger, campaign_id, min_score, assignees, assign_owner, task_type, task_subject, task_days, active, created_at)
-           VALUES (:id, :tenant, :institution, :name, :trigger, :campaign, :score, :assignees, :assign, :type, :subject, :days, :active, :at)""",
+        """INSERT INTO automation_rule (id, tenant_id, institution_id, name, trigger, campaign_id, min_score, assignees, assign_owner, task_type, task_subject, task_days, active, message_channel_id, message_template_id, message_purpose, created_at)
+           VALUES (:id, :tenant, :institution, :name, :trigger, :campaign, :score, :assignees, :assign, :type, :subject, :days, :active, :message_channel, :message_template, :message_purpose, :at)""",
     ).bind("id", rule.id).bind("tenant", tenantId).bindOrNull("institution", rule.institutionId).bind("at", at.utc()).bindPlan(rule.plan).await()
 
     override suspend fun update(tenantId: UUID, rule: AutomationRule): Boolean = db.sql(
         """UPDATE automation_rule SET name = :name, trigger = :trigger, campaign_id = :campaign, min_score = :score, assignees = :assignees, assign_owner = :assign, task_type = :type,
-           task_subject = :subject, task_days = :days, active = :active, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version""",
+           task_subject = :subject, task_days = :days, active = :active, message_channel_id = :message_channel, message_template_id = :message_template, message_purpose = :message_purpose, version = version + 1
+           WHERE tenant_id = :tenant AND id = :id AND version = :version""",
     ).bindPlan(rule.plan).bind("tenant", tenantId).bind("id", rule.id).bind("version", rule.version).fetch().awaitRowsUpdated() == 1L
 
     override suspend fun active(tenantId: UUID, trigger: RuleTrigger, institutionId: UUID?): List<AutomationRule> = db.sql(
@@ -125,13 +128,14 @@ class R2dbcAutomationRepository(private val db: DatabaseClient) : AutomationRepo
 
     private fun DatabaseClient.GenericExecuteSpec.bindPlan(p: RulePlan) = bind("name", p.name).bind("trigger", p.trigger.name).bindOrNull("campaign", p.campaignId).bindOrNull("score", p.minScore)
         .bind("assignees", p.assignees.toTypedArray()).bind("assign", p.assignOwner).bindOrNull("type", p.task?.type?.name).bindOrNull("subject", p.task?.subject).bindOrNull("days", p.task?.days)
-        .bind("active", p.active)
+        .bind("active", p.active).bindOrNull("message_channel", p.message?.channelId).bindOrNull("message_template", p.message?.templateId).bindOrNull("message_purpose", p.message?.purpose?.name)
 
     private fun Readable.toRule() = AutomationRule(
         uuid("id"), uuidOrNull("institution_id"),
         RulePlan(
             text("name"), RuleTrigger.valueOf(text("trigger")), uuidOrNull("campaign_id"), intOrNull("min_score"), uuids("assignees"), bool("assign_owner"),
             textOrNull("task_type")?.let { RuleTask(ActivityType.valueOf(it), text("task_subject"), int("task_days")) }, bool("active"),
+            uuidOrNull("message_channel_id")?.let { RuleMessage(it, uuid("message_template_id"), Purpose.valueOf(text("message_purpose"))) },
         ),
         long("runs"), long("version"),
     )

@@ -200,6 +200,10 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
     override suspend fun lockMessage(tenantId: UUID, id: UUID): Message? =
         db.sql("SELECT * FROM conversation_message WHERE tenant_id = :tenant AND id = :id FOR UPDATE").bind("tenant", tenantId).bind("id", id).map { r -> r.toMessage() }.awaitSingleOrNull()
 
+    override suspend fun optedOut(tenantId: UUID, channelId: UUID, address: String): Boolean =
+        db.sql("SELECT EXISTS (SELECT 1 FROM channel_contact WHERE tenant_id = :tenant AND channel_id = :channel AND (address = :address OR alias = :address) AND opted_out_at IS NOT NULL) AS out")
+            .bind("tenant", tenantId).bind("channel", channelId).bind("address", address).map { r -> r.bool("out") }.awaitOne()
+
     override suspend fun lockSent(tenantId: UUID, channelId: UUID, reference: String): Message? = db.sql(
         "SELECT * FROM conversation_message WHERE tenant_id = :tenant AND channel_id = :channel AND direction = 'OUT' AND (external_id = :reference OR id = :id::uuid) LIMIT 1 FOR UPDATE",
     ).bind("tenant", tenantId).bind("channel", channelId).bind("reference", reference).bindOrNull("id", runCatching { UUID.fromString(reference) }.getOrNull()).map { r -> r.toMessage() }.awaitSingleOrNull()
