@@ -15,6 +15,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.stuvvion.cx.omnichannel.application.AttachmentStore
+import org.stuvvion.cx.omnichannel.application.ChannelKeys
 import org.stuvvion.cx.omnichannel.application.Delivery
 import org.stuvvion.cx.omnichannel.application.IncomingFile
 import org.stuvvion.cx.omnichannel.application.MessagingAdapter
@@ -97,7 +98,8 @@ class SimulatedAdapter(private val mapper: JsonMapper, private val clock: Clock)
     data class Status(val reference: String, val status: MessageStatus, val error: String? = null)
 
     /** X-Cx-Signature = HMAC-SHA256 en hexadecimal de «X-Cx-Timestamp.cuerpo». Una firma vieja no vale: así no se puede repetir un aviso capturado. */
-    override fun receive(request: Webhook, secret: String): List<Signal> {
+    override suspend fun receive(request: Webhook, keys: ChannelKeys): List<Signal> {
+        val secret = keys.require(ChannelKeys.MAIN)
         val timestamp = request.headers["x-cx-timestamp"].orEmpty()
         val seconds = timestamp.toLongOrNull()
         val expected = HexFormat.of().formatHex(Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.encodeToByteArray(), "HmacSHA256")); update("$timestamp.".encodeToByteArray()) }.doFinal(request.body))

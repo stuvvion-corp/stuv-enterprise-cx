@@ -15,6 +15,7 @@ import org.springframework.stereotype.Repository
 import org.stuvvion.cx.omnichannel.application.ChannelDirectory
 import org.stuvvion.cx.omnichannel.application.ChannelRepository
 import org.stuvvion.cx.omnichannel.application.ChannelWork
+import org.stuvvion.cx.omnichannel.application.PollState
 import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.ChannelPlan
@@ -24,9 +25,11 @@ import org.stuvvion.cx.omnichannel.domain.Configured
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
+import org.stuvvion.cx.shared.adapter.instantOrNull
 import org.stuvvion.cx.shared.adapter.jsonOrNull
 import org.stuvvion.cx.shared.adapter.long
 import org.stuvvion.cx.shared.adapter.text
+import org.stuvvion.cx.shared.adapter.textOrNull
 import org.stuvvion.cx.shared.adapter.toJson
 import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
@@ -62,6 +65,21 @@ class R2dbcChannelRepository(private val db: DatabaseClient, private val mapper:
     override suspend fun saveSecret(tenantId: UUID, channelId: UUID, secret: ByteArray?) =
         db.sql("UPDATE channel_account SET secret = :secret WHERE tenant_id = :tenant AND id = :id").bindOrNull("secret", secret?.let(ByteBuffer::wrap)).bind("tenant", tenantId).bind("id", channelId).await()
 
+    // ---- lectura periódica ----
+    override suspend fun takePoll(tenantId: UUID, channelId: UUID, now: Instant, next: Instant): PollState? = db.sql(
+        """INSERT INTO channel_poll (tenant_id, channel_id, next_at) VALUES (:tenant, :channel, :next)
+           ON CONFLICT (tenant_id, channel_id) DO UPDATE SET next_at = excluded.next_at WHERE channel_poll.next_at <= :now RETURNING *""",
+    ).bind("tenant", tenantId).bind("channel", channelId).bind("next", next.utc()).bind("now", now.utc()).map { r -> r.toPoll() }.awaitSingleOrNull()
+
+    override suspend fun savePoll(tenantId: UUID, channelId: UUID, state: PollState, at: Instant) =
+        db.sql("UPDATE channel_poll SET cursor = :cursor, error = :error, checked_at = :at WHERE tenant_id = :tenant AND channel_id = :channel")
+            .bindOrNull("cursor", state.cursor).bindOrNull("error", state.error?.take(300)).bind("at", at.utc()).bind("tenant", tenantId).bind("channel", channelId).await()
+
+    override suspend fun polls(tenantId: UUID): Map<UUID, PollState> =
+        db.sql("SELECT * FROM channel_poll WHERE tenant_id = :tenant").bind("tenant", tenantId).map { r -> r.uuid("channel_id") to r.toPoll() }.flow().toList().toMap()
+
+    private fun Readable.toPoll() = PollState(textOrNull("cursor"), textOrNull("error"), instantOrNull("checked_at"))
+
     // ---- plantillas ----
     override suspend fun templates(tenantId: UUID): List<Configured<TemplatePlan>> =
         db.sql("SELECT * FROM message_template WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId).map { r -> Configured(r.uuid("id"), r.plan<TemplatePlan>("plan"), r.long("version")) }.flow().toList()
@@ -96,4 +114,5 @@ class R2dbcChannelRepository(private val db: DatabaseClient, private val mapper:
 class R2dbcChannelDirectory(private val db: DatabaseClient) : ChannelDirectory {
     override suspend fun ofChannel(channelId: UUID): UUID? = db.sql("SELECT t.id FROM channel_tenant(:channel) AS t(id) WHERE t.id IS NOT NULL").bind("channel", channelId).map { r -> r.uuid("id") }.awaitSingleOrNull()
     override suspend fun tenantsWith(work: ChannelWork): List<UUID> = db.sql("SELECT t.id FROM conversation_tenants(:work) AS t(id)").bind("work", work.name).map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsUsing(providers: Set<String>): List<UUID> = db.sql("SELECT t.id FROM channel_tenants_using(:providers) AS t(id)").bind("providers", providers.toTypedArray()).map { r -> r.uuid("id") }.flow().toList()
 }

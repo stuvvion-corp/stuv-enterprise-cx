@@ -16,7 +16,10 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.Contact
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.message
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
@@ -39,7 +42,8 @@ class RateLimiter(private val clock: Clock) {
     private companion object { const val MAX_KEYS = 20_000 }
 }
 
-data class ChatInfo(val name: String, val open: Boolean)
+/** [files] = se pueden enviar archivos. */
+data class ChatInfo(val name: String, val open: Boolean, val files: Boolean)
 /** [token] solo se entrega aquí: CX guarda su huella. */
 data class ChatSession(val token: String) { override fun toString() = "ChatSession" }
 data class ChatFile(val id: UUID, val name: String, val contentType: String, val bytes: Long)
@@ -49,12 +53,12 @@ data class ChatLine(val seq: Long, val mine: Boolean, val text: String, val at: 
 /** El chat de la web del cliente. Es público: quien escribe solo demuestra que tiene la clave de su propia sesión. */
 class WebChatService(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val directory: ChannelDirectory, private val intake: Intake, private val store: AttachmentStore,
-    private val region: RegionalPolicy, private val limiter: RateLimiter, private val tx: TenantTransaction, private val clock: Clock,
+    private val region: RegionalPolicy, private val limiter: RateLimiter, private val guard: FileGuard, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     private val random = SecureRandom()
 
     suspend fun info(channelId: UUID, origin: String?, ip: String): ChatInfo = on(channelId, origin, ip) { _, channel ->
-        ChatInfo(channel.plan.name, channel.plan.hours?.openAt(clock.instant(), ZoneId.of(region.timezone())) ?: true)
+        ChatInfo(channel.plan.name, channel.plan.hours?.openAt(clock.instant(), ZoneId.of(region.timezone())) ?: true, store.ready)
     }
 
     suspend fun open(channelId: UUID, origin: String?, ip: String, name: String?, email: String?): ChatSession {
@@ -75,6 +79,21 @@ class WebChatService(
         on(channelId, origin, ip) { tenantId, channel ->
             val contact = conversations.lockContact(tenantId, visitor(tenantId, channel, token))!!
             intake.accept(tenantId, channel, contact, Signal.Incoming(contact.address, contact.name, body))
+        }
+    }
+
+    /** Un archivo es un mensaje sin texto. Se comprueba antes de guardar nada, para que quien lo envía sepa si no se admite. */
+    suspend fun upload(channelId: UUID, origin: String?, ip: String, token: String, name: String, type: String, bytes: ByteArray) {
+        limiter.check("upload:${token.take(36)}", 10, Duration.ofMinutes(5))
+        limiter.check("upload:$ip", 60, Duration.ofMinutes(5))
+        if (!store.ready) throw ConflictException("Este chat no admite archivos.")
+        FileType.of(type, bytes)
+        FileType.name(name)
+        on(channelId, origin, ip) { tenantId, channel -> visitor(tenantId, channel, token) }
+        guard.check(bytes)
+        on(channelId, origin, ip) { tenantId, channel ->
+            val contact = conversations.lockContact(tenantId, visitor(tenantId, channel, token))!!
+            intake.accept(tenantId, channel, contact, Signal.Incoming(contact.address, contact.name, "", files = listOf(IncomingFile(name, type, bytes))))
         }
     }
 

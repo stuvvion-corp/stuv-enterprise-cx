@@ -241,7 +241,7 @@ class ConversationService(
         if (target.addresses.isEmpty()) throw ConflictException("La ficha del cliente no tiene ${if (channel.kind == ChannelKind.EMAIL) "correo" else "teléfono"}.")
         val address = new.address?.let { channel.kind.address(it) } ?: target.addresses.first()
         if (address !in target.addresses) throw InvalidInputException("Esa dirección no es de este cliente.")
-        val contact = conversations.lockContact(caller.tenantId, channel.id, address, null, now)
+        val contact = conversations.lockContact(caller.tenantId, channel.id, address, null, null, now)
         if (contact.optedOutAt != null && new.purpose != Purpose.SERVICE) throw ConflictException("Desde esa dirección pidieron no recibir más ofertas.")
         if (contact.customerId != null && customers.find(caller.tenantId, contact.customerId)?.id != target.customer.id) throw ConflictException("Esa dirección ya se identificó como de otro cliente.")
         if (conversations.lockOpenOf(caller.tenantId, contact.id) != null) throw ConflictException("Ya hay una conversación abierta con esa dirección.")
@@ -337,7 +337,7 @@ class ConversationService(
         val channel = channel(caller, c)
         val contact = conversations.contact(caller.tenantId, c.contactId)!!
         val possible = if (c.customerId != null) emptyList() else when (channel.kind) {
-            ChannelKind.WHATSAPP, ChannelKind.SMS -> customers.similar(caller.tenantId, c.institutionId, null, contact.address)
+            ChannelKind.WHATSAPP, ChannelKind.SMS -> if (ChannelKind.BUSINESS_ID.matches(contact.address)) emptyList() else customers.similar(caller.tenantId, c.institutionId, null, contact.address)
             ChannelKind.EMAIL -> customers.similar(caller.tenantId, c.institutionId, contact.address, null)
             else -> contact.email?.let { customers.similar(caller.tenantId, c.institutionId, it, null) }.orEmpty()
         }

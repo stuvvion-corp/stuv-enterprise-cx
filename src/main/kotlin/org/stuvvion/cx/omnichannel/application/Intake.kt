@@ -41,11 +41,26 @@ class Intake(
 ) {
     /** Aviso de un proveedor. Se puede repetir sin efecto. */
     suspend fun webhook(channelId: UUID, request: Webhook) {
+        val target = target(channelId)
+        record(target.tenantId, target.channel, target.adapter.receive(Webhook(request.headers, request.body, request.url, target.channel.plan.settings), target.keys))
+    }
+
+    /** El proveedor comprueba la dirección de avisos antes de usarla. */
+    suspend fun challenge(channelId: UUID, query: Map<String, String>): String = target(channelId).let { it.adapter.challenge(query, it.keys) } ?: throw ForbiddenOperationException("La comprobación no coincide con la del canal.")
+
+    private class Target(val tenantId: UUID, val channel: Channel, val adapter: MessagingAdapter, val keys: ChannelKeys)
+    private suspend fun target(channelId: UUID): Target {
         val tenantId = directory.ofChannel(channelId) ?: throw NotFoundException("No existe ese canal.")
         val (channel, sealed) = tx.inTenant(tenantId) { channels.channel(tenantId, channelId)!! to channels.secrets(tenantId)[channelId] }
         val adapter = adapters.find(channel.plan.provider, channel.plan.providerVersion) as? MessagingAdapter
-        if (!channel.plan.active || adapter == null || sealed == null || !box.ready) throw ForbiddenOperationException("Este canal no recibe avisos.")
-        for (signal in adapter.receive(request, box.open(sealed, channelId))) tx.inTenant(tenantId) {
+        if (!channel.plan.active || adapter == null || !adapter.webhook || sealed == null || !box.ready) throw ForbiddenOperationException("Este canal no recibe avisos.")
+        return Target(tenantId, channel, adapter, ChannelKeys.unpack(box.open(sealed, channelId)))
+    }
+
+    /** Cada aviso en su transacción. Repetirlos no tiene efecto. */
+    suspend fun record(tenantId: UUID, channel: Channel, signals: List<Signal>) {
+        val channelId = channel.id
+        for (signal in signals) tx.inTenant(tenantId) {
             when (signal) {
                 is Signal.Incoming -> try { accept(tenantId, channel, signal) } catch (_: InvalidInputException) { /* Una dirección ilegible no debe hacer que el proveedor repita todo el aviso. */ }
                 is Signal.StatusChanged -> conversations.lockSent(tenantId, channelId, signal.reference)?.takeIf { it.status.advancesTo(signal.status) }?.let {
@@ -67,7 +82,7 @@ class Intake(
     /** Guarda el mensaje. Devuelve su conversación, o null si ya se había recibido. Dentro de la transacción del tenant. */
     suspend fun accept(tenantId: UUID, channel: Channel, incoming: Signal.Incoming): UUID? {
         val name = incoming.name?.filterNot { it.isISOControl() }?.trim()?.take(120)?.takeIf { it.isNotEmpty() }
-        return accept(tenantId, channel, conversations.lockContact(tenantId, channel.id, channel.kind.address(incoming.from), name, clock.instant()), incoming)
+        return accept(tenantId, channel, conversations.lockContact(tenantId, channel.id, channel.kind.address(incoming.from), incoming.alias?.let { channel.kind.address(it) }, name, clock.instant()), incoming)
     }
 
     /** [contact] ya está bloqueado: dos mensajes a la vez de la misma persona no abren dos conversaciones. */

@@ -59,6 +59,7 @@ import org.stuvvion.cx.ingestion.application.Spool
 import org.stuvvion.cx.ingestion.domain.Channel
 import org.stuvvion.cx.ingestion.domain.ChannelPlan
 import org.stuvvion.cx.ingestion.domain.IntakeChannel
+import org.stuvvion.cx.shared.adapter.internal
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.CxException
 
@@ -272,9 +273,6 @@ class MailIntake(
         if (part.isMimeType("image/*") && !Part.ATTACHMENT.equals(part.disposition, ignoreCase = true)) return
         into += name to part
     }
-
-    private fun InetAddress.internal() = isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress || isMulticastAddress || (address.size == 16 && (address[0].toInt() and 0xFE) == 0xFC) ||
-        (address.size == 4 && address[0].toInt() == 100 && (address[1].toInt() and 0xC0) == 64)
 
     private companion object {
         const val MESSAGES = 50

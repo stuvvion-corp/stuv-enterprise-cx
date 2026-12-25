@@ -11,6 +11,7 @@ import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomize
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.reactive.config.WebFluxConfigurer
+import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
@@ -103,14 +104,21 @@ import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
 import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
+import org.stuvvion.cx.omnichannel.adapter.MailboxAdapter
+import org.stuvvion.cx.omnichannel.adapter.MetaGraph
+import org.stuvvion.cx.omnichannel.adapter.MetaInboxAdapter
+import org.stuvvion.cx.omnichannel.adapter.ProviderHttp
 import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
+import org.stuvvion.cx.omnichannel.adapter.TwilioSmsAdapter
 import org.stuvvion.cx.omnichannel.adapter.WebChatAdapter
+import org.stuvvion.cx.omnichannel.adapter.WhatsAppAdapter
 import org.stuvvion.cx.omnichannel.application.AttachmentStore
 import org.stuvvion.cx.omnichannel.application.ChannelAdapters
 import org.stuvvion.cx.omnichannel.application.ChannelConfigService
 import org.stuvvion.cx.omnichannel.application.ChannelDirectory
 import org.stuvvion.cx.omnichannel.application.ChannelJournal
 import org.stuvvion.cx.omnichannel.application.ChannelRepository
+import org.stuvvion.cx.omnichannel.application.Collector
 import org.stuvvion.cx.omnichannel.application.ConversationCloser
 import org.stuvvion.cx.omnichannel.application.ConversationRepository
 import org.stuvvion.cx.omnichannel.application.ConversationService
@@ -329,8 +337,21 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     // ---- omnicanal ----
     @Bean fun contactDesk(catalog: CatalogRepository, desk: DeskRepository): ContactDesk = ContactDeskService(catalog, desk)
     /** Un proveedor nuevo es otro adaptador en esta lista. */
-    @Bean fun channelAdapters(mapper: JsonMapper, clock: Clock, @Value("\${cx.omnichannel.simulator}") simulator: Boolean) =
-        ChannelAdapters(listOfNotNull(WebChatAdapter(), LinkVideoAdapter(), if (simulator) SimulatedAdapter(mapper, clock) else null))
+    @Bean fun channelAdapters(
+        mapper: JsonMapper, clock: Clock, web: WebClient.Builder, @Value("\${cx.omnichannel.simulator}") simulator: Boolean, @Value("\${cx.public.url}") address: String, @Value("\${cx.omnichannel.meta-url}") meta: String,
+        @Value("\${cx.omnichannel.twilio-url}") twilio: String, @Value("\${cx.omnichannel.insecure-mail}") insecureMail: Boolean,
+    ): ChannelAdapters {
+        val graph = MetaGraph(ProviderHttp(web), mapper, meta)
+        return ChannelAdapters(
+            listOfNotNull(
+                WebChatAdapter(), LinkVideoAdapter(), WhatsAppAdapter(graph), MetaInboxAdapter(graph, instagram = false), MetaInboxAdapter(graph, instagram = true), TwilioSmsAdapter(ProviderHttp(web), twilio, address),
+                MailboxAdapter(insecureMail), if (simulator) SimulatedAdapter(mapper, clock) else null,
+            ),
+        )
+    }
+    @Bean fun collector(
+        channels: ChannelRepository, adapters: ChannelAdapters, directory: ChannelDirectory, intake: Intake, box: SecretBox, tx: TenantTransaction, clock: Clock, @Value("\${cx.omnichannel.mail-interval}") interval: Duration,
+    ) = Collector(channels, adapters, directory, intake, box, tx, clock, interval)
     @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String): AttachmentStore = DiskAttachmentStore(directory)
     @Bean fun channelJournal(audit: AuditRecorder) = ChannelJournal(audit)
     @Bean fun channelConfigService(
@@ -353,8 +374,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         closer: ConversationCloser, store: AttachmentStore, access: AccessService, journal: ChannelJournal, guard: FileGuard, clock: Clock,
     ) = ConversationService(channels, conversations, adapters, desk, customers, access, settings, settings, institutions, closer, store, access, journal, guard, clock)
     @Bean fun webChatService(
-        channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
-    ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), tx, clock)
+        channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, guard: FileGuard, tx: TenantTransaction, clock: Clock,
+    ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), guard, tx, clock)
 
     // ---- ingesta de datos ----
     @Bean fun spool(@Value("\${cx.ingestion.spool-dir}") directory: String, @Value("\${cx.ingestion.max-file-mb}") megabytes: Long) = Spool(Path.of(directory), megabytes * 1_048_576)

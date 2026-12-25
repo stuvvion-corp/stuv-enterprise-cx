@@ -21,6 +21,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
@@ -28,6 +29,7 @@ import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
 import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
 import org.stuvvion.cx.omnichannel.adapter.WebChatAdapter
 import org.stuvvion.cx.omnichannel.application.ChannelAdapters
+import org.stuvvion.cx.omnichannel.application.ChannelKeys
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.Signal
 import org.stuvvion.cx.omnichannel.application.Webhook
@@ -35,7 +37,6 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.ChannelPlan
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Hours
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
 import org.stuvvion.cx.omnichannel.domain.Origin
@@ -43,6 +44,7 @@ import org.stuvvion.cx.omnichannel.domain.RoutingRule
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.omnichannel.domain.asksToStop
 import org.stuvvion.cx.omnichannel.domain.deadline
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.TooManyRequestsException
@@ -136,19 +138,19 @@ class OmnichannelDomainTest {
         assertFalse(DiskAttachmentStore("").ready)
     }
 
-    @Test fun `a provider notice must be signed and recent`() {
+    @Test fun `a provider notice must be signed and recent`() = runBlocking<Unit> {
         val adapter = SimulatedAdapter(jacksonMapperBuilder().build(), Clock.fixed(now, ZoneOffset.UTC))
         val body = """{"messages":[{"id":"m1","from":"0991234567","text":"Hola"}],"statuses":[{"reference":"r1","status":"READ"}]}""".encodeToByteArray()
         fun signed(at: Instant, key: String = "clave", content: ByteArray = body) = Webhook(
             mapOf("x-cx-timestamp" to "${at.epochSecond}", "x-cx-signature" to HexFormat.of().formatHex(Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key.encodeToByteArray(), "HmacSHA256")) }.doFinal("${at.epochSecond}.".encodeToByteArray() + body))), content,
         )
-        val signals = adapter.receive(signed(now), "clave")
+        val signals = adapter.receive(signed(now), ChannelKeys.unpack("clave"))
         assertEquals("m1", assertIs<Signal.Incoming>(signals[0]).externalId)
         assertEquals(MessageStatus.READ, assertIs<Signal.StatusChanged>(signals[1]).status)
-        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now, "otra"), "clave") }
-        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now.minusSeconds(301)), "clave") }
-        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now, content = body + 32), "clave") }
-        assertFailsWith<ForbiddenOperationException> { adapter.receive(Webhook(emptyMap(), body), "clave") }
+        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now, "otra"), ChannelKeys.unpack("clave")) }
+        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now.minusSeconds(301)), ChannelKeys.unpack("clave")) }
+        assertFailsWith<ForbiddenOperationException> { adapter.receive(signed(now, content = body + 32), ChannelKeys.unpack("clave")) }
+        assertFailsWith<ForbiddenOperationException> { adapter.receive(Webhook(emptyMap(), body), ChannelKeys.unpack("clave")) }
     }
 
     @Test fun `adapters check their own settings`() {

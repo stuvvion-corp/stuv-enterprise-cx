@@ -56,10 +56,18 @@ private fun Readable.longOrNull(name: String): Long? = get(name, Long::class.jav
 @Repository
 class R2dbcConversationRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ConversationRepository {
     // ---- direcciones ----
-    override suspend fun lockContact(tenantId: UUID, channelId: UUID, address: String, name: String?, now: Instant): Contact = db.sql(
-        """INSERT INTO channel_contact (id, tenant_id, channel_id, address, display_name, created_at) VALUES (gen_random_uuid(), :tenant, :channel, :address, :name, :now)
-           ON CONFLICT (tenant_id, channel_id, address) DO UPDATE SET display_name = coalesce(excluded.display_name, channel_contact.display_name) RETURNING *""",
-    ).bind("tenant", tenantId).bind("channel", channelId).bind("address", address).bindOrNull("name", name).bind("now", now.utc()).map { r -> r.toContact() }.awaitOne()
+    override suspend fun lockContact(tenantId: UUID, channelId: UUID, address: String, alias: String?, name: String?, now: Instant): Contact {
+        // Quien ya es conocido por cualquiera de sus direcciones es la misma persona. Un teléfono nunca se cambia por un identificador, pero sí al revés.
+        val known = db.sql(
+            """UPDATE channel_contact SET display_name = coalesce(:name, display_name), alias = coalesce(:alias, alias), address = CASE WHEN :alias::text IS NULL THEN address ELSE :address END
+               WHERE tenant_id = :tenant AND id = (SELECT id FROM channel_contact WHERE tenant_id = :tenant AND channel_id = :channel AND (address IN (:address, :alias) OR alias IN (:address, :alias))
+                                                   ORDER BY (address = :address) DESC, created_at LIMIT 1 FOR UPDATE) RETURNING *""",
+        ).bind("tenant", tenantId).bind("channel", channelId).bind("address", address).bindOrNull("alias", alias).bindOrNull("name", name).map { r -> r.toContact() }.awaitSingleOrNull()
+        return known ?: db.sql(
+            """INSERT INTO channel_contact (id, tenant_id, channel_id, address, alias, display_name, created_at) VALUES (gen_random_uuid(), :tenant, :channel, :address, :alias, :name, :now)
+               ON CONFLICT (tenant_id, channel_id, address) DO UPDATE SET display_name = coalesce(excluded.display_name, channel_contact.display_name) RETURNING *""",
+        ).bind("tenant", tenantId).bind("channel", channelId).bind("address", address).bindOrNull("alias", alias).bindOrNull("name", name).bind("now", now.utc()).map { r -> r.toContact() }.awaitOne()
+    }
 
     override suspend fun lockContact(tenantId: UUID, id: UUID): Contact? = db.sql("$CONTACT FOR UPDATE").bind("tenant", tenantId).bind("id", id).map { r -> r.toContact() }.awaitSingleOrNull()
     override suspend fun contact(tenantId: UUID, id: UUID): Contact? = db.sql(CONTACT).bind("tenant", tenantId).bind("id", id).map { r -> r.toContact() }.awaitSingleOrNull()
@@ -147,6 +155,10 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
             .bindOrNull("template", m.templateId).bindOrNull("template_version", m.templateVersion).bindOrNull("values", m.templateValues?.let(mapper::toJson)).bindOrNull("external", m.externalId)
             .bind("status", m.status.name).bindOrNull("next", m.nextAttemptAt?.utc()).bind("at", m.createdAt.utc()).map { r -> r.long("seq") }.awaitOne()
     }
+
+    override suspend fun lastReceived(tenantId: UUID, conversationId: UUID): String? =
+        db.sql("SELECT external_id FROM conversation_message WHERE tenant_id = :tenant AND conversation_id = :conversation AND direction = 'IN' AND external_id IS NOT NULL ORDER BY seq DESC LIMIT 1")
+            .bind("tenant", tenantId).bind("conversation", conversationId).map { r -> r.text("external_id") }.awaitSingleOrNull()
 
     override suspend fun alreadyReceived(tenantId: UUID, channelId: UUID, externalId: String): Boolean =
         db.sql("SELECT EXISTS (SELECT 1 FROM conversation_message WHERE tenant_id = :tenant AND channel_id = :channel AND external_id = :external AND direction = 'IN') AS yes")

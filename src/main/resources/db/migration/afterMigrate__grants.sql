@@ -27,6 +27,8 @@ GRANT UPDATE (status, attempts, next_attempt_at, error, external_id, sent_at) ON
 GRANT UPDATE (message_id) ON message_attachment TO stuvcx_app;
 GRANT UPDATE (read_at) ON member_notice TO stuvcx_app;
 GRANT DELETE ON message_attachment TO stuvcx_app;
+GRANT UPDATE ON channel_poll TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION channel_tenants_using(text[]) TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION channel_tenant(uuid), conversation_tenants(text) TO stuvcx_app;
 -- Back office. Lo que dijo el banco y lo que pasó no se cambian ni se borran.
 GRANT UPDATE ON operation_status, bank_status, bank_operation, delivery, service_case, reconciliation TO stuvcx_app;
