@@ -53,6 +53,23 @@ class AcquisitionIT : HttpIT() {
     }
 
     // ---- páginas ----
+    @Test fun `a visit starts the workflows that decide on where the lead came from`() {
+        val admin = workspace()
+        fun flow(name: String, source: String): String {
+            val note = mapOf("key" to "n", "kind" to "NOTE", "title" to "Nota", "text" to "Llegó")
+            val plan = mapOf("trigger" to "LeadCreated", "condition" to mapOf("match" to "ALL", "checks" to listOf(mapOf("fact" to "source", "op" to "EQUALS", "value" to source))), "steps" to listOf(note))
+            val id = admin.post("/api/v1/workflows", mapOf("name" to name, "plan" to plan)).ok(201).text("id")
+            admin.post("/api/v1/workflows/$id/publication", mapOf("note" to "Primera versión", "version" to 1)).ok()
+            return id
+        }
+        fun runs(flow: String) = admin.get("/api/v1/workflow-runs?workflowId=$flow").ok().toList()
+        val calls = flow("Llamadas", "CALL")
+        val web = flow("Web", "WEB")
+        assertEquals(200, send(published(admin), "id" to UUID.randomUUID().toString(), "name" to "Rosa Paz", "phone" to "0991234567", "policy" to "on").status)
+        eventually("el flujo de la web") { runs(web).singleOrNull() }
+        assertEquals(0, runs(calls).size)
+    }
+
     @Test fun `a visit to a published page becomes a lead with its origin and its consent`() {
         val admin = workspace()
         val campaign = campaign(admin, "NAV")

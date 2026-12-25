@@ -19,10 +19,15 @@ class GrowthJournal(private val audit: AuditTrail, private val history: HistoryR
     /** Lo que ocurre sin una persona del espacio detrás. No va a la auditoría, que registra a personas; queda en el recorrido, firmado por [by]. */
     suspend fun note(tenantId: UUID, id: UUID, by: String, text: String) = history.append(tenantId, id, text, clock.instant(), by)
 
-    suspend fun announceLead(tenantId: UUID, type: String, id: UUID, by: String, correlationId: String) = events.publish(DomainEvent(tenantId, type, id, by, correlationId, emptyMap()))
+    /** Los flujos deciden con estos datos (ver Triggers en workflow); la automatización lee el estado actual del lead. */
+    suspend fun announceLead(tenantId: UUID, type: String, view: LeadView, by: String, correlationId: String, detail: String) = view.lead.let { l ->
+        val facts = mapOf("source" to l.source.name, "campaign" to view.campaignName, "interest" to l.interest, "score" to l.score)
+        events.publish(DomainEvent(tenantId, type, l.id, by, correlationId, facts + mapOf("institutionId" to l.institutionId, "customerId" to l.customerId, "detail" to detail)))
+    }
 
-    suspend fun publish(caller: Caller, actor: Actor, type: String, id: UUID, customerId: UUID, detail: String) =
-        events.publish(DomainEvent(caller.tenantId, type, id, actor.email, caller.correlationId, mapOf("customerId" to customerId, "detail" to detail)))
+    /** [facts] son los datos sobre los que un flujo puede decidir (ver Triggers en workflow). */
+    suspend fun publish(caller: Caller, actor: Actor, type: String, id: UUID, institutionId: UUID?, customerId: UUID?, detail: String, facts: Map<String, Any?> = emptyMap()) =
+        events.publish(DomainEvent(caller.tenantId, type, id, actor.email, caller.correlationId, facts + mapOf("institutionId" to institutionId, "customerId" to customerId, "detail" to detail)))
 
     suspend fun of(caller: Caller, id: UUID) = history.of(caller.tenantId, id)
 }

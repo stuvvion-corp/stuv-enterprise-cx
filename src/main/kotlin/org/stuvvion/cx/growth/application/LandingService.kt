@@ -144,7 +144,7 @@ class PublicLandingService(
         ).scored(scoring.leadScoring())
         if (leads.insert(tenant, lead)) {
             journal.note(tenant, lead.id, ORIGIN, "Entró por la página «${page.content.title}»")
-            journal.announceLead(tenant, "LeadCreated", lead.id, ORIGIN, s.correlationId)
+            journal.announceLead(tenant, "LeadCreated", leads.find(tenant, lead.id)!!, ORIGIN, s.correlationId, "por la página «${page.content.title}»")
         }
         found
     }

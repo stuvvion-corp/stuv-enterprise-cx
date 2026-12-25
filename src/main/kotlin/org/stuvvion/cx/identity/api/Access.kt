@@ -42,7 +42,14 @@ enum class Permission(val code: String, val description: String) {
     BANK_PORTAL("bank.portal", "Portal bancario: consultar los archivos y resultados de su institución"),
     BANK_UPLOAD("bank.upload", "Portal bancario: subir archivos"),
     BANK_CORRECT("bank.correct", "Portal bancario: corregir registros rechazados"),
-    BANK_USERS("bank.users", "Portal bancario: gestionar las personas autorizadas de su institución");
+    BANK_USERS("bank.users", "Portal bancario: gestionar las personas autorizadas de su institución"),
+    TASKS_WORK("tasks.work", "Recibir tareas y trabajar las de sus colas"),
+    TASKS_SUPERVISE("tasks.supervise", "Ver todas las tareas, asignarlas, cambiar su prioridad y consultar la productividad"),
+    TASKS_MANAGE("tasks.manage", "Configurar las colas de trabajo, sus plazos y los feriados"),
+    WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
+    WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
+    WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
+    APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos");
 
     /** Pensado para personas de una institución externa. */
     val portal get() = code.startsWith("bank.")

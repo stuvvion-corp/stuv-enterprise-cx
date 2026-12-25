@@ -105,6 +105,11 @@ import org.stuvvion.cx.omnichannel.application.Intake
 import org.stuvvion.cx.omnichannel.application.Keeper
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.WebChatService
+import org.stuvvion.cx.operations.api.Tasks
+import org.stuvvion.cx.operations.application.QueueService
+import org.stuvvion.cx.operations.application.TaskService
+import org.stuvvion.cx.operations.application.WorkItemRepository
+import org.stuvvion.cx.operations.application.WorkQueueRepository
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
@@ -130,6 +135,12 @@ import org.stuvvion.cx.telecom.application.TelephonyService
 import org.stuvvion.cx.telecom.application.VoiceDirectory
 import org.stuvvion.cx.tenancy.application.TenantRepository
 import org.stuvvion.cx.tenancy.application.TenantService
+import org.stuvvion.cx.workflow.application.RunRepository
+import org.stuvvion.cx.workflow.application.RunService
+import org.stuvvion.cx.workflow.application.WorkflowRepository
+import org.stuvvion.cx.workflow.application.WorkflowRunner
+import org.stuvvion.cx.workflow.application.WorkflowService
+import org.stuvvion.cx.workflow.application.WorkflowStarter
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.std.ToStringSerializer
