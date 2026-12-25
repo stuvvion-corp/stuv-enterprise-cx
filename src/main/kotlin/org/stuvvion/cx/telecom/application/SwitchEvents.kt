@@ -109,7 +109,6 @@ class SwitchEvents(
             calls.answerAttempt(tenant, channel, now)
             val talking = call.copy(state = CallState.ANSWERED, answeredAt = now)
             calls.update(tenant, talking)
-            if (call.detectMachines) switch.order(call.node, Order.WatchMachine(channel))
             if (call.interactionId == null) switch.order(call.node, Order.TestTone(channel))
             else if (call.memberId != null) {
                 val line = telephony.channelOf(tenant, call.memberId)

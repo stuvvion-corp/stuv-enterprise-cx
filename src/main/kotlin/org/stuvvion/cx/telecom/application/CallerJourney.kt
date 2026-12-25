@@ -67,6 +67,7 @@ class CallerJourney(
         if (!store.ready) return announce(tenantId, call, audioId, Stage.CLOSED)
         val id = UUID.randomUUID()
         val file = "$tenantId/$MAILBOX/$id.wav"
+        store.prepare(file)
         calls.insert(tenantId, Voicemail(id, institutionId, call.id, call.phone, call.ownNumber, file, clock.instant()))
         switch.order(call.node, Order.TakeMessage(call.channel, ready(tenantId, audioId), file, LONGEST))
         return call.copy(stage = Stage.VOICEMAIL, menuId = null)

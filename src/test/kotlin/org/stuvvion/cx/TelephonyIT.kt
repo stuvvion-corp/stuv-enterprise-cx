@@ -612,8 +612,7 @@ class TelephonyIT : HttpIT() {
         number(c, 1, "campaignId" to c.admin.get("$cc/campaigns").ok()[0]["campaign"].text("id"), "closedAudioId" to greeting, "voicemail" to true).ok()
         val caller = arrive(c.own)
         val file = FakeNode.order("$caller", "$greeting.wav", "^record:").substringAfter("record:/recordings/").substringBefore(' ')
-        Files.createDirectories(recordings.resolve(file).parent)
-        Files.write(recordings.resolve(file), byteArrayOf(4, 5))
+        Files.write(recordings.resolve(file), byteArrayOf(4, 5)) // la carpeta ya existe: la central no la crea
         assertTrue(c.admin.get("$phones/voicemails").ok().isEmpty)
         FakeNode.event("RECORD_STOP", caller, "Record-File-Path" to "/recordings/$file", "variable_record_seconds" to "9")
         val left = eventually("el mensaje") { c.admin.get("$phones/voicemails?pending=true").ok().toList().singleOrNull() }
@@ -636,15 +635,14 @@ class TelephonyIT : HttpIT() {
         c.agent.available()
         c.agent.sync()
         val (first, second) = dialed(c, 2)
+        FakeNode.order("originate", "$first", "execute_on_answer=avmd_start")
         answer(first)
-        FakeNode.order("avmd $first start")
         c.agent.until("ON_CALL")
         fun beep(channel: UUID) = FakeNode.event("CUSTOM", channel, "Event-Subclass" to "avmd::beep")
         beep(first)
         eventually("el aviso") { c.agent.sync()["voice"].takeIf { it["machine"].booleanValue() } }
         assertTrue(FakeNode.orders.none { it.startsWith("uuid_kill $first") })
         answer(second)
-        FakeNode.order("avmd $second start")
         beep(second)
         FakeNode.order("uuid_kill $second")
         hangup(second)

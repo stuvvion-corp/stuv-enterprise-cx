@@ -14,6 +14,10 @@
     <configuration name="sofia.conf"><profiles><profile name="lab"><settings>
       <param name="context" value="lab"/><param name="rtp-timer-name" value="soft"/><param name="sip-ip" value="127.0.0.1"/><param name="rtp-ip" value="127.0.0.1"/><param name="sip-port" value="6060"/><param name="dialplan" value="XML"/>
       <param name="auth-calls" value="false"/><param name="inbound-codec-prefs" value="PCMU,opus"/><param name="outbound-codec-prefs" value="PCMU"/>
+      <!-- Señalización cifrada para probar las troncales TLS. El certificado (agent.pem) sale de FS_TLS_DIR. -->
+      <X-PRE-PROCESS cmd="env-set" data="tls_port=$FS_TLS_PORT"/>
+      <X-PRE-PROCESS cmd="env-set" data="tls_dir=$FS_TLS_DIR"/>
+      <param name="tls" value="true"/><param name="tls-bind-params" value="transport=tls"/><param name="tls-sip-port" value="$${tls_port}"/><param name="tls-cert-dir" value="$${tls_dir}"/><param name="tls-version" value="tlsv1.2"/>
     </settings></profile></profiles></configuration>
   </section>
   <section name="dialplan"><context name="lab">
@@ -22,6 +26,10 @@
     <extension name="failure"><condition field="destination_number" expression="5$"><action application="respond" data="503"/></condition></extension>
     <extension name="early"><condition field="destination_number" expression="4$">
       <action application="pre_answer"/><action application="playback" data="tone_stream://%(1500,0,425)"/><action application="answer"/><action application="playback" data="tone_stream://%(1000,0,600);loops=-1"/>
+    </condition></extension>
+    <!-- Un contestador: un mensaje, el pitido y silencio. -->
+    <extension name="machine"><condition field="destination_number" expression="6$">
+      <action application="answer"/><action application="sleep" data="2000"/><action application="playback" data="tone_stream://%(900,100,1000)"/><action application="sleep" data="30000"/>
     </condition></extension>
     <extension name="talk"><condition field="destination_number" expression=".*">
       <action application="set_global" data="last_call=${uuid}"/><action application="ring_ready"/><action application="sleep" data="800"/><action application="answer"/><action application="playback" data="tone_stream://%(1000,0,600);loops=-1"/>

@@ -16,7 +16,7 @@ COPY conf/freeswitch.xml /etc/voice/conf/freeswitch.xml
 COPY scripts/cx.lua /etc/voice/scripts/cx.lua
 USER 10001:10001
 WORKDIR /var/lib/voice
-ENV FS_CARRIER_PORT=5080 FS_DEVICE_PORT=5070 FS_WEB_PORT=8081 FS_ESL_PORT=8021 FS_RTP_START=20000 FS_RTP_END=24999 FS_MAX_SESSIONS=500 FS_CALLS_PER_SECOND=20
+ENV FS_CARRIER_PORT=5080 FS_DEVICE_PORT=5070 FS_WEB_PORT=8081 FS_ESL_PORT=8021 FS_TLS_PORT= FS_TLS_DIR=/certs FS_RTP_START=20000 FS_RTP_END=24999 FS_MAX_SESSIONS=500 FS_CALLS_PER_SECOND=20
 VOLUME /recordings
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
   CMD /opt/freeswitch/bin/fs_cli -H "$FS_BIND_IP" -P "$FS_ESL_PORT" -p "$FS_ESL_PASSWORD" -x status | grep -q "is ready" || exit 1

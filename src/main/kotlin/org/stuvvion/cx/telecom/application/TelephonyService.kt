@@ -93,7 +93,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
 
     private suspend fun attempt(tenantId: UUID, call: Call, trunk: Configured<TrunkPlan>, position: Int, now: Instant) {
         calls.insert(tenantId, Attempt(call.channel, call.id, trunk.id, position, now))
-        switch.order(call.node, Order.Dial(call.channel, gatewayName(trunk), trunk.plan.dialed(call.phone), trunk.plan.written(call.ownNumber), RING_TIME, trunk.plan.secureAudio))
+        switch.order(call.node, Order.Dial(call.channel, gatewayName(trunk), trunk.plan.dialed(call.phone), trunk.plan.written(call.ownNumber), RING_TIME, trunk.plan.secureAudio, call.detectMachines))
     }
 
     // ---- durante la llamada ----

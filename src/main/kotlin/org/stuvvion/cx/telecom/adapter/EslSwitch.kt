@@ -167,15 +167,14 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
     /** Donde hay tonos, las acciones se separan con ^ y no con comas, que forman parte del tono. Todos los datos son UUID, teléfonos normalizados o dígitos ya comprobados: nada de lo que escribe una persona llega sin filtrar. */
     private fun command(order: Order): String = when (order) {
         is Order.Dial -> "bgapi originate {origination_uuid=${order.channel},cx_out=true,hangup_after_bridge=true,ignore_early_media=true,originate_timeout=${order.timeout.seconds}," +
-            (if (order.secure) "rtp_secure_media=mandatory," else "") + "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
+            (if (order.secure) "rtp_secure_media=mandatory," else "") + (if (order.detectMachines) "execute_on_answer=avmd_start," else "") + "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
         is Order.Ringback -> "bgapi uuid_broadcast ${order.line} tone_stream://%(1200,4600,425);loops=-1 aleg"
         is Order.Connect -> "bgapi uuid_bridge ${order.line} ${order.channel}\nJob-UUID: ${order.channel}"
-        is Order.WatchMachine -> "bgapi avmd ${order.channel} start"
         // Un segundo después: antes, el tramo que se mueve todavía está en la conversación anterior y la central lo colgaría con ella.
         is Order.Consult -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline" + THEN + "bgapi sched_api +1 none uuid_bridge ${order.line} ${order.helper}"
         is Order.Join -> "bgapi uuid_bridge ${order.line} ${order.channel}" + THEN + "bgapi sched_api +1 none uuid_transfer ${order.helper} 'three_way:${order.channel},park:' inline"
         is Order.TakeMessage -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^sleep:300^playback:$recordings/${order.greeting}^playback:tone_stream://%(400,100,800)^" +
-            "record:$recordings/${order.file} ${order.seconds} 100 5^hangup:NORMAL_CLEARING' inline"
+            "record:$recordings/${order.file} ${order.seconds} 100 $SILENCE^hangup:NORMAL_CLEARING' inline"
         is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline"
         is Order.Menu -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:cx_step=${order.step}^set:cx_key=^sleep:300^" + (
             if (order.keys.isEmpty()) "playback:$recordings/${order.file}"
@@ -304,7 +303,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
                 }
                 "CHANNEL_PROGRESS", "CHANNEL_PROGRESS_MEDIA" -> if (h["Call-Direction"] == "outbound") emit(SwitchEvent.Ringing(channel))
                 "CHANNEL_HANGUP_COMPLETE" -> emit(SwitchEvent.HungUp(channel, h["Hangup-Cause"] ?: "UNKNOWN", h["variable_sip_term_status"]?.toIntOrNull()))
-                "RECORD_STOP" -> h["Record-File-Path"]?.removePrefix("$recordings/")?.let { emit(SwitchEvent.Recorded(channel, it, h["variable_record_seconds"]?.toIntOrNull() ?: 0)) }
+                "RECORD_STOP" -> h["Record-File-Path"]?.removePrefix("$recordings/")?.let { emit(SwitchEvent.Recorded(channel, it, spoken(h))) }
                 "CUSTOM" -> if (h["Event-Subclass"] == "avmd::beep") emit(SwitchEvent.Machine(channel))
                 "BACKGROUND_JOB" -> if (e.body.startsWith("-ERR")) scope.launch {
                     // Casi siempre llega también el fin del canal, con más detalle: se le da ventaja.
@@ -317,6 +316,10 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
 
     private companion object {
         const val LANES = 32
+        /** Segundos callado con los que se da por terminado un mensaje del buzón. */
+        const val SILENCE = 5
+        /** Lo que dura lo dicho: el silencio con que terminó no cuenta. */
+        fun spoken(h: Map<String, String>): Int = ((h["variable_record_seconds"]?.toIntOrNull() ?: 0) - if (h["variable_silence_hits_exhausted"] == "true") SILENCE else 0).coerceAtLeast(0)
         /** Separa dos órdenes que van una detrás de otra. */
         const val THEN = "\u0000"
         const val ATTEMPTS = 5

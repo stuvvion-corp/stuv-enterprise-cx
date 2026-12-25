@@ -28,10 +28,17 @@ elseif section == "configuration" and XML_REQUEST["key_value"] == "sofia.conf" t
     .. '"/><param name="ext-sip-ip" value="' .. env("public_ip") .. '"/><param name="dialplan" value="XML"/><param name="dtmf-type" value="rfc2833"/><param name="user-agent-string" value="STUV CX"/>'
     .. '<param name="rtp-timeout-sec" value="60"/><param name="rtp-hold-timeout-sec" value="1800"/><param name="manage-presence" value="false"/><param name="nonce-ttl" value="60"/>'
     .. '<param name="inbound-codec-prefs" value="PCMU,PCMA,G722,opus"/><param name="outbound-codec-prefs" value="PCMU,PCMA"/><param name="inbound-codec-negotiation" value="generous"/>'
+  -- Con puerto TLS, el nodo presenta su certificado (agent.pem) y comprueba el de cada carrier contra cafile.pem.
+  local tls_port = env("tls_port")
+  local tls = ""
+  if tls_port and tls_port:match("^%d+$") then
+    tls = '<param name="tls" value="true"/><param name="tls-only" value="false"/><param name="tls-bind-params" value="transport=tls"/><param name="tls-sip-port" value="' .. tls_port
+      .. '"/><param name="tls-cert-dir" value="' .. env("tls_dir") .. '"/><param name="tls-version" value="tlsv1.2"/><param name="tls-verify-date" value="true"/><param name="tls-verify-policy" value="out"/>'
+  end
   -- carriers: sin autenticación SIP; CX comprueba el número marcado y la IP de origen de cada llamada.
   document("configuration", '<configuration name="sofia.conf"><profiles>'
     .. '<profile name="carriers"><gateways>' .. (ask("gateways") or "") .. '</gateways><settings><param name="context" value="carriers"/><param name="sip-port" value="' .. env("carrier_port")
-    .. '"/><param name="auth-calls" value="false"/><param name="disable-register" value="true"/><param name="disable-transfer" value="true"/>' .. common .. "</settings></profile>"
+    .. '"/><param name="auth-calls" value="false"/><param name="disable-register" value="true"/><param name="disable-transfer" value="true"/>' .. tls .. common .. "</settings></profile>"
     .. '<profile name="devices"><settings><param name="context" value="lines"/><param name="sip-port" value="' .. env("device_port")
     .. '"/><param name="auth-calls" value="true"/><param name="accept-blind-reg" value="false"/><param name="accept-blind-auth" value="false"/><param name="disable-transfer" value="true"/>'
     .. '<param name="force-register-domain" value="cx"/><param name="force-register-db-domain" value="cx"/><param name="challenge-realm" value="auto_from"/><param name="apply-nat-acl" value="rfc1918.auto"/>'

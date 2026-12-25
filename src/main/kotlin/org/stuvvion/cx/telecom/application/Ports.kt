@@ -142,8 +142,8 @@ data class VoiceNode(val name: String, val up: Boolean, val since: Instant?, val
 
 /** Órdenes a la central. Los canales son UUID nuestros o suyos; los teléfonos van ya normalizados. */
 sealed interface Order {
-    /** Marca por la troncal. Al contestar, el canal queda en espera de la siguiente orden. [secure] = sin audio cifrado no hay llamada. */
-    data class Dial(val channel: UUID, val gateway: String, val number: String, val callerId: String, val timeout: Duration, val secure: Boolean = false) : Order
+    /** Marca por la troncal. Al contestar, el canal queda en espera de la siguiente orden. [secure] = sin audio cifrado no hay llamada. [detectMachines] = avisa si suena el pitido de un contestador. */
+    data class Dial(val channel: UUID, val gateway: String, val number: String, val callerId: String, val timeout: Duration, val secure: Boolean = false, val detectMachines: Boolean = false) : Order
     /** Tono de llamada para quien espera a que contesten. */
     data class Ringback(val line: UUID) : Order
     data class Connect(val line: UUID, val channel: UUID) : Order
@@ -151,8 +151,6 @@ sealed interface Order {
     data class Consult(val line: UUID, val helper: UUID, val channel: UUID) : Order
     /** El cliente vuelve con [line], y [helper] habla con los dos. */
     data class Join(val line: UUID, val helper: UUID, val channel: UUID) : Order
-    /** Avisa si suena el pitido de un contestador. */
-    data class WatchMachine(val channel: UUID) : Order
     /** Contesta, reproduce [greeting], da un tono y graba en [file] hasta que cuelguen, callen o pasen [seconds]. */
     data class TakeMessage(val channel: UUID, val greeting: String, val file: String, val seconds: Int) : Order
     /** Contesta, si hacía falta, y deja música. */
@@ -213,6 +211,8 @@ interface RecordingStore {
     /** false = no hay carpeta. */
     val ready: Boolean
     fun save(file: String, content: ByteArray)
+    /** Crea la carpeta de un mensaje del buzón: ahí la central no la crea, como sí hace con las grabaciones. */
+    fun prepare(file: String)
     /** null si el archivo ya no está. */
     fun find(file: String): Path?
     fun delete(file: String)

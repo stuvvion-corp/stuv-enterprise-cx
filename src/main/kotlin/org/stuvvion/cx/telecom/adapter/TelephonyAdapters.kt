@@ -73,6 +73,7 @@ class DiskRecordingStore(directory: String) : RecordingStore {
         if ("posix" in draft.fileSystem.supportedFileAttributeViews()) Files.setPosixFilePermissions(draft, PosixFilePermissions.fromString("rw-r--r--"))
         Files.move(draft, target, StandardCopyOption.REPLACE_EXISTING)
     }
+    override fun prepare(file: String) { Files.createDirectories(checkNotNull(base).resolve(file).normalize().also { require(it.startsWith(base)) }.parent) }
     override fun find(file: String): Path? = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
     override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
 }
