@@ -7,7 +7,7 @@ FROM --platform=$BUILDPLATFORM eclipse-temurin:${JAVA_VERSION}-jdk AS build
 ARG JAVA_VERSION
 ENV JAVA_VERSION=${JAVA_VERSION}
 WORKDIR /src
-COPY gradlew settings.gradle.kts build.gradle.kts ./
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle gradle
 RUN chmod +x gradlew
 # Capa de dependencias cacheable
