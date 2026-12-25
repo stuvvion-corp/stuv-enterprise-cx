@@ -21,6 +21,7 @@ import org.stuvvion.cx.shared.adapter.KeyRotation
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.SecureIT
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
@@ -64,6 +65,7 @@ class PrivacyIT : SecureIT() {
     @Test fun `every table that points at a person says how it is exported and erased`() {
         // Lo que cuelga de una tabla registrada y no tiene datos de la persona, con su razón.
         val exempt = setOf(
+            "finding", // hallazgos sobre campañas, colas y estados: solo totales
             "inbox_event", // qué aviso ya se procesó
             "telecom_attempt", // por qué troncal salió la llamada y cómo terminó
             "revenue_line", "revenue_operation", "revenue_queue", "revenue_adjustment", "reconciliation_item", // cuentas con el banco: importes y su motivo, por referencia de la operación
@@ -220,13 +222,13 @@ class PrivacyIT : SecureIT() {
         assertEquals(columns - others, KeyRotation.covered, "Una columna cifrada nueva se agrega a KeyRotation.")
 
         val newKey = "bnVldmEtY2xhdmUtbnVldmEtY2xhdmUtbnVldmEtMzI="
-        val rotating = AesSecretBox(newKey, listOf("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="))
+        val rotating = AesSecretBox(newKey, listOf(SERVER_KEY))
         try {
             assertTrue(runBlocking { KeyRotation(db, tx, rotating).rotate() }.let { it.renewed >= 2 && it.unreadable == 0 })
             assertEquals(KeyRotation.Outcome(0, 0), runBlocking { KeyRotation(db, tx, AesSecretBox(newKey)).rotate() }, "la anterior ya no hace falta")
         } finally {
             // Las demás pruebas de este proceso siguen con la clave de siempre.
-            runBlocking { KeyRotation(db, tx, AesSecretBox("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", listOf(newKey))).rotate() }
+            runBlocking { KeyRotation(db, tx, AesSecretBox(SERVER_KEY, listOf(newKey))).rotate() }
         }
         assertEquals("%PDF-datos", file())
     }

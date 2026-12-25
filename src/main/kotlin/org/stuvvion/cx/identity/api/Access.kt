@@ -62,6 +62,8 @@ enum class Permission(val code: String, val description: String) {
     TASKS_WORK("tasks.work", "Recibir tareas y trabajar las de sus colas"),
     TASKS_SUPERVISE("tasks.supervise", "Ver todas las tareas, asignarlas, cambiar su prioridad y consultar la productividad"),
     TASKS_MANAGE("tasks.manage", "Configurar las colas de trabajo, sus plazos y los feriados"),
+    INTELLIGENCE_READ("intelligence.read", "Ver los tableros, pronósticos y hallazgos de las áreas a las que ya tiene acceso"),
+    INTELLIGENCE_DECIDE("intelligence.decide", "Aceptar o descartar los hallazgos y abrir tareas a partir de ellos"),
     WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
     WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
     WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),

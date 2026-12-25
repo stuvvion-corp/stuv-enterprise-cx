@@ -5,6 +5,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import org.stuvvion.cx.configuration.api.RegionalPolicy
+import org.stuvvion.cx.contactcenter.api.AttendedCall
+import org.stuvvion.cx.contactcenter.api.AttendedCalls
 import org.stuvvion.cx.contactcenter.domain.AgentState
 import org.stuvvion.cx.contactcenter.domain.ConfigKind
 import org.stuvvion.cx.contactcenter.domain.InteractionStatus
@@ -38,7 +40,7 @@ class SupervisionService(
     private val supervision: SupervisionRepository, private val desk: DeskRepository, private val service: DeskService, private val catalog: CatalogRepository, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal,
     private val telephony: Telephony, private val clock: Clock,
-) {
+) : AttendedCalls {
     suspend fun live(caller: Caller): Live = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val now = clock.instant()
         service.releaseAbsent(caller.tenantId, now)
@@ -90,6 +92,14 @@ class SupervisionService(
 
     /** Una evaluación por llamada, definitiva, y nunca de las propias. */
     suspend fun review(caller: Caller, id: UUID, score: Int, comment: String): InteractionDetail = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
+        evaluate(caller, actor, id, score, comment)
+        detail(caller, visible(caller, actor, id))
+    }
+
+    override suspend fun attended(caller: Caller, actor: Actor, id: UUID): AttendedCall? =
+        desk.find(caller.tenantId, id)?.interaction?.takeIf { institutions.scope(caller, actor).sees(it.institutionId) }?.let { AttendedCall(it.id, it.institutionId, it.agentId, it.status == InteractionStatus.CLOSED) }
+
+    override suspend fun evaluate(caller: Caller, actor: Actor, id: UUID, score: Int, comment: String) {
         val view = visible(caller, actor, id)
         if (view.interaction.status != InteractionStatus.CLOSED) throw ConflictException("Solo se evalúa una llamada cerrada.")
         if (view.interaction.agentId == actor.memberId) throw ForbiddenOperationException("No puedes evaluar tus propias llamadas.")
@@ -98,7 +108,6 @@ class SupervisionService(
         val review = Review(score, requiredText(comment, "Comentario", 1000), actor.email, clock.instant())
         supervision.insertReview(caller.tenantId, id, review)
         journal.record(caller, actor, "interaction.reviewed", "interaction", id, after = mapOf("score" to score))
-        detail(caller, visible(caller, actor, id))
     }
 
     // ---- la voz ----

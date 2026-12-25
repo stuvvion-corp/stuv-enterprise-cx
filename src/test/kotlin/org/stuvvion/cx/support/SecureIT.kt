@@ -8,6 +8,9 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.stuvvion.cx.identity.domain.Totp
 
+/** La misma en todas las pruebas: comparten base, y el cambio de clave recorre todos los espacios. */
+const val SERVER_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 /** [HttpIT] con la clave del servidor, la dirección pública y las carpetas de archivos. Las clases que la usan comparten un solo servicio. */
 abstract class SecureIT : HttpIT() {
     /** El código de la aplicación de verificación. [ahead] adelanta periodos: uno ya usado no sirve dos veces. */
@@ -29,7 +32,7 @@ abstract class SecureIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun secure(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.public.url") { "https://api.cx.andino.ec" }
             registry.add("cx.sso.insecure") { true }
             registry.add("cx.omnichannel.simulator") { "true" }

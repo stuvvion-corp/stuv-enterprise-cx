@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.configuration.api.AiPolicy
 import org.stuvvion.cx.configuration.api.ApprovalPolicy
 import org.stuvvion.cx.configuration.api.MemberPolicy
 import org.stuvvion.cx.configuration.api.RecordingPolicy
@@ -45,7 +46,7 @@ import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, WorkloadPolicy, ApprovalPolicy, SecondStepPolicy, RetentionPolicy {
+class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, WorkloadPolicy, ApprovalPolicy, SecondStepPolicy, RetentionPolicy, AiPolicy {
     override suspend fun current(tenantId: UUID): List<SettingVersion> = db.sql(
         "SELECT DISTINCT ON (key) * FROM setting_version WHERE tenant_id = :tenant ORDER BY key, version DESC",
     ).bind("tenant", tenantId).map { r -> r.toVersion() }.flow().toList()
@@ -84,6 +85,12 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
         fun of(key: SettingKey) = found[key.key] ?: key.defaultValue
         return SecondStepRequirement(SecondStepRequirement.Scope.valueOf((of(SettingKey.SECOND_STEP) as String).uppercase()), of(SettingKey.SECOND_STEP_HOURS) as Int)
     }
+
+    override suspend fun aiAllowed(): Boolean = value(SettingKey.AI) == true
+
+    override suspend fun aiDailyRequests(): Int = value(SettingKey.AI_DAILY) as Int
+
+    override suspend fun transcriptionAllowed(): Boolean = value(SettingKey.TRANSCRIPTION) == true
 
     private suspend fun texts(key: SettingKey): List<String> = (value(key) as? List<*>).orEmpty().filterIsInstance<String>()
 

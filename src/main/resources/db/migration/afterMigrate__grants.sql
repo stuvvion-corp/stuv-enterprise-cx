@@ -59,3 +59,11 @@ GRANT EXECUTE ON FUNCTION erase_person(uuid), purge_expired(text, int), tenants_
 -- Cifrado de archivos.
 GRANT UPDATE ON content_key TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_secrets() TO stuvcx_app;
+-- Inteligencia. Las sumas diarias se rehacen; lo que decidió una persona, no.
+GRANT DELETE ON metric_day, lead_prediction TO stuvcx_app;
+GRANT UPDATE ON metric_refresh, finding, lead_prediction TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION intelligence_tenants() TO stuvcx_app;
+-- Conversaciones, calidad y uso de la IA.
+GRANT UPDATE ON transcript, speech_topic, dialogue, quality_scorecard, quality_proposal TO stuvcx_app;
+GRANT UPDATE (status, model, input_tokens, output_tokens, millis, output, outcome) ON ai_use TO stuvcx_app;
+GRANT UPDATE (quote), DELETE ON dialogue_topic TO stuvcx_app;

@@ -3,7 +3,6 @@ package org.stuvvion.cx
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
-import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertContains
@@ -21,6 +20,7 @@ import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.FakeNode
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import org.stuvvion.cx.telecom.application.RecordingSealer
@@ -210,7 +210,7 @@ class TelephonyIT : HttpIT() {
         eventually("la conversación") { c.agent.sync()["voice"].takeIf { it["connected"].booleanValue() && it["recording"].booleanValue() } }
 
         assertTrue(c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to true)).ok()["voice"]["held"].booleanValue())
-        FakeNode.order("uuid_transfer $customer 'm:^:answer:^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
+        FakeNode.order("uuid_transfer $customer 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
         c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to false)).ok()
         c.agent.post("$cc/desk/calls/$id/digits", mapOf("digits" to "12#")).ok()
         FakeNode.order("uuid_send_dtmf $customer 12#")
@@ -298,7 +298,7 @@ class TelephonyIT : HttpIT() {
         val other = c.inbound("OTR")
         val line = c.connect()
         val customer = arrive(c.own.drop(1))
-        FakeNode.order("uuid_transfer $customer 'm:^:answer:^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
+        FakeNode.order("uuid_transfer $customer 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
         c.agent.available()
         val id = c.agent.offered()
         assertEquals("+593991112222", c.agent.sync()["work"]["interaction"].text("phone"))
@@ -548,7 +548,7 @@ class TelephonyIT : HttpIT() {
             registry.add("cx.telephony.nodes") { "voz-1|127.0.0.1|${FakeNode.port}|wss://voz.example/verto|voz.example:5080" }
             registry.add("cx.telephony.esl-password") { FakeNode.PASSWORD }
             registry.add("cx.telephony.node-key") { NODE_KEY }
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.telephony.recordings-dir") { recordings.toString() }
             registry.add("cx.telephony.dialer-interval") { "300ms" }
         }

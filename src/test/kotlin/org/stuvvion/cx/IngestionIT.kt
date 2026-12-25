@@ -15,7 +15,6 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.time.Duration
 import java.time.Instant
-import java.util.Base64
 import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,6 +45,7 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -422,7 +422,7 @@ class IngestionIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun ingestion(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.ingestion.workers") { "2" }
             registry.add("cx.ingestion.poll-interval") { "100ms" }
             registry.add("cx.ingestion.mail-interval") { "300ms" }

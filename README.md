@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Ingresos (Fase 10), back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
+Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -23,6 +23,7 @@ Ingresos (Fase 10), back office y conciliación (Fase 8), tareas y workflow (Fas
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `backoffice` | Operaciones de los bancos con sus estados, equivalencias, excepciones, entregas, casos y conciliación con las ventas. |
 | `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes de facturación, facturas y pagos registrados, ajustes y objeciones. |
+| `intelligence` | Tableros por área, pronósticos, personal necesario, hallazgos con su evidencia, probabilidad de conversión de los leads, asistencia al agente, transcripción, temas y calidad ([detalle](docs/inteligencia.md)). |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `locks` | Reservas de trabajo con caducidad, y procesos que corren en una sola réplica. |
 | `security` | Alertas e incidentes de seguridad con sus plazos de aviso. |

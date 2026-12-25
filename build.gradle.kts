@@ -53,6 +53,9 @@ dependencies {
     runtimeOnly(libs.bouncycastle.pkix)
     implementation(libs.angus.mail)
 
+    // Inteligencia: SDK oficial de Claude.
+    implementation(libs.anthropic)
+
     implementation(libs.micrometer.prometheus)
     implementation(libs.jackson.kotlin)
     implementation(libs.kotlin.reflect)
