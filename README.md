@@ -16,7 +16,7 @@ Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8)
 | `documents` | Archivos con versiones y vencimiento ligados a clientes, casos, entregas, tareas, contratos y oportunidades. |
 | `knowledge` | Base de conocimiento con borrador, revisión, versiones y permisos. |
 | `outreach` | Campañas de mensajes, avisos automáticos por evento, bajas, clics y límites de envío. |
-| `growth` | Campañas, páginas web de captación, leads, automatización, embudo, oportunidades, ventas, actividades y resumen comercial. |
+| `growth` | Campañas, páginas web de captación con dominio propio, leads, recorrido y atribución, automatización, embudo, oportunidades, ventas, actividades y resumen comercial. |
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |

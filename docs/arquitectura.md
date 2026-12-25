@@ -40,7 +40,7 @@
 36. **Lo que se cobra depende solo de los hechos.** Cada operación se evalúa con lo que ocurrió y con las condiciones que regían ese día. Repetirlo da lo mismo, así que un reintento no duplica nada. Se anota la diferencia entre lo que corresponde y lo ya anotado: publicar condiciones con fecha pasada, anular una venta o recibir una devolución añade un movimiento y no cambia los anteriores.
 37. **Un concepto, una vez.** Cada cobro tiene un identificador que vale para todas las versiones del contrato, y una operación lo paga una sola vez. Dos contratos de la misma institución no pueden cubrir el mismo producto en las mismas fechas. Ambas cosas se comprueban al guardar, y la primera también en PostgreSQL.
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
-39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
+39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura la emite STUVVION Facturación o se emite fuera, y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
 41. **Inteligencia lee, no escribe.** Es el único módulo que consulta las tablas de los demás, dentro de RLS y sin modificarlas. Lo hace en segundo plano y guarda sumas por día e institución (`metric_day`), que se pueden rehacer. Los tableros solo leen esas sumas.
 42. **Nada cruza instituciones.** Las sumas, los hallazgos y el modelo de leads de una institución salen solo de sus datos: lo aprendido con los clientes de un banco no se usa para otro.
@@ -49,6 +49,8 @@
 45. **La IA propone texto y nada más.** El modelo no recibe herramientas ni acceso a datos: lee una conversación con los datos personales ocultos y devuelve un borrador, un resumen o respuestas a preguntas. Está apagada hasta que el servidor tiene clave y el espacio la acepta. Cada consulta queda registrada.
 46. **La nota de calidad la pone una persona.** Las reglas revisan todas las atenciones y proponen; la IA solo contesta preguntas que una regla no puede medir, y solo cuando alguien lo pide. Nadie confirma las suyas.
 47. **Grabación en dos canales.** Cliente a la izquierda y quien atiende a la derecha. Ocupa el doble, pero se sabe con certeza quién dijo cada cosa. La transcripción vive lo mismo que su grabación.
+48. **El dominio lo demuestra su dueño.** Varias empresas pueden pedir el mismo nombre, pero solo lo tiene la que escribe el texto en su DNS. En un dominio propio solo se ven las páginas de su empresa; en la dirección común no hay mapa del sitio, porque diría qué empresas usan el servicio.
+49. **La atribución orienta.** Una venta se reconoce a las entradas de su cliente anteriores a ella. Lo que no tiene entrada se muestra aparte, no se reparte.
 
 ## Vista
 ```
