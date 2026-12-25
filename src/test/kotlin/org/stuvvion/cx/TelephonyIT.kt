@@ -208,7 +208,7 @@ class TelephonyIT : HttpIT() {
         eventually("la conversación") { c.agent.sync()["voice"].takeIf { it["connected"].booleanValue() && it["recording"].booleanValue() } }
 
         assertTrue(c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to true)).ok()["voice"]["held"].booleanValue())
-        FakeNode.order("uuid_transfer $customer 'm:^:answer:^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
+        FakeNode.order("uuid_transfer $customer 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
         c.agent.put("$cc/desk/calls/$id/hold", mapOf("held" to false)).ok()
         c.agent.post("$cc/desk/calls/$id/digits", mapOf("digits" to "12#")).ok()
         FakeNode.order("uuid_send_dtmf $customer 12#")
@@ -284,7 +284,7 @@ class TelephonyIT : HttpIT() {
         val other = c.inbound("OTR")
         val line = c.connect()
         val customer = arrive(c.own.drop(1))
-        FakeNode.order("uuid_transfer $customer 'm:^:answer:^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
+        FakeNode.order("uuid_transfer $customer 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:tone_stream://%(400,3600,440,554);loops=-1")
         c.agent.available()
         val id = c.agent.offered()
         assertEquals("+593991112222", c.agent.sync()["work"]["interaction"].text("phone"))

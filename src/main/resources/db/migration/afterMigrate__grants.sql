@@ -43,3 +43,11 @@ GRANT UPDATE (credited, note, closed_at, closed_by) ON revenue_dispute TO stuvcx
 GRANT UPDATE (voided_reason, voided_at, voided_by) ON billing_payment TO stuvcx_app;
 GRANT UPDATE, DELETE ON revenue_queue TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
+-- Inteligencia. Las sumas diarias se rehacen; lo que decidió una persona, no.
+GRANT DELETE ON metric_day, lead_prediction TO stuvcx_app;
+GRANT UPDATE ON metric_refresh, finding, lead_prediction TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION intelligence_tenants() TO stuvcx_app;
+-- Conversaciones, calidad y uso de la IA.
+GRANT UPDATE ON transcript, speech_topic, dialogue, quality_scorecard, quality_proposal TO stuvcx_app;
+GRANT UPDATE (status, model, input_tokens, output_tokens, millis, output, outcome) ON ai_use TO stuvcx_app;
+GRANT UPDATE (quote), DELETE ON dialogue_topic TO stuvcx_app;

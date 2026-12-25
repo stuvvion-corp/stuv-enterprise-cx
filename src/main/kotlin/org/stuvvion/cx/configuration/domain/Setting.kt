@@ -36,6 +36,15 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     CONVERSATIONS_PER_AGENT("omnichannel.conversationsPerAgent", "Conversaciones escritas que una persona recibe a la vez", 5, { value ->
         (value as? Int)?.takeIf { it in 1..50 } ?: throw InvalidInputException("Escribe de 1 a 50 conversaciones.")
     }),
+    AI("intelligence.ai", "El proveedor de IA del servidor puede leer las conversaciones, con los datos personales ocultos, para sugerir respuestas, resumir y valorar la calidad", false, { value ->
+        value as? Boolean ?: throw InvalidInputException("Envía true o false.")
+    }),
+    AI_DAILY("intelligence.aiDailyRequests", "Consultas a la IA que se admiten cada día", 500, { value ->
+        (value as? Int)?.takeIf { it in 1..100_000 } ?: throw InvalidInputException("Escribe de 1 a 100000 consultas.")
+    }),
+    TRANSCRIPTION("intelligence.transcription", "Las grabaciones de las llamadas se transcriben para analizarlas", false, { value ->
+        value as? Boolean ?: throw InvalidInputException("Envía true o false.")
+    }),
     ALLOWED_EMAIL_DOMAINS("security.allowedEmailDomains", "Dominios de correo que pueden tener acceso (vacío = cualquiera)", emptyList<String>(), { value ->
         val list = value as? List<*> ?: throw InvalidInputException("Envía una lista de dominios.")
         if (list.size > 50) throw InvalidInputException("Máximo 50 dominios.")
