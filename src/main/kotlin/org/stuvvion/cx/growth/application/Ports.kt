@@ -60,6 +60,8 @@ interface SalesRepository {
 
     suspend fun sales(tenantId: UUID, scope: InstitutionScope, customers: Set<UUID>?, after: UUID?, limit: Int): List<SaleView>
     suspend fun sale(tenantId: UUID, id: UUID): SaleView?
+    suspend fun saleByReference(tenantId: UUID, institutionId: UUID?, reference: String): Sale?
+    suspend fun salesBetween(tenantId: UUID, institutionId: UUID?, from: Instant, to: Instant, limit: Int): List<Sale>
     suspend fun insert(tenantId: UUID, sale: Sale)
     suspend fun update(tenantId: UUID, sale: Sale): Boolean
 }

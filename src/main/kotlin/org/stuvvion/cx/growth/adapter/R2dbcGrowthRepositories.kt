@@ -230,6 +230,14 @@ class R2dbcSalesRepository(private val db: DatabaseClient) : SalesRepository {
     override suspend fun sale(tenantId: UUID, id: UUID): SaleView? =
         db.sql("$SALE WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", id).map { r -> r.toSale() }.awaitSingleOrNull()
 
+    override suspend fun saleByReference(tenantId: UUID, institutionId: UUID?, reference: String): Sale? =
+        db.sql("$SALE WHERE t.tenant_id = :tenant AND t.institution_id IS NOT DISTINCT FROM :institution::uuid AND t.external_reference = :reference")
+            .bind("tenant", tenantId).bindOrNull("institution", institutionId).bind("reference", reference).map { r -> r.toSale().sale }.awaitSingleOrNull()
+
+    override suspend fun salesBetween(tenantId: UUID, institutionId: UUID?, from: Instant, to: Instant, limit: Int): List<Sale> =
+        db.sql("$SALE WHERE t.tenant_id = :tenant AND t.institution_id IS NOT DISTINCT FROM :institution::uuid AND t.sold_at >= :from AND t.sold_at < :to ORDER BY t.sold_at, t.id LIMIT :limit")
+            .bind("tenant", tenantId).bindOrNull("institution", institutionId).bind("from", from.utc()).bind("to", to.utc()).bind("limit", limit).map { r -> r.toSale().sale }.flow().toList()
+
     override suspend fun insert(tenantId: UUID, sale: Sale) = db.sql(
         """INSERT INTO sale (id, tenant_id, institution_id, customer_id, opportunity_id, campaign_id, product, amount, external_reference, status, sold_at, sold_by)
            VALUES (:id, :tenant, :institution, :customer, :opportunity, :campaign, :product, :amount, :reference, :status, :at, :by)""",

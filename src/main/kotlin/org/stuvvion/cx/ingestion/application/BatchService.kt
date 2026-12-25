@@ -29,6 +29,7 @@ import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
+import org.stuvvion.cx.shared.domain.csvLine
 import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.shared.domain.staleVersion
 
@@ -261,10 +262,4 @@ internal fun hidden(value: String) = if (value.length <= 4) "•".repeat(value.l
 
 private fun RowStatus.text() = when (this) {
     RowStatus.VALID -> "Válido"; RowStatus.REJECTED -> "Rechazado"; RowStatus.APPLIED -> "Aceptado"; RowStatus.EXISTING -> "Ya existía"; RowStatus.FAILED -> "No se pudo aplicar"
-}
-
-/** Lo que una hoja de cálculo tomaría por fórmula se neutraliza con un apóstrofo. */
-internal fun csvLine(cells: List<Any?>) = cells.joinToString(";", postfix = "\r\n") { value ->
-    val text = value?.toString().orEmpty()
-    "\"" + (if (text.isNotEmpty() && text[0] in "=+-@\t\r") "'$text" else text).replace("\"", "\"\"") + "\""
 }

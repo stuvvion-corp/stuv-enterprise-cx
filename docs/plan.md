@@ -12,8 +12,8 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
 | 6 | Omnicanal | 4; proveedores de canal | En revisión (chat web propio; WhatsApp, SMS, correo y redes, solo simulados) |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
-| 8 | Back office y conciliación | 7 | Pendiente |
-| 9 | Operaciones y workflow | 8 | En revisión lo que no depende de la 8 |
+| 8 | Back office y conciliación | 7 | En revisión (sin archivos reales de ningún banco) |
+| 9 | Operaciones y workflow | 8 | Fusionada; lo ligado al back office, en revisión con la 8 |
 | 10 | Revenue | 8, 9 | Pendiente |
 | 11 | Inteligencia e IA | datos de 3–10 | Pendiente |
 | 12 | Escala empresarial | métricas reales | Pendiente |
@@ -50,7 +50,7 @@ Pendiente de las secciones 7 y 8 de la especificación:
 - Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
 - Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
 - Al descartar un lead repetido, sus actividades abiertas siguen en la agenda.
-- Llamadas, mensajes, casos, entregas, activaciones y documentos se suman al historial con sus fases.
+- Los documentos se suman al historial con su fase.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
 ## Fase 4: completado y pendiente
@@ -65,7 +65,7 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Cargar una campaña directamente desde un archivo, y casos a partir de una tipificación (Fase 8; los flujos ya se pueden iniciar con ella).
+- Cargar una campaña directamente desde un archivo. Abrir casos solos a partir de una tipificación; hoy los abre una persona, y un flujo puede crear la tarea.
 - Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
 - **Prueba de carga en el servidor real** con el número de agentes previsto. En local ya está hecha, con sus límites y cuellos de botella (`capacidad.md`).
 
@@ -128,7 +128,7 @@ Completado:
 - **Formatos:** Excel (XLSX y XLS), CSV y texto con separador, texto de posiciones fijas, JSON, XML y ZIP. Todo se lee como texto y se conservan los ceros iniciales; un número que Excel ya redondeó se rechaza. Los encabezados vacíos o repetidos se avisan y nunca se inventan.
 - **Plantillas por institución:** se empiezan con un archivo de muestra. Definen origen de cada columna, tipo, obligatoriedad, transformaciones y validaciones. Se prueban sin guardar nada, las publica otra persona si la hay, y se puede volver a una versión anterior. Una versión nueva no altera lo ya procesado.
 - **Lotes:** el original no se modifica nunca. Revisión, corrección con lo que había antes, aprobación, descarte, nuevo proceso, observaciones, historial y resultado en CSV.
-- **Destinos:** fichas de clientes, con los consentimientos que la institución certifique, o registros de operaciones que se buscan por su número.
+- **Destinos:** fichas de clientes, con los consentimientos que la institución certifique, operaciones del back office (Fase 8), o registros que solo se guardan y se buscan por su número.
 - **Canales:** aplicación, API con clave por canal, SFTP con clave pública y carpeta aislada, y buzón IMAP. Cada canal es de una sola institución.
 - **Cuarentena:** archivos repetidos, sospechosos, infectados o de un remitente que no demuestra quién es. Lo que llega por correo siempre lo aprueba una persona.
 - **Portal bancario:** cada institución ve solo sus archivos, registros, campañas y personas, y puede autorizar a su propia gente con permisos del portal.
@@ -144,27 +144,40 @@ Depende de los bancos o de los servidores, y **no está probado**:
 
 Pendiente de las secciones 12 a 14 de la especificación:
 - Contratos en el portal (Fase 10).
-- Conciliación, equivalencia de estados del banco y entregas (Fase 8). Hoy los registros se validan, se guardan y se consultan.
 - Que CX recoja archivos del SFTP de un banco; hoy el banco los entrega.
 - Crear un segmento con los clientes de un lote.
 - Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
 - Límite de peticiones por clave en `/intake/`.
 
-## Fase 9: completado y pendiente
-Hecho antes que la Fase 8, solo con lo que no depende del back office.
+## Fase 8: completado y pendiente
+Completado:
+- **Operaciones:** se crean y actualizan con los archivos del banco, con todo su recorrido, el texto original de cada estado y su unión con la venta y el cliente.
+- **Estados:** propios de cada espacio, con lo que representan y a cuáles pueden pasar, y equivalencias por banco. Si la configuración exige una segunda persona, también para las equivalencias.
+- **Excepciones:** cambio de estado no previsto, producto o monto distinto y documento de otra persona. Se aceptan o se descartan con un motivo.
+- **Entregas:** programar, coordinar de nuevo, salida, resultado, motivo si falla y agenda. El estado de la operación lo sigue diciendo el banco.
+- **Casos:** reclamos, pedidos y consultas de un cliente, ligados a una operación y con su tarea.
+- **Conciliación** por institución y periodo: coincidencias, diferencias explicadas, cierre y resultado en CSV.
+- **Tareas** desde una operación o un caso, y nueve inicios de flujo: operación recibida, cambio de estado, entrega, activación, entrega fallida, excepción, estado sin reconocer, y caso abierto o resuelto.
+- **Portal bancario:** operaciones y conciliaciones cerradas de su institución, sin nombres del equipo ni excepciones.
+- Permisos `backoffice.*` y `cases.work`.
 
+Comprobado con archivos creados para las pruebas. **No está probado** con archivos reales, ni con volumen: una conciliación admite hasta 50 000 ventas u operaciones como protección, no como medida.
+
+Pendiente:
+- Contratos (Fase 10).
+- Abrir casos desde un flujo y reabrir uno resuelto.
+- Adjuntar archivos a entregas y casos; avisar al cliente o a quien entrega.
+- Acciones sobre muchas operaciones a la vez, separar una operación unida por error y descartar una conciliación abierta.
+- Lo que cambie después de cerrar un periodo no lo reabre ni lo avisa.
+
+## Fase 9: completado y pendiente
 Completado:
 - **Colas de trabajo:** reparto manual, por turnos o a quien tiene menos, máximo por persona, plazo que corre en el horario de atención y salta feriados, escalado al vencer y evidencia obligatoria. Versionadas y restaurables.
 - **Tareas:** tomar, empezar, poner en espera (detiene el plazo), completar, cancelar, reasignar, notas y evidencias. Lo de quien pierde el acceso vuelve a la cola.
 - **Supervisión:** abiertas, sin responsable, vencidas, cumplimiento del plazo y tiempo medio, por cola y por persona.
-- **Flujos:** 14 inicios (leads, oportunidades, ventas, tipificaciones, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
+- **Flujos:** 23 inicios (leads, oportunidades, ventas, tipificaciones, operaciones del banco, entregas, casos, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
 
-Pendiente porque depende de la Fase 8:
-- Tareas ligadas a operaciones del banco, y casos.
-- Inicios de flujo por estado bancario recibido, producto entregado y producto activado.
-- Excepciones, conciliación, entregas y su nueva coordinación.
-
-Pendiente por otros motivos:
+Pendiente:
 - Adjuntar archivos como evidencia (hoy, texto o enlace): falta el almacenamiento de archivos.
 - Avisos por correo, webhooks y otras acciones externas; inicios por calendario.
 - Planificación de turnos y evaluación de calidad de las tareas.

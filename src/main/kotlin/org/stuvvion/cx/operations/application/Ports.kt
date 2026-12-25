@@ -42,6 +42,8 @@ interface WorkItemRepository {
     /** [viewer] null = todas las de [scope]. */
     suspend fun page(tenantId: UUID, scope: InstitutionScope, viewer: Viewer?, filter: ItemFilter, now: Instant, after: UUID?, limit: Int): List<WorkItemView>
     suspend fun find(tenantId: UUID, id: UUID): WorkItemView?
+    /** Las que tratan de [subjectId]. */
+    suspend fun about(tenantId: UUID, subjectId: UUID): List<WorkItemView>
     suspend fun lock(tenantId: UUID, id: UUID): WorkItem?
     suspend fun insert(tenantId: UUID, item: WorkItem)
     /** Se llama con la fila bloqueada. */

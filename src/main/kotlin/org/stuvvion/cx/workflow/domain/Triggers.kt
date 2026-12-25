@@ -23,6 +23,13 @@ object Triggers {
     private val sale = listOf(Fact("product", "Producto"), Fact("amount", "Monto", FactType.NUMBER), Fact("reference", "Número de operación"))
     private val task = listOf(Fact("queue", "Cola"), Fact("title", "Tarea"), Fact("priority", "Prioridad", options = listOf("LOW", "NORMAL", "HIGH", "URGENT")))
     private val reason = Fact("reason", "Motivo")
+    private const val OPERATION = "bank_operation"
+    private val operation = listOf(Fact("reference", "Número de operación"), Fact("product", "Producto"), Fact("amount", "Monto", FactType.NUMBER))
+    private val bankStatus = Fact("bankStatus", "Estado según el banco")
+    private val case = listOf(
+        Fact("number", "Número de caso", FactType.NUMBER), Fact("kind", "Tipo", options = listOf("CLAIM", "REQUEST", "QUESTION", "OTHER")), Fact("title", "Asunto"),
+        Fact("priority", "Prioridad", options = listOf("LOW", "NORMAL", "HIGH", "URGENT")),
+    )
 
     val all = listOf(
         Trigger("LeadCreated", "Entra un lead", "lead", lead),
@@ -40,6 +47,21 @@ object Triggers {
                 Fact("subdisposition", "Subtipificación"), Fact("outcome", "Resultado", options = listOf("SUCCESS", "CALLBACK", "NOT_REACHED", "REFUSED", "WRONG_NUMBER", "DO_NOT_CALL", "OTHER")),
             ),
         ),
+        Trigger("BankOperationReported", "Llega una operación nueva de un banco", OPERATION, operation + bankStatus),
+        Trigger(
+            "OperationStatusChanged", "Cambia el estado de una operación", OPERATION,
+            operation + bankStatus + listOf(
+                Fact("previous", "Estado anterior"), Fact("status", "Estado"), Fact("milestone", "Qué representa", options = listOf("NONE", "APPROVED", "DELIVERED", "RETURNED", "ACTIVATED", "REJECTED", "CANCELLED")),
+                Fact("commercial", "Para la venta", options = listOf("PENDING", "WON", "LOST")), reason,
+            ),
+        ),
+        Trigger("ProductDelivered", "Se entrega un producto", OPERATION, operation),
+        Trigger("ProductActivated", "Se activa un producto", OPERATION, operation),
+        Trigger("DeliveryFailed", "No se logra una entrega", OPERATION, operation + reason + Fact("attempt", "Intento", FactType.NUMBER)),
+        Trigger("OperationExceptionOpened", "Una operación necesita revisión", OPERATION, operation + listOf(Fact("kind", "Tipo", options = listOf("UNEXPECTED_STATUS", "DATA_CHANGED", "OTHER_CUSTOMER")), Fact("problem", "Problema"))),
+        Trigger("BankStatusUnknown", "Un banco usa un estado desconocido", "bank_status", listOf(bankStatus)),
+        Trigger("CaseOpened", "Se abre un caso", "service_case", case),
+        Trigger("CaseResolved", "Se resuelve un caso", "service_case", case + Fact("resolution", "Solución")),
         Trigger("WorkItemCreated", "Se crea una tarea", TASK, task),
         Trigger("WorkItemOverdue", "Vence el plazo de una tarea", TASK, task),
         Trigger(TASK_DONE, "Se completa una tarea", TASK, task + Fact("result", "Resultado")),

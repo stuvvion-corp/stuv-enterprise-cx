@@ -241,6 +241,11 @@ class CustomerService(
     // ---- para otros contextos ----
     override suspend fun find(tenantId: UUID, id: UUID): CustomerRef? = current(tenantId, id)?.let { CustomerRef(it.id, it.name, it.institutionId) }
 
+    override suspend fun byDocument(tenantId: UUID, institutionId: UUID?, document: String): CustomerRef? {
+        val type = documentType(document) ?: return null
+        return customers.findByDocument(tenantId, institutionId, Document.of(DocumentType.valueOf(type), document))?.let { find(tenantId, it.id) }
+    }
+
     override suspend fun family(tenantId: UUID, id: UUID) = customers.family(tenantId, id)
 
     override suspend fun similar(tenantId: UUID, institutionId: UUID?, email: String?, phone: String?): List<SimilarCustomer> = matches.similar(tenantId, institutionId, email, phone, null, null)
