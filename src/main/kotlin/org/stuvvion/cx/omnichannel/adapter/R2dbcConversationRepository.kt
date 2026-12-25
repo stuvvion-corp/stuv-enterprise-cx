@@ -3,6 +3,7 @@ package org.stuvvion.cx.omnichannel.adapter
 import io.r2dbc.spi.Readable
 import java.nio.ByteBuffer
 import java.time.Instant
+import java.util.Optional
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
 import org.springframework.r2dbc.core.DatabaseClient
@@ -33,6 +34,9 @@ import org.stuvvion.cx.omnichannel.domain.Message
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
 import org.stuvvion.cx.omnichannel.domain.Origin
+import org.stuvvion.cx.realtime.api.Signal
+import org.stuvvion.cx.realtime.api.Signals
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -55,7 +59,7 @@ import tools.jackson.databind.json.JsonMapper
 private fun Readable.longOrNull(name: String): Long? = get(name, Long::class.javaObjectType)
 
 @Repository
-class R2dbcConversationRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ConversationRepository {
+class R2dbcConversationRepository(private val db: DatabaseClient, private val mapper: JsonMapper, private val signals: Signals) : ConversationRepository {
     // ---- direcciones ----
     override suspend fun lockContact(tenantId: UUID, channelId: UUID, address: String, alias: String?, name: String?, now: Instant): Contact {
         // Quien ya es conocido por cualquiera de sus direcciones es la misma persona. Un teléfono nunca se cambia por un identificador, pero sí al revés.
@@ -96,20 +100,29 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
         ).bind("id", c.id).bind("tenant", tenantId).bindOrNull("institution", c.institutionId).bind("channel", c.channelId).bind("contact", c.contactId).bindOrNull("customer", c.customerId).bind("queue", c.queueId)
             .bind("origin", c.origin.name).bind("purpose", c.purpose.name).bindOrNull("subject", c.subject).bind("status", c.status.name).bind("priority", c.priority).bindOrNull("agent", c.agentId)
             .bind("created", c.createdAt.utc()).bindOrNull("assigned", c.assignedAt?.utc()).bindOrNull("inbound", c.lastInboundAt?.utc()).await()
+        moved(tenantId, c.id, setOf(place(c.status, c.queueId, c.agentId)))
     }
 
     override suspend fun update(tenantId: UUID, conversation: Conversation) = conversation.let { c ->
         db.sql(
-            """UPDATE conversation SET customer_id = :customer, queue_id = :queue, status = :status, priority = :priority, agent_id = :agent, assigned_at = :assigned, first_due_at = :first_due, first_reply_at = :first_reply,
+            """UPDATE conversation c SET customer_id = :customer, queue_id = :queue, status = :status, priority = :priority, agent_id = :agent, assigned_at = :assigned, first_due_at = :first_due, first_reply_at = :first_reply,
                awaiting_since = :awaiting, due_at = :due, escalated_at = :escalated, last_message_at = :last, last_inbound_at = :inbound, seen_seq = :seen, closed_at = :closed, disposition_id = :disposition,
-               disposition_version = :disposition_version, result = :result, notes = :notes, end_reason = :reason, close_reason = :close_reason, form_id = :form, form_version = :form_version, answers = :answers WHERE tenant_id = :tenant AND id = :id""",
+               disposition_version = :disposition_version, result = :result, notes = :notes, end_reason = :reason, close_reason = :close_reason, form_id = :form, form_version = :form_version, answers = :answers
+               FROM conversation old WHERE c.tenant_id = :tenant AND c.id = :id AND old.tenant_id = c.tenant_id AND old.id = c.id RETURNING old.status, old.queue_id, old.agent_id""",
         ).bindOrNull("customer", c.customerId).bind("queue", c.queueId).bind("status", c.status.name).bind("priority", c.priority).bindOrNull("agent", c.agentId).bindOrNull("assigned", c.assignedAt?.utc())
             .bindOrNull("first_due", c.firstDueAt?.utc()).bindOrNull("first_reply", c.firstReplyAt?.utc()).bindOrNull("awaiting", c.awaitingSince?.utc()).bindOrNull("due", c.dueAt?.utc())
             .bindOrNull("escalated", c.escalatedAt?.utc()).bind("last", c.lastMessageAt.utc()).bindOrNull("inbound", c.lastInboundAt?.utc()).bind("seen", c.seenSeq).bindOrNull("closed", c.closedAt?.utc())
             .bindOrNull("disposition", c.dispositionId).bindOrNull("disposition_version", c.dispositionVersion).bindOrNull("result", c.result).bindOrNull("notes", c.notes).bindOrNull("reason", c.endReason)
             .bindOrNull("close_reason", c.closeReason).bindOrNull("form", c.formId).bindOrNull("form_version", c.formVersion).bindOrNull("answers", c.answers?.let(mapper::toJson))
-            .bind("tenant", tenantId).bind("id", c.id).await()
+            .bind("tenant", tenantId).bind("id", c.id).map { r -> place(ConversationStatus.valueOf(r.text("status")), r.uuid("queue_id"), r.uuidOrNull("agent_id")) }.awaitSingleOrNull()
+            .let { before -> moved(tenantId, c.id, setOfNotNull(before, place(c.status, c.queueId, c.agentId))) }
     }
+
+    /** Quién la tiene en su bandeja: toda la cola o quien la atiende. */
+    private fun place(status: ConversationStatus, queueId: UUID, agentId: UUID?) = if (status == ConversationStatus.QUEUED) queueId else agentId ?: queueId
+
+    private suspend fun moved(tenantId: UUID, id: UUID, places: Set<UUID>) =
+        signals.changed(tenantId, Signal(Topic.CONVERSATION, id), Signal(Topic.CHANNELS), *places.map { Signal(Topic.INBOX, it) }.toTypedArray())
 
     override suspend fun lock(tenantId: UUID, id: UUID): Conversation? =
         db.sql("SELECT * FROM conversation WHERE tenant_id = :tenant AND id = :id FOR UPDATE").bind("tenant", tenantId).bind("id", id).map { r -> r.toConversation() }.awaitSingleOrNull()
@@ -145,8 +158,8 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
 
     override suspend fun seen(tenantId: UUID, id: UUID, seq: Long) = db.sql(
         """UPDATE conversation SET seen_seq = greatest(seen_seq, least(:seq, (SELECT coalesce(max(m.seq), 0) FROM conversation_message m WHERE m.tenant_id = :tenant AND m.conversation_id = :id)))
-           WHERE tenant_id = :tenant AND id = :id""",
-    ).bind("seq", seq).bind("tenant", tenantId).bind("id", id).await()
+           WHERE tenant_id = :tenant AND id = :id RETURNING agent_id""",
+    ).bind("seq", seq).bind("tenant", tenantId).bind("id", id).map { r -> Optional.ofNullable(r.uuidOrNull("agent_id")) }.awaitSingleOrNull()?.orElse(null).let { agent -> if (agent != null) signals.changed(tenantId, Signal(Topic.INBOX, agent)) }
 
     // ---- mensajes ----
     override suspend fun append(tenantId: UUID, message: Message): Long = message.let { m ->
@@ -155,7 +168,7 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
                VALUES (:id, :tenant, :conversation, :channel, :direction, :author, :body, :template, :template_version, :values, :external, :status, :next, :at) RETURNING seq""",
         ).bind("id", m.id).bind("tenant", tenantId).bind("conversation", m.conversationId).bind("channel", m.channelId).bind("direction", m.direction.name).bindOrNull("author", m.authorId).bind("body", m.body)
             .bindOrNull("template", m.templateId).bindOrNull("template_version", m.templateVersion).bindOrNull("values", m.templateValues?.let(mapper::toJson)).bindOrNull("external", m.externalId)
-            .bind("status", m.status.name).bindOrNull("next", m.nextAttemptAt?.utc()).bind("at", m.createdAt.utc()).map { r -> r.long("seq") }.awaitOne()
+            .bind("status", m.status.name).bindOrNull("next", m.nextAttemptAt?.utc()).bind("at", m.createdAt.utc()).map { r -> r.long("seq") }.awaitOne().also { signals.changed(tenantId, Signal(Topic.CONVERSATION, m.conversationId)) }
     }
 
     override suspend fun lastReceived(tenantId: UUID, conversationId: UUID): String? =
@@ -189,8 +202,9 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
 
     override suspend fun deliveredTo(tenantId: UUID, contactId: UUID, upTo: Long) = db.sql(
         """UPDATE conversation_message m SET status = 'DELIVERED' FROM conversation c WHERE c.tenant_id = m.tenant_id AND c.id = m.conversation_id AND m.tenant_id = :tenant AND c.contact_id = :contact
-           AND m.direction = 'OUT' AND m.status = 'SENT' AND m.seq <= :seq""",
-    ).bind("tenant", tenantId).bind("contact", contactId).bind("seq", upTo).await()
+           AND m.direction = 'OUT' AND m.status = 'SENT' AND m.seq <= :seq RETURNING m.conversation_id""",
+    ).bind("tenant", tenantId).bind("contact", contactId).bind("seq", upTo).map { r -> r.uuid("conversation_id") }.flow().toList()
+        .let { all -> signals.changed(tenantId, *all.distinct().map { Signal(Topic.CONVERSATION, it) }.toTypedArray()) }
 
     override suspend fun claim(tenantId: UUID, now: Instant, lease: Instant): Message? = db.sql(
         """UPDATE conversation_message SET status = 'SENDING', attempts = attempts + 1, next_attempt_at = :lease WHERE seq = (
@@ -214,6 +228,7 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
         db.sql("UPDATE conversation_message SET status = :status, attempts = :attempts, next_attempt_at = :next, error = :error, external_id = :external, sent_at = :sent WHERE tenant_id = :tenant AND id = :id")
             .bind("status", m.status.name).bind("attempts", m.attempts).bindOrNull("next", m.nextAttemptAt?.utc()).bindOrNull("error", m.error).bindOrNull("external", m.externalId).bindOrNull("sent", m.sentAt?.utc())
             .bind("tenant", tenantId).bind("id", m.id).await()
+        signals.changed(tenantId, Signal(Topic.CONVERSATION, m.conversationId))
     }
 
     // ---- adjuntos ----
@@ -241,7 +256,7 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
     // ---- historial y avisos ----
     override suspend fun append(tenantId: UUID, conversationId: UUID, event: ConversationEvent) =
         db.sql("INSERT INTO conversation_event (tenant_id, conversation_id, kind, detail, by_email, at) VALUES (:tenant, :conversation, :kind, :detail, :by, :at)").bind("tenant", tenantId).bind("conversation", conversationId)
-            .bind("kind", event.kind.name).bindOrNull("detail", event.detail).bind("by", event.by).bind("at", event.at.utc()).await()
+            .bind("kind", event.kind.name).bindOrNull("detail", event.detail).bind("by", event.by).bind("at", event.at.utc()).await().also { signals.changed(tenantId, Signal(Topic.CONVERSATION, conversationId)) }
 
     override suspend fun events(tenantId: UUID, conversationId: UUID): List<ConversationEvent> =
         db.sql("SELECT * FROM conversation_event WHERE tenant_id = :tenant AND conversation_id = :conversation ORDER BY seq").bind("tenant", tenantId).bind("conversation", conversationId)
@@ -249,14 +264,14 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
 
     override suspend fun notify(tenantId: UUID, members: Collection<UUID>, conversationId: UUID, kind: NoticeKind, text: String, at: Instant) =
         db.sql("INSERT INTO member_notice (tenant_id, member_id, conversation_id, kind, text, created_at) SELECT :tenant, unnest(:members::uuid[]), :conversation, :kind, :text, :at").bind("tenant", tenantId)
-            .bind("members", members.toTypedArray()).bind("conversation", conversationId).bind("kind", kind.name).bind("text", text).bind("at", at.utc()).await()
+            .bind("members", members.toTypedArray()).bind("conversation", conversationId).bind("kind", kind.name).bind("text", text).bind("at", at.utc()).await().also { signals.changed(tenantId, Signal(Topic.CHANNELS), *members.map { Signal(Topic.INBOX, it) }.toTypedArray()) }
 
     override suspend fun notices(tenantId: UUID, memberId: UUID, limit: Int): List<Notice> =
         db.sql("SELECT * FROM member_notice WHERE tenant_id = :tenant AND member_id = :member AND read_at IS NULL ORDER BY seq DESC LIMIT :limit").bind("tenant", tenantId).bind("member", memberId).bind("limit", limit)
             .map { r -> Notice(r.long("seq"), NoticeKind.valueOf(r.text("kind")), r.uuid("conversation_id"), r.text("text"), r.instant("created_at")) }.flow().toList()
 
     override suspend fun readNotices(tenantId: UUID, memberId: UUID, upTo: Long, at: Instant) =
-        db.sql("UPDATE member_notice SET read_at = :at WHERE tenant_id = :tenant AND member_id = :member AND read_at IS NULL AND seq <= :seq").bind("at", at.utc()).bind("tenant", tenantId).bind("member", memberId).bind("seq", upTo).await()
+        db.sql("UPDATE member_notice SET read_at = :at WHERE tenant_id = :tenant AND member_id = :member AND read_at IS NULL AND seq <= :seq").bind("at", at.utc()).bind("tenant", tenantId).bind("member", memberId).bind("seq", upTo).await().also { signals.changed(tenantId, Signal(Topic.INBOX, memberId), Signal(Topic.CHANNELS)) }
 
     // ---- cuidado ----
     override suspend fun lockCare(tenantId: UUID): Boolean =

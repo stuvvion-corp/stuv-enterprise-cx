@@ -35,6 +35,9 @@ import org.stuvvion.cx.contactcenter.domain.Direction
 import org.stuvvion.cx.contactcenter.domain.DispositionResult
 import org.stuvvion.cx.contactcenter.domain.Interaction
 import org.stuvvion.cx.contactcenter.domain.InteractionStatus
+import org.stuvvion.cx.realtime.api.Signal
+import org.stuvvion.cx.realtime.api.Signals
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -83,7 +86,7 @@ private fun Readable.toInteractionView(mapper: JsonMapper) = InteractionView(
 )
 
 @Repository
-class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : DeskRepository {
+class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: JsonMapper, private val signals: Signals) : DeskRepository {
     // ---- agentes ----
     override suspend fun lockAgent(tenantId: UUID, memberId: UUID, now: Instant): Agent {
         db.sql("INSERT INTO contact_agent (tenant_id, member_id, since, seen_at) VALUES (:tenant, :member, :now, :now) ON CONFLICT DO NOTHING")
@@ -107,6 +110,10 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
             .bind("state", agent.state.name).bindOrNull("pause", agent.pauseId).bindOrNull("partner", agent.partnerId).bind("since", agent.since.utc()).bind("tenant", tenantId).bind("member", agent.memberId).await()
         db.sql("INSERT INTO contact_agent_log (tenant_id, member_id, state, pause_id, changed_by, at) VALUES (:tenant, :member, :state, :pause, :by, :at)")
             .bind("tenant", tenantId).bind("member", agent.memberId).bind("state", agent.state.name).bindOrNull("pause", agent.pauseId).bind("by", by).bind("at", agent.since.utc()).await()
+        // Estar disponible decide también si se reciben conversaciones.
+        signals.changed(tenantId, Signal(Topic.DESK, agent.memberId), Signal(Topic.INBOX, agent.memberId), Signal(Topic.SUPERVISION))
+        // Quien recibe la ayuda ve en su escritorio con quién habla.
+        agent.partnerId?.let { signals.changed(tenantId, Signal(Topic.DESK, it)) }
     }
 
     override suspend fun seen(tenantId: UUID, memberId: UUID, now: Instant) =
@@ -148,19 +155,28 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
     override suspend fun find(tenantId: UUID, interactionId: UUID): InteractionView? =
         db.sql("$INTERACTION_VIEW WHERE t.tenant_id = :tenant AND t.id = :id").bind("tenant", tenantId).bind("id", interactionId).map { r -> r.toInteractionView(mapper) }.awaitSingleOrNull()
 
-    override suspend fun insert(tenantId: UUID, interaction: Interaction) = db.sql(
+    override suspend fun insert(tenantId: UUID, interaction: Interaction) { db.sql(
         """INSERT INTO interaction (id, tenant_id, institution_id, campaign_id, direction, contact_id, phone, created_at, queued, queue_id, customer_id, status, agent_id, offered_at, started_at, node)
            VALUES (:id, :tenant, :institution, :campaign, :direction, :contact, :phone, :created, :queued, :queue, :customer, :status, :agent, :offered, :started, :node)""",
     ).bind("id", interaction.id).bind("tenant", tenantId).bindOrNull("institution", interaction.institutionId).bind("campaign", interaction.campaignId).bind("direction", interaction.direction.name)
         .bindOrNull("contact", interaction.contactId).bind("phone", interaction.phone).bind("created", interaction.createdAt.utc()).bind("queued", interaction.queued).bindProgress(interaction).await()
+        moved(tenantId, interaction)
+    }
 
-    override suspend fun update(tenantId: UUID, interaction: Interaction) = db.sql(
+    override suspend fun update(tenantId: UUID, interaction: Interaction) { db.sql(
         """UPDATE interaction SET node = :node, queue_id = :queue, customer_id = :customer, status = :status, agent_id = :agent, offered_at = :offered, started_at = :started, ended_at = :ended, closed_at = :closed,
            disposition_id = :disposition, disposition_version = :disposition_version, result = :result, form_id = :form, form_version = :form_version, answers = :answers, notes = :notes,
            end_reason = :reason, close_reason = :close_reason WHERE tenant_id = :tenant AND id = :id""",
     ).bindProgress(interaction).bindOrNull("ended", interaction.endedAt?.utc()).bindOrNull("closed", interaction.closedAt?.utc()).bindOrNull("disposition", interaction.dispositionId)
         .bindOrNull("disposition_version", interaction.dispositionVersion).bindOrNull("result", interaction.result?.name).bindOrNull("form", interaction.formId).bindOrNull("form_version", interaction.formVersion)
         .bindOrNull("answers", interaction.answers?.let(mapper::toJson)).bindOrNull("notes", interaction.notes).bindOrNull("reason", interaction.endReason).bindOrNull("close_reason", interaction.closeReason).bind("tenant", tenantId).bind("id", interaction.id).await()
+        moved(tenantId, interaction)
+    }
+
+    /** Una llamada en espera la toma una sola persona: basta con avisar a unas pocas. */
+    private suspend fun moved(tenantId: UUID, i: Interaction) = signals.changed(
+        tenantId, Signal(Topic.SUPERVISION), if (i.status == InteractionStatus.WAITING) Signal(Topic.DESK, i.queueId, atMost = 3) else Signal(Topic.DESK, i.agentId ?: i.id),
+    )
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(i: Interaction) = bind("queue", i.queueId).bindOrNull("customer", i.customerId).bind("status", i.status.name).bindOrNull("agent", i.agentId)
         .bindOrNull("offered", i.offeredAt?.utc()).bindOrNull("started", i.startedAt?.utc()).bindOrNull("node", i.node)

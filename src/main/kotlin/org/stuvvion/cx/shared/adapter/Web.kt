@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.HttpStatusCode
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.context.ReactiveSecurityContextHolder
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -59,6 +60,10 @@ class ApiExceptionHandler {
     }
 }
 
+fun Jwt.toCaller(correlationId: String) = Caller(
+    tenantId = UUID.fromString(getClaimAsString("org_id")), subject = UUID.fromString(subject), owner = getClaimAsString("role") == "OWNER", correlationId = correlationId, accessToken = tokenValue,
+)
+
 /** El tenant sale siempre del token, nunca de la dirección ni del cuerpo. */
 @Component
 class CallerArgumentResolver : HandlerMethodArgumentResolver {
@@ -67,13 +72,7 @@ class CallerArgumentResolver : HandlerMethodArgumentResolver {
     override fun resolveArgument(parameter: MethodParameter, context: BindingContext, exchange: ServerWebExchange): Mono<Any> =
         ReactiveSecurityContextHolder.getContext().map { security ->
             val jwt = (security.authentication as JwtAuthenticationToken).token
-            Caller(
-                tenantId = UUID.fromString(jwt.getClaimAsString("org_id")),
-                subject = UUID.fromString(jwt.subject),
-                owner = jwt.getClaimAsString("role") == "OWNER",
-                correlationId = exchange.request.headers.getFirst("X-Correlation-Id")?.takeIf(CORRELATION::matches) ?: UUID.randomUUID().toString(),
-                accessToken = jwt.tokenValue,
-            )
+            jwt.toCaller(exchange.request.headers.getFirst("X-Correlation-Id")?.takeIf(CORRELATION::matches) ?: UUID.randomUUID().toString())
         }
 
     private companion object { val CORRELATION = Regex("[A-Za-z0-9._-]{8,64}") }

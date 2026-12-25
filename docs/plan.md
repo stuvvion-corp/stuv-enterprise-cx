@@ -119,7 +119,7 @@ Pendiente de la sección 11 de la especificación:
 - Plazo de conservación y borrado de mensajes y adjuntos, con asesoría legal.
 - Elegir archivos en Android e iPhone.
 - Respuestas automáticas sin una persona.
-- WebSocket en lugar de consultas periódicas, cuando la latencia o el volumen lo justifiquen; y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
+- Medir la capacidad con las conexiones en directo (`/api/v1/realtime`); y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
 - Prueba de carga.
 
 ## Fase 7: completado y pendiente

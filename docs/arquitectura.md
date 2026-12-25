@@ -11,7 +11,7 @@
 8. **Frontera por institución.** Cada cliente, lead, campaña, oportunidad y venta es propio del espacio o de una institución. Los de una institución solo los ven las personas autorizadas en ella (o con `institutions.all`), y los duplicados nunca se buscan entre instituciones: una misma persona atendida para dos bancos tiene dos fichas. La auditoría sí es de todo el espacio.
 9. **Identidad del cliente.** Las coincidencias por documento, correo o teléfono van a revisión humana; nada se une solo. Unir enlaza una ficha a la otra sin mover ni borrar datos, y guarda lo necesario para separarlas.
 10. **Telefonía aparte.** Señalización y medios en un nodo especializado; Kotlin orquesta y ningún audio pasa por sus event loops. Detalle en las decisiones 14 a 18.
-11. **Reparto del Contact Center.** El trabajo se entrega cuando el escritorio pregunta (`desk/sync`, cada pocos segundos); no hay procesos en memoria, así que cualquier réplica puede atender y un reinicio no pierde llamadas. PostgreSQL impide dos llamadas abiertas por persona y repartir dos veces el mismo contacto. Sin señal durante 90 s la persona queda desconectada y una llamada de entrada sin contestar vuelve a la cola a los 45 s. Pasar a WebSocket cuando la latencia o el número de agentes lo justifiquen.
+11. **Reparto del Contact Center.** El trabajo se entrega cuando el escritorio se mira (`desk/sync`, o la conexión en directo, punto 41); el reparto no vive en memoria, así que cualquier réplica puede atender y un reinicio no pierde llamadas. PostgreSQL impide dos llamadas abiertas por persona y repartir dos veces el mismo contacto. Sin señal durante 90 s la persona queda desconectada y una llamada de entrada sin contestar vuelve a la cola a los 45 s.
 12. **Permiso para llamar.** Las campañas de venta y publicidad solo llaman a quien autorizó llamadas para esa finalidad; las de atención, a quien no las rechazó. Se comprueba al cargar la base y otra vez al entregar cada contacto. «No volver a llamar» revoca el consentimiento.
 13. **Configuración del Contact Center.** Colas, tipificaciones, formularios, pausas y campañas se versionan y no se borran, solo se desactivan. Restaurar guarda el contenido antiguo como versión nueva. Una llamada cerrada no se modifica y conserva la versión del formulario con que se respondió.
 
@@ -55,7 +55,7 @@
 ## Vista
 ```
 KMP (web · Android · iOS · escritorio)
-   │ HTTPS, Bearer de Management
+   │ HTTPS y WebSocket, Bearer de Management
 Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)   ◄─ Instituciones: portal, /intake, SFTP y correo
    │          │        └─ órdenes y eventos ─► Nodo de voz ◄─ SIP y audio ─► Carriers
    │          │ JWKS y /tenant/me                  ▲

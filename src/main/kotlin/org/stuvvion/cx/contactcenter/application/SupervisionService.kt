@@ -16,6 +16,9 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.realtime.api.LiveSource
+import org.stuvvion.cx.realtime.api.LiveView
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
