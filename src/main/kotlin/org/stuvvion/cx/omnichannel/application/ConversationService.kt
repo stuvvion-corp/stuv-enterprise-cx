@@ -69,7 +69,10 @@ class ConversationService(
 ) : WrittenConversations {
     // ---- bandeja ----
     /** Renueva la presencia y, si la persona está disponible y tiene hueco, le entrega lo que espera. */
-    suspend fun sync(caller: Caller): Inbox = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+    suspend fun sync(caller: Caller): Inbox = follow(caller).first
+
+    /** Lo mismo, con a quién hay que escuchar para saber que cambió: a la persona y a sus colas. */
+    suspend fun follow(caller: Caller): Pair<Inbox, Set<UUID>> = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
         val now = clock.instant()
         val receiving = desk.checkIn(caller.tenantId, actor.memberId, now)
         val limit = workload.conversationsPerAgent()
@@ -79,7 +82,7 @@ class ConversationService(
             var free = limit - conversations.mine(caller.tenantId, actor.memberId).size
             while (free-- > 0) assign(caller.tenantId, conversations.nextQueued(caller.tenantId, queues, scope) ?: break, actor.memberId, actor.displayName, SYSTEM)
         }
-        Inbox(now, receiving, limit, conversations.mine(caller.tenantId, actor.memberId), conversations.queued(caller.tenantId, queues, scope, 50), conversations.notices(caller.tenantId, actor.memberId, 20))
+        Inbox(now, receiving, limit, conversations.mine(caller.tenantId, actor.memberId), conversations.queued(caller.tenantId, queues, scope, 50), conversations.notices(caller.tenantId, actor.memberId, 20)) to queues + actor.memberId
     }
 
     suspend fun options(caller: Caller): InboxOptions = gate.allowAny(caller, ATTENDERS) { actor ->
