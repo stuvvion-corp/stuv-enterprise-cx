@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.backoffice.domain.MatchResult
 import org.stuvvion.cx.backoffice.domain.ReconciledItem
 import org.stuvvion.cx.backoffice.domain.Reconciliation
@@ -56,6 +57,13 @@ class ReconciliationService(
         repository.update(caller.tenantId, reconciliation.copy(calculatedAt = clock.instant()))
     }
 
+    /** Quita una conciliación abierta por error. Las cerradas se conservan siempre. */
+    suspend fun discard(caller: Caller, id: UUID) = gate.allow(caller, Permission.BACKOFFICE_RECONCILE) { actor ->
+        val r = lockedOpen(caller, actor, id)
+        repository.delete(caller.tenantId, id)
+        journal.record(caller, actor, "reconciliation.discarded", TYPE, id, mapOf("institutionId" to r.institutionId, "firstDay" to r.firstDay.toString(), "lastDay" to r.lastDay.toString()), null)
+    }
+
     suspend fun explain(caller: Caller, id: UUID, key: UUID, text: String): ReconciliationView = open(caller, id) { actor, _ ->
         val why = requiredText(text, "Explicación", 300)
         if (!repository.explain(caller.tenantId, id, key, why, actor.email, clock.instant())) throw NotFoundException("No existe esa diferencia.")
@@ -99,10 +107,14 @@ class ReconciliationService(
     }
 
     private suspend fun open(caller: Caller, id: UUID, change: suspend (Actor, Reconciliation) -> Unit): ReconciliationView = gate.allow(caller, Permission.BACKOFFICE_RECONCILE) { actor ->
+        change(actor, lockedOpen(caller, actor, id))
+        repository.find(caller.tenantId, id)!!
+    }
+
+    private suspend fun lockedOpen(caller: Caller, actor: Actor, id: UUID): Reconciliation {
         val reconciliation = repository.lock(caller.tenantId, id)?.takeIf { Reach.of(actor, institutions.scope(caller, actor)).sees(it.institutionId) } ?: throw notFound()
         if (reconciliation.closedAt != null) throw ConflictException("La conciliación ya está cerrada.")
-        change(actor, reconciliation)
-        repository.find(caller.tenantId, id)!!
+        return reconciliation
     }
 
     private suspend fun visible(caller: Caller, reach: Reach, id: UUID): ReconciliationView =

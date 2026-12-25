@@ -5,6 +5,7 @@ import io.r2dbc.spi.Readable
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -16,11 +17,12 @@ import org.stuvvion.cx.ingestion.application.AcceptedRecord
 import org.stuvvion.cx.ingestion.application.BatchFilter
 import org.stuvvion.cx.ingestion.application.BatchRepository
 import org.stuvvion.cx.ingestion.application.BatchSummary
-import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
 import org.stuvvion.cx.ingestion.application.Claim
 import org.stuvvion.cx.ingestion.application.DataView
 import org.stuvvion.cx.ingestion.application.IngestionDirectory
 import org.stuvvion.cx.ingestion.application.IngestionWork
+import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
+import org.stuvvion.cx.ingestion.application.RemoteFile
 import org.stuvvion.cx.ingestion.application.TemplateRepository
 import org.stuvvion.cx.ingestion.domain.Batch
 import org.stuvvion.cx.ingestion.domain.BatchStatus
@@ -273,10 +275,21 @@ class R2dbcIntakeChannelRepository(private val db: DatabaseClient, private val m
         db.sql("UPDATE intake_channel SET last_used_at = CASE WHEN :error::text IS NULL THEN :at ELSE last_used_at END, last_error = :error WHERE tenant_id = :tenant AND id = :id")
             .bindOrNull("error", error).bind("at", at.utc()).bind("tenant", tenantId).bind("id", id).await()
 
-    override suspend fun takeDue(tenantId: UUID, now: Instant, next: Instant): List<IntakeChannel> = db.sql(
+    override suspend fun unseen(tenantId: UUID, id: UUID, files: List<RemoteFile>): List<RemoteFile> {
+        if (files.isEmpty()) return files
+        val seen = db.sql("SELECT name, size, modified_at FROM intake_fetched WHERE tenant_id = :tenant AND channel_id = :channel AND name = ANY(:names)").bind("tenant", tenantId).bind("channel", id)
+            .bind("names", files.map { it.name }.toTypedArray()).map { r -> RemoteFile(r.text("name"), r.long("size"), r.instant("modified_at")) }.flow().toList().toSet()
+        return files.filter { it !in seen }
+    }
+
+    override suspend fun fetched(tenantId: UUID, id: UUID, file: RemoteFile, at: Instant) =
+        db.sql("INSERT INTO intake_fetched (tenant_id, channel_id, name, size, modified_at, fetched_at) VALUES (:tenant, :channel, :name, :size, :modified, :at) ON CONFLICT DO NOTHING")
+            .bind("tenant", tenantId).bind("channel", id).bind("name", file.name).bind("size", file.size).bind("modified", file.modifiedAt.utc()).bind("at", at.utc()).await()
+
+    override suspend fun takeDue(tenantId: UUID, kind: Channel, now: Instant, next: Instant): List<IntakeChannel> = db.sql(
         """UPDATE intake_channel SET next_poll_at = :next WHERE tenant_id = :tenant AND id IN (
-               SELECT id FROM intake_channel WHERE tenant_id = :tenant AND kind = 'EMAIL' AND active AND secret IS NOT NULL AND next_poll_at <= :now FOR UPDATE SKIP LOCKED) RETURNING *""",
-    ).bind("next", next.utc()).bind("tenant", tenantId).bind("now", now.utc()).map { r -> r.toChannel() }.flow().toList()
+               SELECT id FROM intake_channel WHERE tenant_id = :tenant AND kind = :kind AND active AND secret IS NOT NULL AND next_poll_at <= :now FOR UPDATE SKIP LOCKED) RETURNING *""",
+    ).bind("next", next.utc()).bind("kind", kind.name).bind("tenant", tenantId).bind("now", now.utc()).map { r -> r.toChannel() }.flow().toList()
 
     private fun Readable.toChannel() = IntakeChannel(
         uuid("id"), uuid("institution_id"), Channel.valueOf(text("kind")), json<ChannelPlan>("plan", mapper), bool("active"), textOrNull("handle"), get("secret", ByteArray::class.java) != null, uuid("owner_id"), text("owner_email"),

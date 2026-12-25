@@ -61,7 +61,7 @@ data class SeenRequest(val seq: Long)
 data class NoteRequest(val text: String)
 data class IdentifyContactRequest(val customerId: UUID)
 data class TransferConversationRequest(val queueId: UUID? = null, val memberId: UUID? = null, val reason: String)
-data class CloseConversationRequest(val dispositionId: UUID? = null, val notes: String? = null)
+data class CloseConversationRequest(val dispositionId: UUID? = null, val notes: String? = null, val reason: String? = null, val answers: Map<String, String> = emptyMap())
 data class CreatedConversation(val conversationId: UUID)
 data class VideoRoom(val url: String)
 
@@ -114,7 +114,7 @@ class ConversationController(private val service: ConversationService) {
     @PostMapping("/conversations/{id}/transfer") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferConversationRequest) = service.transfer(caller, id, b.queueId, b.memberId, b.reason)
     @PostMapping("/conversations/{id}/close") @ResponseStatus(HttpStatus.NO_CONTENT)
-    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseConversationRequest) = service.close(caller, id, b.dispositionId, b.notes)
+    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseConversationRequest) = service.close(caller, id, b.dispositionId, b.notes, b.reason, b.answers)
 
     /** El cuerpo es el archivo tal cual, con su Content-Type. */
     @PostMapping("/conversations/{id}/attachments") @ResponseStatus(HttpStatus.CREATED)

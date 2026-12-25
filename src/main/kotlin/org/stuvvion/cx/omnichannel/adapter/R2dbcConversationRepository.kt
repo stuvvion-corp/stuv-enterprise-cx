@@ -102,11 +102,12 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
         db.sql(
             """UPDATE conversation SET customer_id = :customer, queue_id = :queue, status = :status, priority = :priority, agent_id = :agent, assigned_at = :assigned, first_due_at = :first_due, first_reply_at = :first_reply,
                awaiting_since = :awaiting, due_at = :due, escalated_at = :escalated, last_message_at = :last, last_inbound_at = :inbound, seen_seq = :seen, closed_at = :closed, disposition_id = :disposition,
-               disposition_version = :disposition_version, result = :result, notes = :notes, end_reason = :reason WHERE tenant_id = :tenant AND id = :id""",
+               disposition_version = :disposition_version, result = :result, notes = :notes, end_reason = :reason, close_reason = :close_reason, form_id = :form, form_version = :form_version, answers = :answers WHERE tenant_id = :tenant AND id = :id""",
         ).bindOrNull("customer", c.customerId).bind("queue", c.queueId).bind("status", c.status.name).bind("priority", c.priority).bindOrNull("agent", c.agentId).bindOrNull("assigned", c.assignedAt?.utc())
             .bindOrNull("first_due", c.firstDueAt?.utc()).bindOrNull("first_reply", c.firstReplyAt?.utc()).bindOrNull("awaiting", c.awaitingSince?.utc()).bindOrNull("due", c.dueAt?.utc())
             .bindOrNull("escalated", c.escalatedAt?.utc()).bind("last", c.lastMessageAt.utc()).bindOrNull("inbound", c.lastInboundAt?.utc()).bind("seen", c.seenSeq).bindOrNull("closed", c.closedAt?.utc())
             .bindOrNull("disposition", c.dispositionId).bindOrNull("disposition_version", c.dispositionVersion).bindOrNull("result", c.result).bindOrNull("notes", c.notes).bindOrNull("reason", c.endReason)
+            .bindOrNull("close_reason", c.closeReason).bindOrNull("form", c.formId).bindOrNull("form_version", c.formVersion).bindOrNull("answers", c.answers?.let(mapper::toJson))
             .bind("tenant", tenantId).bind("id", c.id).await()
     }
 
@@ -320,6 +321,7 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
         ConversationStatus.valueOf(text("status")), int("priority"), uuidOrNull("agent_id"), instant("created_at"), instantOrNull("assigned_at"), instantOrNull("first_due_at"), instantOrNull("first_reply_at"),
         instantOrNull("awaiting_since"), instantOrNull("due_at"), instantOrNull("escalated_at"), instant("last_message_at"), instantOrNull("last_inbound_at"), long("seen_seq"), instantOrNull("closed_at"),
         uuidOrNull("disposition_id"), longOrNull("disposition_version"), textOrNull("result"), textOrNull("notes"), textOrNull("end_reason"),
+        textOrNull("close_reason"), uuidOrNull("form_id"), longOrNull("form_version"), (jsonOrNull("answers", mapper) as Map<*, *>?)?.entries?.associate { (k, v) -> k.toString() to v.toString() },
     )
 
     private fun Readable.toView() = ConversationView(

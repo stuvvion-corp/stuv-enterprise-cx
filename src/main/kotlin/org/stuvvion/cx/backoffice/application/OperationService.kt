@@ -38,6 +38,8 @@ import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.CxException
+import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.optionalText
@@ -45,6 +47,10 @@ import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.shared.domain.staleVersion
 
 const val OPERATION = "bank_operation"
+
+/** De un cambio a varios registros: cuántos se hicieron y cuáles no, con el motivo. */
+data class BulkResult(val done: Int, val failures: List<BulkFailure>)
+data class BulkFailure(val id: UUID, val message: String)
 
 /** Operaciones de los bancos: qué dicen los archivos, qué se acepta de ello y qué tiene que decidir una persona. */
 class OperationService(
@@ -76,7 +82,7 @@ class OperationService(
         val source = Source(caller.tenantId, actor.email, caller.correlationId, r.batchId, r.row)
         val existing = operations.lock(caller.tenantId, r.institutionId, r.reference)
         if (existing == null) {
-            val sale = sales.byReference(caller.tenantId, r.institutionId, r.reference)?.takeUnless { operations.saleTaken(caller.tenantId, it.id) }
+            val sale = freeSale(caller.tenantId, r, null)
             val fresh = BankOperation(
                 UUID.randomUUID(), r.institutionId, r.reference, r.product, r.amount, null, null, null, null, null, null, null, null, null, r.data, day, clock.instant(), 1,
             )
@@ -90,12 +96,18 @@ class OperationService(
         }
         val before = existing ?: operations.lock(caller.tenantId, r.institutionId, r.reference)!!
         var after = before
-        if (before.saleId == null) sales.byReference(caller.tenantId, r.institutionId, r.reference)?.takeUnless { operations.saleTaken(caller.tenantId, it.id) }?.let { after = own(caller, actor, source, after, r, it, day) }
+        if (before.saleId == null) freeSale(caller.tenantId, r, before.rejectedSaleId)?.let { after = own(caller, actor, source, after, r, it, day) }
+        // Los archivos siguientes también pueden decir de quién es.
+        if (after.customerId == null) after = own(caller, actor, source, after, r, null, day)
         after = status(source, facts(source, after, r, day), r, day)
         if (after == before) return Reported.SAME
         operations.update(caller.tenantId, after, clock.instant())
         return Reported.CHANGED
     }
+
+    /** La venta de esa referencia, si está libre y nadie separó antes la operación de ella. */
+    private suspend fun freeSale(tenantId: UUID, r: ReportedOperation, rejected: UUID?): SaleRef? =
+        sales.byReference(tenantId, r.institutionId, r.reference)?.takeUnless { it.id == rejected || operations.saleTaken(tenantId, it.id) }
 
     /** De quién es: de la venta con ese número de operación o, si no hay, de la persona que trae el archivo. El documento nunca decide de qué operación se trata. */
     private suspend fun own(caller: Caller, actor: Actor, source: Source, operation: BankOperation, r: ReportedOperation, sale: SaleRef?, day: LocalDate): BankOperation {
@@ -106,7 +118,7 @@ class OperationService(
     }
 
     private suspend fun link(source: Source, operation: BankOperation, sale: SaleRef, reported: UUID?, day: LocalDate): BankOperation {
-        val linked = operation.copy(saleId = sale.id, customerId = sale.customerId)
+        val linked = operation.copy(saleId = sale.id, customerId = sale.customerId, rejectedSaleId = null)
         note(source, linked, day, "Se unió a la venta de ${sale.product}")
         if (reported != null && reported !in customers.family(source.tenantId, sale.customerId)) {
             val name = customers.find(source.tenantId, reported)?.name
@@ -228,7 +240,7 @@ class OperationService(
     /** La venta puede registrarse después de que el banco envió su archivo. */
     override suspend fun handle(event: DomainEvent) {
         val sale = sales.find(event.tenantId, event.entityId) ?: return
-        val operation = operations.lock(event.tenantId, sale.institutionId, sale.reference ?: return)?.takeIf { it.saleId == null } ?: return
+        val operation = operations.lock(event.tenantId, sale.institutionId, sale.reference ?: return)?.takeIf { it.saleId == null && it.rejectedSaleId != sale.id } ?: return
         if (operations.saleTaken(event.tenantId, sale.id)) return
         operations.update(event.tenantId, link(Source(event.tenantId, event.actorEmail, event.correlationId, null, null), operation, sale, operation.customerId, today()), clock.instant())
     }
@@ -241,6 +253,32 @@ class OperationService(
         if (operations.saleTaken(caller.tenantId, saleId)) throw ConflictException("Esa venta ya está unida a otra operación.")
         journal.record(caller, actor, "bank_operation.sale_linked", OPERATION, id, null, mapOf("saleId" to saleId))
         link(Source(caller, actor), operation, sale, operation.customerId, today())
+    }
+
+    /** Deshace una unión equivocada. La operación vuelve a ser de quien dijo el banco, si lo dijo, y sus archivos no la unen otra vez a esa venta. */
+    suspend fun separateSale(caller: Caller, id: UUID, reason: String, version: Long): OperationDetail = operating(caller, id) { actor, operation ->
+        if (operation.version != version) throw staleVersion()
+        val saleId = operation.saleId ?: throw ConflictException("La operación no está unida a ninguna venta.")
+        val why = requiredText(reason, "Motivo", 300)
+        val now = clock.instant()
+        val other = operations.lastException(caller.tenantId, id, ExceptionKind.OTHER_CUSTOMER)
+        if (other != null && other.closedAt == null) operations.update(caller.tenantId, other.copy(accepted = true, note = why, closedAt = now, closedBy = actor.email))
+        val after = operation.copy(saleId = null, customerId = other?.proposal?.customerId, rejectedSaleId = saleId)
+        note(Source(caller, actor), after, today(), "Se separó de la venta. Motivo: $why")
+        journal.record(caller, actor, "bank_operation.sale_separated", OPERATION, id, mapOf("saleId" to saleId, "customerId" to operation.customerId), mapOf("customerId" to after.customerId, "reason" to why))
+        after
+    }
+
+    // ---- varias a la vez ----
+    /** Una tarea por cada operación. Cada una se guarda por su cuenta: el error de una no detiene a las demás. */
+    suspend fun createTasks(caller: Caller, ids: Set<UUID>, queueId: UUID, title: String, detail: String?, priority: Priority): BulkResult = each(ids) { createTask(caller, it, queueId, title, detail, priority) }
+
+    suspend fun resolveAll(caller: Caller, exceptionIds: Set<UUID>, accept: Boolean, note: String): BulkResult = each(exceptionIds) { resolve(caller, it, accept, note) }
+
+    private suspend fun each(ids: Set<UUID>, action: suspend (UUID) -> Unit): BulkResult {
+        if (ids.size !in 1..MAX_BULK) throw InvalidInputException("Elige entre 1 y $MAX_BULK.")
+        val failures = ids.mapNotNull { id -> try { action(id); null } catch (e: ForbiddenOperationException) { throw e } catch (e: CxException) { BulkFailure(id, e.message.orEmpty()) } }
+        return BulkResult(ids.size - failures.size, failures)
     }
 
     // ---- excepciones ----
@@ -328,6 +366,7 @@ class OperationService(
     private companion object {
         const val BATCH = 100
         const val MAX_ROUNDS = 20
+        const val MAX_BULK = 200
         fun notFound() = NotFoundException("No existe esa operación.")
         /** Al banco no se le dice quién del equipo hizo cada cosa ni qué hay por revisar. */
         fun OperationView.shownTo(reach: Reach) = if (reach.staff) this else copy(openExceptions = 0)

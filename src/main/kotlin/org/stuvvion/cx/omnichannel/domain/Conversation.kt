@@ -17,6 +17,7 @@ data class Conversation(
     val status: ConversationStatus, val priority: Int, val agentId: UUID?, val createdAt: Instant, val assignedAt: Instant? = null, val firstDueAt: Instant? = null, val firstReplyAt: Instant? = null,
     val awaitingSince: Instant? = null, val dueAt: Instant? = null, val escalatedAt: Instant? = null, val lastMessageAt: Instant = createdAt, val lastInboundAt: Instant? = null, val seenSeq: Long = 0,
     val closedAt: Instant? = null, val dispositionId: UUID? = null, val dispositionVersion: Long? = null, val result: String? = null, val notes: String? = null, val endReason: String? = null,
+    val closeReason: String? = null, val formId: UUID? = null, val formVersion: Long? = null, val answers: Map<String, String>? = null,
 ) {
     /** Escribió la persona. El plazo corre desde el primer mensaje sin contestar, no desde el último. */
     fun received(at: Instant, due: Instant): Conversation = copy(

@@ -5,11 +5,15 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.configuration.api.WorkloadPolicy
 import org.stuvvion.cx.contactcenter.api.ContactDesk
 import org.stuvvion.cx.contactcenter.api.DispositionRef
+import org.stuvvion.cx.contactcenter.api.FormRef
 import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.customer.api.PastContact
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.identity.api.AccessGate
@@ -44,7 +48,7 @@ data class Inbox(val now: Instant, val receiving: Boolean, val limit: Int, val m
 /** [freeText] false = solo se puede escribir con una plantilla aprobada. [mine] = quien consulta la atiende. */
 data class ConversationDetail(
     val now: Instant, val view: ConversationView, val messages: List<MessageView>, val events: List<ConversationEvent>, val mine: Boolean, val freeText: Boolean, val attachments: Boolean,
-    val templates: List<Configured<TemplatePlan>>, val dispositions: List<DispositionRef>, val possibleCustomers: List<SimilarCustomer>, val optedOut: Boolean,
+    val templates: List<Configured<TemplatePlan>>, val dispositions: List<DispositionRef>, val possibleCustomers: List<SimilarCustomer>, val optedOut: Boolean, val forms: List<FormRef>, val history: List<PastContact>,
 )
 
 /** Texto libre o plantilla con sus datos, nunca los dos. */
@@ -214,17 +218,19 @@ class ConversationService(
         journal.record(caller, actor, "conversation.transferred", "conversation", id, mapOf("queueId" to c.queueId, "agentId" to c.agentId), mapOf("queueId" to queueId, "agentId" to memberId, "reason" to why))
     }
 
-    suspend fun close(caller: Caller, id: UUID, dispositionId: UUID?, notes: String?) = gate.allowAny(caller, ATTENDERS) { actor ->
+    suspend fun close(caller: Caller, id: UUID, dispositionId: UUID?, notes: String?, reason: String? = null, answers: Map<String, String> = emptyMap()) = gate.allowAny(caller, ATTENDERS) { actor ->
         val c = changeable(caller, actor, id)
         val channel = channel(caller, c)
         val usable = desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today())
         val chosen = dispositionId?.let { d -> usable.find { it.id == d } ?: throw InvalidInputException("Esa tipificación no está vigente en este canal.") }
         if (chosen == null && usable.isNotEmpty()) throw InvalidInputException("Elige cómo terminó la conversación.")
         if (chosen != null && usable.any { it.parentId == chosen.id }) throw InvalidInputException("Elige una subtipificación de «${chosen.name}».")
+        if (chosen == null && (reason != null || answers.isNotEmpty())) throw InvalidInputException("Este canal no usa tipificaciones.")
+        val closing = chosen?.let { desk.closing(caller.tenantId, it.id, reason, answers) }
         if (chosen?.optOut == true) optOut(caller, actor, channel, c)
-        val name = chosen?.let { d -> listOfNotNull(usable.find { it.id == d.parentId }?.name, d.name).joinToString(" · ") }
+        val name = chosen?.let { d -> generateSequence(d) { c -> usable.find { it.id == c.parentId } }.map { it.name }.toList().asReversed().joinToString(" · ") }
         closer.close(
-            caller.tenantId, c.copy(dispositionId = chosen?.id, dispositionVersion = chosen?.version, result = chosen?.result, notes = message(notes, "Notas", 2000)), name, actor.email, caller.correlationId,
+            caller.tenantId, c.copy(dispositionId = chosen?.id, dispositionVersion = chosen?.version, result = chosen?.result, notes = message(notes, "Notas", 2000), closeReason = closing?.reason, formId = closing?.formId, formVersion = closing?.formVersion, answers = closing?.answers), name, actor.email, caller.correlationId,
         )
         journal.record(caller, actor, "conversation.closed", "conversation", id, after = mapOf("dispositionId" to chosen?.id))
     }
@@ -341,9 +347,11 @@ class ConversationService(
             ChannelKind.EMAIL -> customers.similar(caller.tenantId, c.institutionId, contact.address, null)
             else -> contact.email?.let { customers.similar(caller.tenantId, c.institutionId, it, null) }.orEmpty()
         }
+        val dispositions = desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today())
         return ConversationDetail(
             now, view, conversations.messages(caller.tenantId, id, null, PAGE), conversations.events(caller.tenantId, id), c.agentId == actor.memberId && c.status == ConversationStatus.ASSIGNED, c.open(channel.kind, now),
-            channel.kind.attachments && store.ready, templates(caller, channel.kind), desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today()), possible, contact.optedOutAt != null,
+            channel.kind.attachments && store.ready, templates(caller, channel.kind), dispositions, possible, contact.optedOutAt != null,
+            desk.forms(caller.tenantId, dispositions.mapNotNull { it.formId }.toSet()), c.customerId?.let { customers.history(caller.tenantId, it, HISTORY) }.orEmpty(),
         )
     }
 
@@ -355,6 +363,7 @@ class ConversationService(
 
     private companion object {
         const val PAGE = 50
+        const val HISTORY = 20
         val ATTENDERS = setOf(Permission.CONTACT_AGENT, Permission.CONTACT_SUPERVISE)
         val OFFERS = setOf(Purpose.MARKETING, Purpose.SALES)
     }

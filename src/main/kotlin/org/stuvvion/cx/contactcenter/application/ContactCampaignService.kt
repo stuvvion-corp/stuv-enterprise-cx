@@ -2,6 +2,8 @@ package org.stuvvion.cx.contactcenter.application
 
 import java.time.Clock
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
+import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.contactcenter.domain.Campaign
 import org.stuvvion.cx.contactcenter.domain.CampaignPlan
 import org.stuvvion.cx.contactcenter.domain.CampaignStatus
@@ -33,9 +35,9 @@ data class LoadResult(val added: Long, val already: Long, val withoutPhone: Long
 /** Campañas de contacto: a quién se llama, quién lo hace, cuándo y cómo se registra. Las de captación de leads son de Growth. */
 class ContactCampaignService(
     private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val desk: DeskRepository, private val customers: Customers,
-    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val telephony: Telephony, private val clock: Clock,
+    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val telephony: Telephony, private val region: RegionalPolicy, private val clock: Clock,
 ) {
-    suspend fun all(caller: Caller): List<CampaignView> = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor -> campaigns.all(caller.tenantId, institutions.scope(caller, actor)) }
+    suspend fun all(caller: Caller): List<CampaignView> = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor -> campaigns.all(caller.tenantId, institutions.scope(caller, actor), startOfDay(region, clock.instant())) }
 
     /** La institución y el código no cambian después: identifican de quién son los datos y los reportes. */
     suspend fun create(caller: Caller, code: String, institutionId: UUID?, plan: CampaignPlan): Campaign = gate.allow(caller, Permission.CONTACT_MANAGE) { actor ->
@@ -81,25 +83,27 @@ class ContactCampaignService(
     }
 
     // ---- base ----
-    /** Añade los clientes de un segmento que se pueden llamar para la finalidad de la campaña. Repetirlo solo añade los nuevos. */
-    suspend fun load(caller: Caller, id: UUID, segmentId: UUID, priority: Int): LoadResult = gate.allow(caller, Permission.CONTACT_MANAGE) { actor ->
+    /** Añade los clientes de un segmento, o los de un archivo ya importado ([batchId]), que se pueden llamar para la finalidad de la campaña. Repetirlo solo añade los nuevos. */
+    suspend fun load(caller: Caller, id: UUID, segmentId: UUID?, batchId: UUID?, priority: Int): LoadResult = gate.allow(caller, Permission.CONTACT_MANAGE) { actor ->
         if (Permission.CUSTOMERS_READ !in actor.permissions) throw ForbiddenOperationException("Para cargar la base necesitas ver los clientes.")
         val campaign = visible(caller, actor, id)
         if (campaign.plan.direction != Direction.OUTBOUND) throw ConflictException("Solo las campañas de salida tienen base de clientes.")
         if (campaign.status == CampaignStatus.FINISHED) throw ConflictException("La campaña ya terminó.")
+        if ((segmentId == null) == (batchId == null)) throw InvalidInputException("Elige un segmento o un archivo importado.")
         checkPriority(priority)
         val now = clock.instant()
         var result = LoadResult(0, 0, 0, 0)
         var after: UUID? = null
         do {
-            val page = customers.segmentReach(caller, actor, segmentId, campaign.institutionId, campaign.plan.purpose, after, PAGE)
+            val page = if (segmentId != null) customers.segmentReach(caller, actor, segmentId, campaign.institutionId, campaign.plan.purpose, after, PAGE)
+            else customers.batchReach(caller, actor, batchId!!, campaign.institutionId, campaign.plan.purpose, after, PAGE)
             val (reachable, silent) = page.partition { it.phones.isNotEmpty() }
             val (allowed, refused) = reachable.partition { mayCall(campaign.plan.purpose, it.consent) }
             val added = if (allowed.isEmpty()) 0 else campaigns.load(caller.tenantId, id, allowed.map { it.customer.id }, priority, now)
             result = LoadResult(result.added + added, result.already + allowed.size - added, result.withoutPhone + silent.size, result.withoutConsent + refused.size)
             after = page.lastOrNull()?.customer?.id
         } while (page.size == PAGE)
-        journal.record(caller, actor, "contact_campaign.contacts_loaded", "contact_campaign", id, after = mapOf("segmentId" to segmentId, "result" to result))
+        journal.record(caller, actor, "contact_campaign.contacts_loaded", "contact_campaign", id, after = mapOf("segmentId" to segmentId, "batchId" to batchId, "result" to result))
         result
     }
 

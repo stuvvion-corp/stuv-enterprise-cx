@@ -117,6 +117,8 @@ interface ReconciliationRepository {
     suspend fun all(tenantId: UUID, reach: Reach, limit: Int): List<ReconciliationView>
     suspend fun find(tenantId: UUID, id: UUID): ReconciliationView?
     suspend fun lock(tenantId: UUID, id: UUID): Reconciliation?
+    /** Con su detalle. La base lo impide si está cerrada. */
+    suspend fun delete(tenantId: UUID, id: UUID)
     suspend fun insert(tenantId: UUID, reconciliation: Reconciliation)
     suspend fun update(tenantId: UUID, reconciliation: Reconciliation)
     /** Sustituye el detalle; conserva las explicaciones de lo que sigue dando el mismo resultado. */

@@ -45,6 +45,9 @@ data class ImportedCustomer(
 /** [created] false = la ficha ya existía. */
 data class ImportOutcome(val customerId: UUID, val created: Boolean)
 
+/** Algo que pasó con un cliente, sin decir quién del equipo lo hizo. */
+data class PastContact(val at: Instant, val type: String, val text: String)
+
 /** Para otros contextos. Se llaman dentro de la transacción del tenant. */
 interface Customers {
     /** Crea la ficha o, si su documento ya existe en la misma institución, añade los contactos que falten. Nunca cambia el nombre ni pisa un consentimiento ya registrado. */
@@ -62,6 +65,10 @@ interface Customers {
     suspend fun reach(tenantId: UUID, id: UUID, purpose: Purpose): Reach?
     /** Clientes de un segmento que son de [institutionId], ordenados por id a partir de [after]. Falla si quien actúa no ve el segmento. */
     suspend fun segmentReach(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
+    /** Como [segmentReach], con los clientes que trajo un archivo importado. */
+    suspend fun batchReach(caller: Caller, actor: Actor, batchId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
+    /** Lo último del historial del cliente, de lo más reciente a lo más antiguo. */
+    suspend fun history(tenantId: UUID, id: UUID, limit: Int): List<PastContact>
     /** El cliente pidió que no le llamen para [purposes]. */
     suspend fun revokeCalls(caller: Caller, actor: Actor, customerId: UUID, purposes: Set<Purpose>, evidence: String)
     /** Como [reach], para escribirle por [channel]: sus teléfonos o sus correos. */

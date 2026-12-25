@@ -45,7 +45,8 @@ data class SkillsRequest(val skills: Set<String>)
 data class CreateContactCampaignRequest(val code: String, val institutionId: UUID? = null, val plan: CampaignPlan)
 data class SaveCampaignRequest(val plan: CampaignPlan, val version: Long)
 data class ContactCampaignStatusRequest(val status: CampaignStatus, val version: Long)
-data class LoadRequest(val segmentId: UUID, val priority: Int = 5)
+/** Un segmento o un archivo ya importado (`batchId`), no los dos. */
+data class LoadRequest(val segmentId: UUID? = null, val batchId: UUID? = null, val priority: Int = 5)
 data class IncomingCallRequest(val phone: String, val customerId: UUID? = null)
 
 data class AgentStateRequest(val state: AgentState, val pauseId: UUID? = null)
@@ -53,7 +54,7 @@ data class RegisterCallRequest(val campaignId: UUID, val phone: String, val cust
 data class IdentifyRequest(val customerId: UUID)
 data class ExplanationRequest(val reason: String)
 data class CloseRequest(
-    val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null,
+    val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null, val reason: String? = null,
 )
 data class HoldRequest(val held: Boolean)
 data class DigitsRequest(val digits: String)
@@ -104,7 +105,7 @@ class ContactCampaignController(private val campaigns: ContactCampaignService) {
     suspend fun contacts(caller: Caller, @PathVariable id: UUID, @RequestParam status: ContactStatus?, @RequestParam after: UUID?, @RequestParam(defaultValue = "50") limit: Int) =
         campaigns.contacts(caller, id, status, after, limit)
 
-    @PostMapping("/{id}/contacts") suspend fun load(caller: Caller, @PathVariable id: UUID, @RequestBody b: LoadRequest) = campaigns.load(caller, id, b.segmentId, b.priority)
+    @PostMapping("/{id}/contacts") suspend fun load(caller: Caller, @PathVariable id: UUID, @RequestBody b: LoadRequest) = campaigns.load(caller, id, b.segmentId, b.batchId, b.priority)
     @PostMapping("/{id}/waiting") @ResponseStatus(HttpStatus.CREATED) suspend fun enqueue(caller: Caller, @PathVariable id: UUID, @RequestBody b: IncomingCallRequest) = campaigns.enqueue(caller, id, b.phone, b.customerId)
 }
 
@@ -128,7 +129,7 @@ class DeskController(private val desk: DeskService) {
     @PostMapping("/calls/{id}/transfer") suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferRequest) = desk.transfer(caller, id, b.campaignId)
     @PutMapping("/calls/{id}/customer") suspend fun identify(caller: Caller, @PathVariable id: UUID, @RequestBody b: IdentifyRequest) = desk.identify(caller, id, b.customerId)
     @PostMapping("/calls/{id}/close")
-    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseRequest) = desk.close(caller, id, Closing(b.dispositionId, b.answers, b.notes, b.callbackAt, b.callbackMine, b.pauseId))
+    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseRequest) = desk.close(caller, id, Closing(b.dispositionId, b.answers, b.notes, b.callbackAt, b.callbackMine, b.pauseId, b.reason))
 }
 
 @RestController

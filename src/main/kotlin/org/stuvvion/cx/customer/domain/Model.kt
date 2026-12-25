@@ -62,9 +62,10 @@ data class Merge(val matchId: UUID, val source: UUID, val survivor: UUID, val mo
 
 data class Match(val id: UUID, val customerA: UUID, val customerB: UUID, val reasons: List<String>, val status: MatchStatus, val createdAt: Instant)
 
-/** Filtro guardado sobre los clientes. Se evalúa al consultarlo: siempre refleja los datos y consentimientos de hoy. */
+/** Filtro guardado sobre los clientes. [batchId] = los que trajo ese archivo importado, creados o que ya estaban. Se evalúa al consultarlo: siempre refleja los datos y consentimientos de hoy. */
 data class SegmentCriteria(
     val kind: CustomerKind? = null, val institutionId: UUID? = null, val consentChannel: ContactChannel? = null, val consentPurpose: Purpose? = null, val createdFrom: LocalDate? = null,
+    val batchId: UUID? = null,
 ) {
     fun checked() = also {
         if ((consentChannel == null) != (consentPurpose == null)) throw InvalidInputException("Para filtrar por consentimiento elige canal y finalidad.")

@@ -20,6 +20,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyPair
 import java.security.PublicKey
 import java.security.interfaces.RSAPublicKey
 import java.time.Clock
@@ -29,13 +30,16 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.apache.sshd.common.AttributeRepository
+import org.apache.sshd.common.NamedResource
 import org.apache.sshd.common.config.keys.AuthorizedKeyEntry
 import org.apache.sshd.common.config.keys.KeyUtils
 import org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory
 import org.apache.sshd.common.session.SessionContext
+import org.apache.sshd.common.util.security.SecurityUtils
 import org.apache.sshd.core.CoreModuleProperties
 import org.apache.sshd.server.SshServer
 import org.apache.sshd.server.auth.pubkey.UserAuthPublicKeyFactory
@@ -47,11 +51,11 @@ import org.apache.sshd.sftp.server.Handle
 import org.apache.sshd.sftp.server.SftpEventListener
 import org.apache.sshd.sftp.server.SftpSubsystemFactory
 import org.slf4j.LoggerFactory
-import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
 import org.stuvvion.cx.ingestion.application.ChannelSecrets
 import org.stuvvion.cx.ingestion.application.ChannelService
 import org.stuvvion.cx.ingestion.application.IngestionDirectory
 import org.stuvvion.cx.ingestion.application.IngestionWork
+import org.stuvvion.cx.ingestion.application.IntakeChannelRepository
 import org.stuvvion.cx.ingestion.application.MalwareScanner
 import org.stuvvion.cx.ingestion.application.PublicKeyCheck
 import org.stuvvion.cx.ingestion.application.Scan
@@ -95,7 +99,11 @@ class ClamAvScanner(address: String, private val spool: Spool) : MalwareScanner 
 // ---- SFTP ----
 private fun publicKey(text: String): PublicKey? = runCatching { AuthorizedKeyEntry.parseAuthorizedKeyEntry(text).resolvePublicKey(null, null, null) }.getOrNull()
 
+/** Las claves de un texto PEM u OpenSSH sin contraseña; vacío si no se puede leer. */
+internal fun privateKeys(text: String): List<KeyPair> = runCatching { SecurityUtils.loadKeyPairIdentities(null, NamedResource.ofName("clave"), text.byteInputStream(), null)?.toList() }.getOrNull().orEmpty()
+
 class SshKeyCheck : PublicKeyCheck {
+    override fun validPrivate(key: String) = privateKeys(key).isNotEmpty()
     override fun valid(key: String): Boolean { val parsed = publicKey(key) ?: return false; return parsed !is RSAPublicKey || parsed.modulus.bitLength() >= 2048 }
 }
 
@@ -216,7 +224,7 @@ class MailIntake(
     private val log = LoggerFactory.getLogger(javaClass)
 
     suspend fun round() {
-        for (tenantId in directory.tenantsWith(IngestionWork.MAIL)) for (channel in tx.inTenant(tenantId) { repository.takeDue(tenantId, clock.instant(), clock.instant() + interval) }) {
+        for (tenantId in directory.tenantsWith(IngestionWork.MAIL)) for (channel in tx.inTenant(tenantId) { repository.takeDue(tenantId, Channel.EMAIL, clock.instant(), clock.instant() + interval) }) {
             val error = try { check(tenantId, channel); null } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 log.warn("mailbox failed: {}", e.javaClass.simpleName)
                 when (e) { is jakarta.mail.AuthenticationFailedException -> "El buzón rechazó el usuario o la contraseña."; is CxException -> e.message!!; is jakarta.mail.FolderNotFoundException -> "El buzón no tiene la carpeta indicada."; else -> "No se pudo leer el buzón." }

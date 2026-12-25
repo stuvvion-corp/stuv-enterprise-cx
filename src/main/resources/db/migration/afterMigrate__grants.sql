@@ -34,7 +34,7 @@ GRANT EXECUTE ON FUNCTION channel_tenant(uuid), conversation_tenants(text) TO st
 GRANT UPDATE ON operation_status, bank_status, bank_operation, delivery, service_case, reconciliation TO stuvcx_app;
 GRANT UPDATE (detail, proposal, accepted, note, closed_at, closed_by) ON operation_exception TO stuvcx_app;
 GRANT UPDATE (explanation, explained_by, explained_at) ON reconciliation_item TO stuvcx_app;
-GRANT DELETE ON reconciliation_item TO stuvcx_app;
+GRANT DELETE ON reconciliation, reconciliation_item TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_decided_statuses() TO stuvcx_app;
 -- Ingresos. Un movimiento del libro no cambia: solo el lote en que está.
 GRANT UPDATE ON contract, contract_version, billing_batch TO stuvcx_app;

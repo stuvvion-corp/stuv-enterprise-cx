@@ -88,6 +88,7 @@ import org.stuvvion.cx.ingestion.adapter.ClamAvScanner
 import org.stuvvion.cx.ingestion.adapter.LocalFileTools
 import org.stuvvion.cx.ingestion.adapter.MailIntake
 import org.stuvvion.cx.ingestion.adapter.SftpIntake
+import org.stuvvion.cx.ingestion.adapter.SftpPull
 import org.stuvvion.cx.ingestion.adapter.SshKeyCheck
 import org.stuvvion.cx.ingestion.application.BatchRepository
 import org.stuvvion.cx.ingestion.application.BatchService
@@ -253,8 +254,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun catalogService(catalog: CatalogRepository, desk: DeskRepository, access: AccessService, journal: ContactJournal) = CatalogService(catalog, desk, access, access, journal)
     @Bean fun contactCampaignService(
         campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal,
-        telephony: Telephony, clock: Clock,
-    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, telephony, clock)
+        telephony: Telephony, settings: R2dbcSettingRepository, clock: Clock,
+    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, telephony, settings, clock)
     @Bean fun deskService(
         desk: DeskRepository, campaigns: ContactCampaignRepository, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
         access: AccessService, journal: ContactJournal, events: EventPublisher, picker: ContactPicker, telephony: Telephony, clock: Clock,
@@ -424,6 +425,10 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         channels: ChannelService, repository: IntakeChannelRepository, directory: IngestionDirectory, secrets: ChannelSecrets, spool: Spool, tx: TenantTransaction, clock: Clock,
         @Value("\${cx.ingestion.mail-interval}") interval: Duration, @Value("\${cx.ingestion.insecure-mail}") insecure: Boolean,
     ) = MailIntake(channels, repository, directory, secrets, spool, tx, clock, interval, insecure)
+    @Bean fun sftpPull(
+        channels: ChannelService, repository: IntakeChannelRepository, directory: IngestionDirectory, secrets: ChannelSecrets, spool: Spool, tx: TenantTransaction, clock: Clock,
+        @Value("\${cx.ingestion.pull-interval}") interval: Duration, @Value("\${cx.ingestion.allow-internal-sftp}") internal: Boolean,
+    ) = SftpPull(channels, repository, directory, secrets, spool, tx, clock, interval, internal)
 
     // ---- portal bancario ----
     @Bean fun portalService(institutions: OrganizationService, members: MemberService, campaigns: List<AssignedCampaigns>, access: AccessService) = PortalService(institutions, members, campaigns, access)

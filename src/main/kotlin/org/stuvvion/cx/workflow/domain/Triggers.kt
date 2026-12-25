@@ -67,6 +67,7 @@ object Triggers {
         Trigger("OperationExceptionOpened", "Una operación necesita revisión", OPERATION, operation + listOf(Fact("kind", "Tipo", options = listOf("UNEXPECTED_STATUS", "DATA_CHANGED", "OTHER_CUSTOMER")), Fact("problem", "Problema"))),
         Trigger("BankStatusUnknown", "Un banco usa un estado desconocido", "bank_status", listOf(bankStatus)),
         Trigger("CaseOpened", "Se abre un caso", "service_case", case),
+        Trigger("CaseReopened", "Se reabre un caso", "service_case", case + reason),
         Trigger("CaseResolved", "Se resuelve un caso", "service_case", case + Fact("resolution", "Solución")),
         Trigger("BillingEligibilityGranted", "Una operación se puede cobrar", OPERATION, revenue),
         Trigger("RevenueReversed", "Se anula lo que se cobraba por una operación", OPERATION, revenue),

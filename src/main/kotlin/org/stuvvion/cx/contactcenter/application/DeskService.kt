@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.contactcenter.domain.Agent
 import org.stuvvion.cx.contactcenter.domain.AgentState
@@ -24,7 +25,10 @@ import org.stuvvion.cx.contactcenter.domain.InteractionStatus
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.Promise
 import org.stuvvion.cx.contactcenter.domain.mayCall
+import org.stuvvion.cx.contactcenter.domain.path
+import org.stuvvion.cx.contactcenter.domain.usableUnder
 import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.customer.api.PastContact
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.events.api.DomainEvent
@@ -38,7 +42,6 @@ import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.normalizedPhone
-import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.telecom.api.DialRequest
 import org.stuvvion.cx.telecom.api.LineView
@@ -50,10 +53,10 @@ data class Desk(
     val state: AgentState, val pauseId: UUID?, val since: Instant, val now: Instant, val work: InteractionView?, val today: AgentDay, val line: LineView?, val voice: VoiceView?,
 )
 
-/** Lo necesario para atender [interaction]. Las tipificaciones son solo las vigentes de la campaña. */
+/** Lo necesario para atender [interaction]. [history] = lo último que pasó con el cliente, en cualquier módulo. Las tipificaciones son solo las vigentes de la campaña. */
 data class Work(
     val interaction: InteractionView, val campaign: Campaign, val dispositions: List<Configured<DispositionPlan>>, val forms: List<Configured<FormPlan>>,
-    val contact: CampaignContact?, val possibleCustomers: List<SimilarCustomer>,
+    val contact: CampaignContact?, val possibleCustomers: List<SimilarCustomer>, val history: List<PastContact>,
 )
 
 /** [transfers] = campañas de entrada a las que se puede pasar una llamada. */
@@ -65,7 +68,7 @@ data class PromiseView(val contactId: UUID, val customerName: String, val note: 
 
 /** [callbackAt], en la hora del espacio, solo si la tipificación es volver a llamar; [callbackMine] = lo hará la misma persona. [pauseId] = pasar a pausa al terminar. */
 data class Closing(
-    val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null,
+    val dispositionId: UUID, val answers: Map<String, String> = emptyMap(), val notes: String? = null, val callbackAt: LocalDateTime? = null, val callbackMine: Boolean = false, val pauseId: UUID? = null, val reason: String? = null,
 )
 
 /** Reparte el trabajo y lleva cada llamada de principio a fin. Quien atiende pide trabajo; nadie recibe nada si no está presente. */
@@ -87,7 +90,7 @@ class DeskService(
     suspend fun options(caller: Caller): DeskOptions = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
         val agent = desk.lockAgent(caller.tenantId, actor.memberId, clock.instant())
         val scope = institutions.scope(caller, actor)
-        val transfers = campaigns.all(caller.tenantId, scope).map { it.campaign }.filter { it.status == CampaignStatus.ACTIVE && it.plan.direction == Direction.INBOUND }.map { TransferTarget(it.id, it.plan.name, it.institutionId) }
+        val transfers = campaigns.all(caller.tenantId, scope, clock.instant()).map { it.campaign }.filter { it.status == CampaignStatus.ACTIVE && it.plan.direction == Direction.INBOUND }.map { TransferTarget(it.id, it.plan.name, it.institutionId) }
         DeskOptions(catalog.pauses(caller.tenantId).filter { it.plan.active }, campaigns.workableBy(caller.tenantId, agent, scope), transfers)
     }
 
@@ -115,6 +118,7 @@ class DeskService(
         Work(
             desk.find(caller.tenantId, current.id)!!, campaign, all, catalog.forms(caller.tenantId).filter { it.id in forms }, current.contactId?.let { desk.lockContact(caller.tenantId, it) },
             if (current.customerId == null) customers.similar(caller.tenantId, current.institutionId, null, current.phone) else emptyList(),
+            current.customerId?.let { customers.history(caller.tenantId, it, HISTORY) }.orEmpty(),
         )
     }
 
@@ -229,12 +233,14 @@ class DeskService(
         val needsCustomer = chosen.plan.result == DispositionResult.CALLBACK || chosen.plan.result == DispositionResult.DO_NOT_CALL
         if (needsCustomer && work.customerId == null) throw ConflictException("Identifica primero al cliente: el compromiso o su petición quedan en su ficha.")
 
-        val name = listOfNotNull(all.find { it.id == chosen.plan.parentId }?.plan?.name, chosen.plan.name).joinToString(" · ")
+        val path = all.path(chosen.id).map { it.plan.name }
+        val name = path.joinToString(" · ")
+        val reason = chosen.plan.reason(closing.reason)
         desk.update(
             caller.tenantId,
             work.copy(
                 status = InteractionStatus.CLOSED, closedAt = now, dispositionId = chosen.id, dispositionVersion = chosen.version, result = chosen.plan.result, formId = form?.id, formVersion = form?.version,
-                answers = answers, notes = notes(closing.notes),
+                answers = answers, notes = notes(closing.notes), closeReason = reason,
             ),
         )
         followUp(caller, work, campaign, chosen.plan, now, promise)
@@ -242,12 +248,11 @@ class DeskService(
             if (chosen.plan.result == DispositionResult.DO_NOT_CALL) {
                 customers.revokeCalls(caller, actor, customerId, setOf(Purpose.MARKETING, Purpose.SALES, campaign.plan.purpose), "Lo pidió en una llamada de la campaña «${campaign.plan.name}»")
             }
-            val parent = all.find { it.id == chosen.plan.parentId }?.plan?.name
             val facts = mapOf(
-                "campaign" to campaign.plan.name, "product" to campaign.plan.product, "direction" to work.direction.name, "disposition" to (parent ?: chosen.plan.name),
-                "subdisposition" to chosen.plan.name.takeIf { parent != null }, "outcome" to chosen.plan.result.name,
+                "campaign" to campaign.plan.name, "product" to campaign.plan.product, "direction" to work.direction.name, "disposition" to path.first(),
+                "subdisposition" to path.drop(1).joinToString(" · ").takeIf { it.isNotEmpty() }, "reason" to reason, "outcome" to chosen.plan.result.name,
             )
-            events.publish(DomainEvent(caller.tenantId, "InteractionClosed", id, actor.email, caller.correlationId, facts + mapOf("institutionId" to work.institutionId, "customerId" to customerId, "detail" to "${campaign.plan.name}. $name")))
+            events.publish(DomainEvent(caller.tenantId, "InteractionClosed", id, actor.email, caller.correlationId, facts + mapOf("institutionId" to work.institutionId, "customerId" to customerId, "detail" to listOfNotNull(campaign.plan.name, name, reason).joinToString(". "))))
         }
         val pause = closing.pauseId?.let { pause(caller, it) }
         save(caller, agent.become(if (pause == null) AgentState.AVAILABLE else AgentState.PAUSED, pause, now), actor.email)
@@ -366,11 +371,8 @@ class DeskService(
     }
 
     /** Principales de la campaña y sus subtipificaciones, si están vigentes ese día. */
-    private suspend fun usable(caller: Caller, campaign: Campaign, day: java.time.LocalDate): List<Configured<DispositionPlan>> {
-        val all = catalog.dispositions(caller.tenantId).filter { it.plan.usableOn(day) }
-        val roots = all.filter { it.id in campaign.plan.dispositionIds }.map { it.id }.toSet()
-        return all.filter { it.id in roots || it.plan.parentId in roots }
-    }
+    private suspend fun usable(caller: Caller, campaign: Campaign, day: java.time.LocalDate): List<Configured<DispositionPlan>> =
+        catalog.dispositions(caller.tenantId).usableUnder(campaign.plan.dispositionIds, day)
 
     private suspend fun pause(caller: Caller, id: UUID): UUID = catalog.pauses(caller.tenantId).find { it.id == id && it.plan.active }?.id ?: throw InvalidInputException("No existe ese motivo de pausa.")
 
@@ -394,6 +396,7 @@ class DeskService(
     private companion object {
         const val SYSTEM = "sistema"
         const val MAX_DISCARDS = 20
+        const val HISTORY = 20
     }
 }
 

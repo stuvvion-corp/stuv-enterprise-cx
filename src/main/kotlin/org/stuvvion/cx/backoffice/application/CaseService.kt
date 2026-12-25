@@ -85,15 +85,29 @@ class CaseService(
         publish(caller.tenantId, actor.email, caller.correlationId, "CaseResolved", closed, "Caso ${case.number}. ${case.title}. Solución: $text")
     }
 
+    /** El cliente volvió por lo mismo. La solución anterior queda en el historial. Con [queueId], una tarea nueva lo atiende: la de antes ya terminó. */
+    suspend fun reopen(caller: Caller, id: UUID, reason: String, queueId: UUID?): CaseDetail = changing(caller, id, closed = true) { actor, case ->
+        val why = requiredText(reason, "Motivo", 500)
+        val task = queueId?.let {
+            tasks.open(caller.tenantId, NewTask(case.institutionId, it, "Caso ${case.number}: ${case.title}", "Se reabrió: $why", case.priority, case.customerId, CASE, id, null, actor.email, caller.correlationId))
+        }
+        val open = case.copy(resolution = null, closedAt = null, closedBy = null, reopened = case.reopened + 1, workItemId = task)
+        cases.update(caller.tenantId, open)
+        cases.append(caller.tenantId, id, "Se reabrió: $why", clock.instant(), actor.email)
+        journal.record(caller, actor, "service_case.reopened", CASE, id, mapOf("resolution" to case.resolution), mapOf("number" to case.number, "reason" to why))
+        publish(caller.tenantId, actor.email, caller.correlationId, "CaseReopened", open, "Caso ${case.number}. ${case.title}. Motivo: $why", mapOf("reason" to why))
+    }
+
     // ---- interno ----
     private suspend fun publish(tenantId: UUID, by: String, correlationId: String, type: String, case: ServiceCase, detail: String, more: Map<String, Any?> = emptyMap()) = journal.publish(
         tenantId, type, case.id, case.institutionId, case.customerId, by, correlationId, detail,
         mapOf("number" to case.number, "kind" to case.kind.name, "title" to case.title, "priority" to case.priority.name, "resolution" to case.resolution) + more,
     )
 
-    private suspend fun changing(caller: Caller, id: UUID, change: suspend (Actor, ServiceCase) -> Unit): CaseDetail = gate.allow(caller, Permission.CASES_WORK) { actor ->
+    private suspend fun changing(caller: Caller, id: UUID, closed: Boolean = false, change: suspend (Actor, ServiceCase) -> Unit): CaseDetail = gate.allow(caller, Permission.CASES_WORK) { actor ->
         val case = cases.lock(caller.tenantId, id)?.takeIf { institutions.scope(caller, actor).sees(it.institutionId) } ?: throw notFound()
-        if (case.closedAt != null) throw ConflictException("El caso ya está resuelto. Si el cliente volvió, abre otro.")
+        if (!closed && case.closedAt != null) throw ConflictException("El caso ya está resuelto. Si el cliente volvió, reábrelo.")
+        if (closed && case.closedAt == null) throw ConflictException("El caso sigue abierto.")
         change(actor, case)
         detail(caller, actor, id)
     }

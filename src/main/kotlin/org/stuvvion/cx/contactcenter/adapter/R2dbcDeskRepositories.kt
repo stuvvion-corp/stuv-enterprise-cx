@@ -5,6 +5,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -72,7 +73,7 @@ private fun Readable.toInteraction(mapper: JsonMapper): Interaction {
         uuid("id"), uuidOrNull("institution_id"), uuid("campaign_id"), uuid("queue_id"), Direction.valueOf(text("direction")), uuidOrNull("contact_id"), uuidOrNull("customer_id"), text("phone"),
         InteractionStatus.valueOf(text("status")), uuidOrNull("agent_id"), instant("created_at"), bool("queued"), instantOrNull("offered_at"), instantOrNull("started_at"), instantOrNull("ended_at"),
         instantOrNull("closed_at"), uuidOrNull("disposition_id"), longOrNull("disposition_version"), textOrNull("result")?.let(DispositionResult::valueOf), uuidOrNull("form_id"), longOrNull("form_version"),
-        answers, textOrNull("notes"), textOrNull("end_reason"), textOrNull("node"),
+        answers, textOrNull("notes"), textOrNull("end_reason"), textOrNull("node"), textOrNull("close_reason"),
     )
 }
 
@@ -141,10 +142,10 @@ class R2dbcDeskRepository(private val db: DatabaseClient, private val mapper: Js
     override suspend fun update(tenantId: UUID, interaction: Interaction) = db.sql(
         """UPDATE interaction SET node = :node, queue_id = :queue, customer_id = :customer, status = :status, agent_id = :agent, offered_at = :offered, started_at = :started, ended_at = :ended, closed_at = :closed,
            disposition_id = :disposition, disposition_version = :disposition_version, result = :result, form_id = :form, form_version = :form_version, answers = :answers, notes = :notes,
-           end_reason = :reason WHERE tenant_id = :tenant AND id = :id""",
+           end_reason = :reason, close_reason = :close_reason WHERE tenant_id = :tenant AND id = :id""",
     ).bindProgress(interaction).bindOrNull("ended", interaction.endedAt?.utc()).bindOrNull("closed", interaction.closedAt?.utc()).bindOrNull("disposition", interaction.dispositionId)
         .bindOrNull("disposition_version", interaction.dispositionVersion).bindOrNull("result", interaction.result?.name).bindOrNull("form", interaction.formId).bindOrNull("form_version", interaction.formVersion)
-        .bindOrNull("answers", interaction.answers?.let(mapper::toJson)).bindOrNull("notes", interaction.notes).bindOrNull("reason", interaction.endReason).bind("tenant", tenantId).bind("id", interaction.id).await()
+        .bindOrNull("answers", interaction.answers?.let(mapper::toJson)).bindOrNull("notes", interaction.notes).bindOrNull("reason", interaction.endReason).bindOrNull("close_reason", interaction.closeReason).bind("tenant", tenantId).bind("id", interaction.id).await()
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(i: Interaction) = bind("queue", i.queueId).bindOrNull("customer", i.customerId).bind("status", i.status.name).bindOrNull("agent", i.agentId)
         .bindOrNull("offered", i.offeredAt?.utc()).bindOrNull("started", i.startedAt?.utc()).bindOrNull("node", i.node)

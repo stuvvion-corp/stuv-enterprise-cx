@@ -10,8 +10,8 @@ import org.stuvvion.cx.contactcenter.domain.ConfigKind
 import org.stuvvion.cx.contactcenter.domain.ConfigVersion
 import org.stuvvion.cx.contactcenter.domain.Configured
 import org.stuvvion.cx.contactcenter.domain.ContactStatus
-import org.stuvvion.cx.contactcenter.domain.Direction
 import org.stuvvion.cx.contactcenter.domain.DialStats
+import org.stuvvion.cx.contactcenter.domain.Direction
 import org.stuvvion.cx.contactcenter.domain.DispositionPlan
 import org.stuvvion.cx.contactcenter.domain.DispositionResult
 import org.stuvvion.cx.contactcenter.domain.FormPlan
@@ -45,12 +45,13 @@ interface CatalogRepository {
     suspend fun lock(tenantId: UUID)
 }
 
-/** [contacts] cuenta la base por estado. */
-data class CampaignView(val campaign: Campaign, val contacts: Map<ContactStatus, Long>)
+/** [contacts] cuenta la base por estado; [successes] y [successesToday], los contactos con éxito, para comparar con las metas. */
+data class CampaignView(val campaign: Campaign, val contacts: Map<ContactStatus, Long>, val successes: Long = 0, val successesToday: Long = 0)
 data class ContactView(val contact: CampaignContact, val customerName: String, val agentName: String?)
 
 interface ContactCampaignRepository {
-    suspend fun all(tenantId: UUID, scope: InstitutionScope): List<CampaignView>
+    /** [today] = cuándo empezó el día en el espacio. */
+    suspend fun all(tenantId: UUID, scope: InstitutionScope, today: Instant): List<CampaignView>
     suspend fun find(tenantId: UUID, id: UUID): Campaign?
     /** Las activas que marcan solas, por prioridad. */
     suspend fun dialers(tenantId: UUID): List<Campaign>

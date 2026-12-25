@@ -6,7 +6,8 @@ import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 
-enum class Channel { WEB, API, SFTP, EMAIL }
+/** SFTP: la institución entra y deja sus archivos. SFTP_PULL: CX entra al servidor de la institución y se los lleva. */
+enum class Channel(val polled: Boolean = false) { WEB, API, SFTP, EMAIL(true), SFTP_PULL(true) }
 
 /** RECEIVED, VALIDATING y APPLYING son trabajo del sistema; en los demás decide una persona o el lote terminó. */
 enum class BatchStatus(val working: Boolean = false) {
@@ -38,11 +39,12 @@ data class LogEntry(val seq: Long, val note: Boolean, val text: String, val occu
 /**
  * Por dónde entrega archivos una institución. [templateId] null = se detecta. Según el tipo:
  * SFTP usa [publicKeys]; EMAIL, el buzón ([host], [port], [username], [folder]), los remitentes admitidos ([senders]) y [authServer],
- * el nombre con el que el servidor de correo firma sus comprobaciones de SPF, DKIM y DMARC.
+ * el nombre con el que el servidor de correo firma sus comprobaciones de SPF, DKIM y DMARC. SFTP_PULL, el servidor del banco ([host], [port], [username], [folder]),
+ * la huella de su clave ([hostKey]) y qué archivos se llevan ([pattern], con * y ?).
  */
 data class ChannelPlan(
     val name: String, val templateId: UUID? = null, val publicKeys: List<String> = emptyList(), val host: String? = null, val port: Int = 993, val username: String? = null,
-    val folder: String = "INBOX", val senders: List<String> = emptyList(), val authServer: String? = null,
+    val folder: String = "INBOX", val senders: List<String> = emptyList(), val authServer: String? = null, val hostKey: String? = null, val pattern: String? = null,
 ) {
     fun checked(kind: Channel): ChannelPlan {
         val base = ChannelPlan(requiredText(name, "Nombre", 80), templateId)
@@ -53,6 +55,14 @@ data class ChannelPlan(
                 val keys = publicKeys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                 if (keys.isEmpty() || keys.size > 10) throw InvalidInputException("Añade entre 1 y 10 claves públicas SSH.")
                 base.copy(publicKeys = keys.map { requiredText(it, "Clave pública", 4000) })
+            }
+            Channel.SFTP_PULL -> {
+                val server = host?.trim()?.lowercase().orEmpty()
+                if (!HOST.matches(server)) throw InvalidInputException("Escribe el servidor SFTP, por ejemplo sftp.banco.com.")
+                if (port !in 1..65535) throw InvalidInputException("El puerto va de 1 a 65535.")
+                val print = optionalText(hostKey, "Huella del servidor", 100)
+                if (print != null && !FINGERPRINT.matches(print)) throw InvalidInputException("La huella del servidor empieza por SHA256: y tiene 43 caracteres más.")
+                base.copy(host = server, port = port, username = requiredText(username.orEmpty(), "Usuario", 254), folder = optionalText(folder, "Carpeta", 300)?.takeIf { it != "INBOX" } ?: ".", hostKey = print, pattern = optionalText(pattern, "Archivos", 100) ?: "*")
             }
             Channel.EMAIL -> {
                 val server = host?.trim()?.lowercase().orEmpty()
@@ -67,9 +77,15 @@ data class ChannelPlan(
         }
     }
 
+    /** ¿Interesa este archivo del servidor del banco? Sin distinguir mayúsculas. Los que terminan en .part, .tmp o .filepart todavía se están escribiendo. */
+    fun wants(name: String): Boolean = !name.startsWith(".") && name.substringAfterLast('.', "").lowercase() !in UNFINISHED &&
+        Regex((pattern ?: "*").map { when (it) { '*' -> ".*"; '?' -> "."; else -> Regex.escape(it.toString()) } }.joinToString(""), RegexOption.IGNORE_CASE).matches(name)
+
     fun allows(sender: String) = sender.lowercase().let { s -> senders.any { if (it.startsWith("@")) s.endsWith(it) else s == it } }
 
     private companion object {
+        val UNFINISHED = setOf("part", "tmp", "filepart")
+        val FINGERPRINT = Regex("SHA256:[A-Za-z0-9+/]{43}")
         val HOST = Regex("(?=.{1,253}$)[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
         val SENDER = Regex("[^\\s@]*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}")
     }

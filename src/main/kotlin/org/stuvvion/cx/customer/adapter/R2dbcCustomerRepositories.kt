@@ -4,6 +4,7 @@ import io.r2dbc.spi.Readable
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -108,7 +109,7 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
     private fun Readable.toReach() = Reach(CustomerRef(uuid("id"), text("name"), uuidOrNull("institution_id")), texts("phones"), get("consent", Boolean::class.javaObjectType))
 
     private fun DatabaseClient.GenericExecuteSpec.bindCriteria(scope: InstitutionScope, c: SegmentCriteria) = bindScope(scope)
-        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom)
+        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom).bindOrNull("batch", c.batchId)
 
     private fun contactTerm(search: String): String {
         val digits = search.filterNot { it in " -()" }
@@ -230,7 +231,9 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
         val FILTER = """c.tenant_id = :tenant AND c.merged_into IS NULL AND ${inScope("c.institution_id")}
            AND (:kind::text IS NULL OR c.kind = :kind) AND (:institution::uuid IS NULL OR c.institution_id = :institution) AND (:from::date IS NULL OR c.created_at >= :from::date)
            AND (:channel::text IS NULL OR coalesce((SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id
-               WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND e.channel = :channel AND e.purpose = :purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1), false))"""
+               WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND e.channel = :channel AND e.purpose = :purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1), false))
+           AND (:batch::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM import_row r JOIN customer f ON f.tenant_id = r.tenant_id AND f.id = r.customer_id
+               WHERE r.tenant_id = :tenant AND r.batch_id = :batch AND r.status IN ('APPLIED','EXISTING')))"""
     }
 }
 

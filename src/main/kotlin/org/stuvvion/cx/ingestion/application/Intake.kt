@@ -116,7 +116,7 @@ class IntakeService(private val batches: BatchRepository, private val audit: Aud
     }
 }
 
-fun Channel.text() = when (this) { Channel.WEB -> "la aplicación"; Channel.API -> "API"; Channel.SFTP -> "SFTP"; Channel.EMAIL -> "correo" }
+fun Channel.text() = when (this) { Channel.WEB -> "la aplicación"; Channel.API -> "API"; Channel.SFTP -> "SFTP"; Channel.EMAIL -> "correo"; Channel.SFTP_PULL -> "el servidor SFTP de la institución" }
 
 fun IntakeChannel.arrival(tenantId: UUID, name: String, sender: String, distrust: String? = null) =
     Arrival(tenantId, institutionId, plan.templateId, name, kind, id, sender, ownerId, ownerEmail, UUID.randomUUID().toString(), distrust)

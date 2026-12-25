@@ -75,5 +75,5 @@ data class Interaction(
     val id: UUID, val institutionId: UUID?, val campaignId: UUID, val queueId: UUID, val direction: Direction, val contactId: UUID?, val customerId: UUID?, val phone: String,
     val status: InteractionStatus, val agentId: UUID?, val createdAt: Instant, val queued: Boolean, val offeredAt: Instant? = null, val startedAt: Instant? = null, val endedAt: Instant? = null,
     val closedAt: Instant? = null, val dispositionId: UUID? = null, val dispositionVersion: Long? = null, val result: DispositionResult? = null, val formId: UUID? = null, val formVersion: Long? = null,
-    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null, val node: String? = null,
+    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null, val node: String? = null, val closeReason: String? = null,
 )

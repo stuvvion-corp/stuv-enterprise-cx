@@ -6,6 +6,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.optionalText
@@ -92,10 +94,10 @@ data class FormPlan(val name: String, val fields: List<FormField>, val active: B
 /** Qué significa una tipificación para la campaña, sea cual sea su nombre. */
 enum class DispositionResult { SUCCESS, CALLBACK, NOT_REACHED, REFUSED, WRONG_NUMBER, DO_NOT_CALL, OTHER }
 
-/** [retryMinutes] solo vale para NOT_REACHED; sin él rige la espera de la campaña. */
+/** [retryMinutes] solo vale para NOT_REACHED; sin él rige la espera de la campaña. [asksReason] pide a quien atiende que escriba por qué. */
 data class DispositionPlan(
     val parentId: UUID? = null, val name: String, val category: String? = null, val result: DispositionResult, val retryMinutes: Int? = null, val formId: UUID? = null,
-    val validFrom: LocalDate? = null, val validUntil: LocalDate? = null, val active: Boolean = true,
+    val validFrom: LocalDate? = null, val validUntil: LocalDate? = null, val active: Boolean = true, val asksReason: Boolean = false,
 ) {
     fun checked(): DispositionPlan {
         if (retryMinutes != null && result != DispositionResult.NOT_REACHED) throw InvalidInputException("Solo se reintenta cuando no se pudo hablar con la persona.")
@@ -104,7 +106,30 @@ data class DispositionPlan(
         return copy(name = requiredText(name, "Nombre", 80), category = optionalText(category, "Categoría", 60))
     }
 
+    /** El motivo que escribió quien atiende, o null si esta tipificación no lo pide. */
+    fun reason(text: String?): String? {
+        val reason = optionalText(text, "Motivo", 300)
+        if (asksReason && reason == null) throw InvalidInputException("Escribe el motivo de «$name».")
+        if (!asksReason && reason != null) throw InvalidInputException("Esta tipificación no lleva motivo.")
+        return reason
+    }
+
     fun usableOn(day: LocalDate) = active && (validFrom == null || day >= validFrom) && (validUntil == null || day <= validUntil)
+}
+
+/** Las tipificaciones se ordenan en árbol, con hasta [MAX_LEVELS] niveles. Solo se cierra con una que no tenga otras dentro. */
+const val MAX_LEVELS = 4
+
+/** Desde la principal hasta [id]. Una que falta corta el camino. */
+fun List<Configured<DispositionPlan>>.path(id: UUID?): List<Configured<DispositionPlan>> {
+    val byId = associateBy { it.id }
+    return generateSequence(byId[id]) { byId[it.plan.parentId] }.take(MAX_LEVELS + 1).toList().asReversed()
+}
+
+/** Las de [roots] y todo lo que tienen dentro, si están vigentes ese día. Lo que cuelga de una que no está vigente tampoco se ofrece. */
+fun List<Configured<DispositionPlan>>.usableUnder(roots: Set<UUID>, day: LocalDate): List<Configured<DispositionPlan>> {
+    val usable = filter { it.plan.usableOn(day) }
+    return usable.filter { d -> usable.path(d.id).first().let { it.plan.parentId == null && it.id in roots } }
 }
 
 enum class Direction { INBOUND, OUTBOUND }
@@ -129,12 +154,13 @@ enum class CampaignStatus {
 /**
  * [days] van de 1 (lunes) a 7. El horario usa la zona horaria del espacio. [dispositionIds] son tipificaciones principales; incluyen sus subtipificaciones.
  * [linesPerAgent] = llamadas simultáneas por persona libre: fijas en POWER, como máximo en PREDICTIVE. [maxAbandonPercent] frena la predictiva. [recorded] graba las llamadas que pasan por la central.
+ * [goalTotal] y [goalDaily] = contactos con éxito que se esperan en toda la campaña y cada día.
  */
 data class CampaignPlan(
     val name: String, val product: String? = null, val direction: Direction, val purpose: Purpose, val queueId: UUID, val dispositionIds: Set<UUID> = emptySet(), val script: String? = null,
     val strategy: DialStrategy = DialStrategy.PREVIEW, val priority: Int = 5, val maxAttempts: Int = 5, val retryMinutes: Int = 120,
     val days: Set<Int> = setOf(1, 2, 3, 4, 5), val opensAt: LocalTime = LocalTime.of(9, 0), val closesAt: LocalTime = LocalTime.of(18, 0), val startsOn: LocalDate? = null, val endsOn: LocalDate? = null,
-    val linesPerAgent: Int = 1, val maxAbandonPercent: Int = 3, val recorded: Boolean = false,
+    val linesPerAgent: Int = 1, val maxAbandonPercent: Int = 3, val recorded: Boolean = false, val goalTotal: Int? = null, val goalDaily: Int? = null,
 ) {
     fun checked(): CampaignPlan {
         if (purpose == Purpose.DATA_SHARING) throw InvalidInputException("Una campaña es de publicidad, de ventas o de atención.")
@@ -142,6 +168,9 @@ data class CampaignPlan(
         within(maxAttempts, 1..50, "Los intentos van de 1 a 50.")
         checkRetry(retryMinutes)
         within(linesPerAgent, 1..5, "Las líneas por persona van de 1 a 5.")
+        goalTotal?.let { within(it, 1..10_000_000, "La meta de la campaña debe ser mayor que cero.") }
+        goalDaily?.let { within(it, 1..1_000_000, "La meta diaria debe ser mayor que cero.") }
+        if (goalTotal != null && goalDaily != null && goalDaily > goalTotal) throw InvalidInputException("La meta diaria no puede superar la de toda la campaña.")
         within(maxAbandonPercent, 1..20, "El abandono máximo va de 1 a 20 %.")
         if (days.isEmpty() || days.any { it !in 1..7 }) throw InvalidInputException("Elige al menos un día de atención.")
         if (closesAt <= opensAt) throw InvalidInputException("La hora de cierre debe ser posterior a la de apertura.")

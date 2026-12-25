@@ -4,6 +4,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.customer.api.Audience
@@ -14,6 +15,7 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.ImportOutcome
 import org.stuvvion.cx.customer.api.ImportedCustomer
 import org.stuvvion.cx.customer.api.NewCustomer
+import org.stuvvion.cx.customer.api.PastContact
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
@@ -296,6 +298,12 @@ class CustomerService(
         val addresses = customers.contacts(tenantId, family).filter { it.active && it.type == type }.sortedBy { it.label != "Principal" }.map { it.value }.distinct()
         return Writable(CustomerRef(customer.id, customer.name, customer.institutionId), addresses, customers.consents(tenantId, family).find { it.channel == channel && it.purpose == purpose }?.granted)
     }
+
+    override suspend fun batchReach(caller: Caller, actor: Actor, batchId: UUID, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach> =
+        customers.reach(caller.tenantId, institutions.scope(caller, actor), SegmentCriteria(batchId = batchId), institutionId, purpose, after, limit)
+
+    override suspend fun history(tenantId: UUID, id: UUID, limit: Int): List<PastContact> =
+        customers.timeline(tenantId, customers.family(tenantId, id), null, limit).map { PastContact(it.occurredAt, it.type, it.text) }
 
     override suspend fun audience(caller: Caller, actor: Actor, segmentId: UUID, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience {
         val scope = institutions.scope(caller, actor)
