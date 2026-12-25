@@ -90,6 +90,7 @@ abstract class HttpIT : HttpSteps() {
             registry.add("cx.operations.sweep-interval") { "300ms" }
             registry.add("cx.workflow.interval") { "200ms" }
             registry.add("cx.backoffice.interval") { "300ms" }
+            registry.add("cx.revenue.interval") { "300ms" }
             registry.add("cx.mail.host") { "127.0.0.1" }
             registry.add("cx.mail.port") { FakeSmtp.port }
             registry.add("cx.mail.from") { "no-responder@andino.ec" }

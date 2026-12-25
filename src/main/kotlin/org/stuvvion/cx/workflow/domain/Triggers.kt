@@ -31,6 +31,10 @@ object Triggers {
         Fact("priority", "Prioridad", options = listOf("LOW", "NORMAL", "HIGH", "URGENT")),
     )
 
+    private val revenue = listOf(Fact("reference", "Número de operación"), Fact("product", "Producto"), Fact("concept", "Concepto"), Fact("amount", "Monto", FactType.NUMBER))
+    private val batch = listOf(Fact("batch", "Lote", FactType.NUMBER), Fact("contract", "Contrato"), Fact("amount", "Total", FactType.NUMBER))
+    private val invoice = Fact("invoice", "Factura")
+
     val all = listOf(
         Trigger("LeadCreated", "Entra un lead", "lead", lead),
         Trigger("LeadQualified", "Se califica un lead", "lead", lead),
@@ -62,6 +66,15 @@ object Triggers {
         Trigger("BankStatusUnknown", "Un banco usa un estado desconocido", "bank_status", listOf(bankStatus)),
         Trigger("CaseOpened", "Se abre un caso", "service_case", case),
         Trigger("CaseResolved", "Se resuelve un caso", "service_case", case + Fact("resolution", "Solución")),
+        Trigger("BillingEligibilityGranted", "Una operación se puede cobrar", OPERATION, revenue),
+        Trigger("RevenueReversed", "Se anula lo que se cobraba por una operación", OPERATION, revenue),
+        Trigger("BillingBatchApproved", "Se aprueba un lote de facturación", "billing_batch", batch),
+        Trigger("BillingBatchInvoiced", "Se factura un lote", "billing_batch", batch + invoice),
+        Trigger("BillingBatchPaid", "Se termina de pagar un lote", "billing_batch", batch + invoice),
+        Trigger(
+            "RevenueDisputeOpened", "Se objeta un cobro", "revenue_dispute",
+            listOf(Fact("reference", "Número de operación"), Fact("concept", "Concepto"), Fact("amount", "Monto objetado", FactType.NUMBER), reason, Fact("batch", "Lote", FactType.NUMBER)),
+        ),
         Trigger("WorkItemCreated", "Se crea una tarea", TASK, task),
         Trigger("WorkItemOverdue", "Vence el plazo de una tarea", TASK, task),
         Trigger(TASK_DONE, "Se completa una tarea", TASK, task + Fact("result", "Resultado")),

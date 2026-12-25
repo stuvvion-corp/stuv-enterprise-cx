@@ -14,7 +14,7 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
 | 8 | Back office y conciliación | 7 | En revisión (sin archivos reales de ningún banco) |
 | 9 | Operaciones y workflow | 8 | Fusionada; lo ligado al back office, en revisión con la 8 |
-| 10 | Revenue | 8, 9 | Pendiente |
+| 10 | Revenue | 8, 9 | En revisión (sin contratos reales; la factura se emite fuera) |
 | 11 | Inteligencia e IA | datos de 3–10 | Pendiente |
 | 12 | Escala empresarial | métricas reales | Pendiente |
 | 13 | Nube privada / on-premise | 12 | Pendiente |
@@ -143,7 +143,6 @@ Depende de los bancos o de los servidores, y **no está probado**:
 - **Volumen:** los topes (25 MB por archivo y 200 000 registros) son una protección, no una medida. Los originales están en PostgreSQL: hay que vigilar su tamaño.
 
 Pendiente de las secciones 12 a 14 de la especificación:
-- Contratos en el portal (Fase 10).
 - Que CX recoja archivos del SFTP de un banco; hoy el banco los entrega.
 - Crear un segmento con los clientes de un lote.
 - Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
@@ -164,7 +163,6 @@ Completado:
 Comprobado con archivos creados para las pruebas. **No está probado** con archivos reales, ni con volumen: una conciliación admite hasta 50 000 ventas u operaciones como protección, no como medida.
 
 Pendiente:
-- Contratos (Fase 10).
 - Abrir casos desde un flujo y reabrir uno resuelto.
 - Adjuntar archivos a entregas y casos; avisar al cliente o a quien entrega.
 - Acciones sobre muchas operaciones a la vez, separar una operación unida por error y descartar una conciliación abierta.
@@ -175,10 +173,27 @@ Completado:
 - **Colas de trabajo:** reparto manual, por turnos o a quien tiene menos, máximo por persona, plazo que corre en el horario de atención y salta feriados, escalado al vencer y evidencia obligatoria. Versionadas y restaurables.
 - **Tareas:** tomar, empezar, poner en espera (detiene el plazo), completar, cancelar, reasignar, notas y evidencias. Lo de quien pierde el acceso vuelve a la cola.
 - **Supervisión:** abiertas, sin responsable, vencidas, cumplimiento del plazo y tiempo medio, por cola y por persona.
-- **Flujos:** 23 inicios (leads, oportunidades, ventas, tipificaciones, operaciones del banco, entregas, casos, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
+- **Flujos:** 29 inicios (leads, oportunidades, ventas, tipificaciones, operaciones del banco, entregas, casos, ingresos, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
 
 Pendiente:
 - Adjuntar archivos como evidencia (hoy, texto o enlace): falta el almacenamiento de archivos.
 - Avisos por correo, webhooks y otras acciones externas; inicios por calendario.
 - Planificación de turnos y evaluación de calidad de las tareas.
 - Constructor con arrastrar y soltar, y **prueba de carga**.
+
+## Fase 10: completado y pendiente
+Completado:
+- **Contratos** por institución, con condiciones versionadas: borrador, prueba con lo ya ocurrido, publicación (con segunda persona si el espacio la exige) e historial. Cobros y descuentos por hito o estado propio, por producto, con montos, porcentajes, niveles, mínimo y máximo; anulación por devolución, rechazo o cancelación; bonificaciones por volumen.
+- **Elegibilidad:** cada operación se evalúa sola. Lo que no se cobra aparece con su motivo.
+- **Libro de cobros** que solo crece: anulaciones, correcciones, créditos y ajustes son movimientos nuevos. PostgreSQL impide cobrar dos veces el mismo concepto y cambiar lo anotado.
+- **Lotes:** borrador, exclusiones, aprobación, factura, pagos y retenciones, con sus anulaciones. Lo que exige conciliación espera a que se cierre una que ya haya visto el hecho.
+- **Ajustes y objeciones** con propuesta y decisión. El banco objeta desde su portal.
+- **Portal bancario:** contratos publicados y lotes aprobados de su institución, sin nombres del equipo ni notas internas.
+- **Resumen** por periodo, exportación a CSV y seis inicios nuevos para los flujos.
+
+Pendiente:
+- **Sistema contable y facturación electrónica del SRI:** no hay integración. Se factura fuera y se registra a mano; el detalle sale en CSV o por la API.
+- Leer los archivos de liquidación de los bancos y compararlos con los lotes. Hoy la diferencia entra como objeción o ajuste.
+- Adjuntar el contrato firmado. Avisar de facturas vencidas: se ven en el resumen, pero no inician un flujo.
+- Ajustes que el sistema proponga, y repartir ingresos por campaña o persona.
+- Probar con un contrato real y medir con volumen real.
