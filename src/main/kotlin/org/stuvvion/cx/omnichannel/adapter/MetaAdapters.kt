@@ -23,6 +23,8 @@ import org.stuvvion.cx.omnichannel.application.Signal
 import org.stuvvion.cx.omnichannel.application.Webhook
 import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
+import org.stuvvion.cx.shared.adapter.ProviderHttp
+import org.stuvvion.cx.shared.adapter.ProviderReply
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import tools.jackson.core.JacksonException

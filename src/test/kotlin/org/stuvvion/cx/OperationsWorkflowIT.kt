@@ -2,6 +2,8 @@ package org.stuvvion.cx
 
 import java.sql.SQLException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -9,6 +11,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.stuvvion.cx.support.HttpIT
@@ -81,6 +84,73 @@ class OperationsWorkflowIT : HttpIT() {
         val totals = admin.get("/api/v1/tasks/summary").ok()["queues"].toList().single()
         assertEquals(listOf(1L, 1L, 1L, 100L), listOf("open", "unassigned", "done", "onTimePercent").map { totals[it].longValue() })
         assertContains(actions(admin), "task.completed")
+    }
+
+    @Test fun `shifts and absences decide who receives work and how well each hour is covered`() {
+        val admin = workspace()
+        val zone = ZoneId.of("America/Guayaquil")
+        val today = LocalDate.now(zone)
+        val (ana, anaId) = worker(admin, "ana")
+        val (_, luisId) = worker(admin, "luis")
+        val queue = queue(admin, "Turnos", "memberIds" to listOf(anaId, luisId), "distribution" to "ROUND_ROBIN", "onShiftOnly" to true, "minutesPerTask" to 90)
+        task(admin, queue, "Nadie de turno")
+        assertEquals(listOf("Nadie de turno"), titles(admin, "unassigned=true"))
+
+        // Dos turnos nocturnos seguidos cubren cualquier hora a la que corra la prueba.
+        fun shift(member: String, from: LocalDate, to: LocalDate, starts: String, ends: String) =
+            admin.post("/api/v1/operations/shifts", mapOf("memberIds" to listOf(member), "from" to from, "to" to to, "startsAt" to starts, "endsAt" to ends, "skipHolidays" to false))
+        ana.post("/api/v1/operations/shifts", mapOf("memberIds" to listOf(anaId), "from" to today, "to" to today, "startsAt" to "08:00", "endsAt" to "17:00")).ok(403)
+        assertEquals(3, shift(anaId, today.minusDays(1), today.plusDays(1), "12:00", "00:00").ok(201).size())
+        assertEquals(3, shift(anaId, today.minusDays(1), today.plusDays(1), "00:00", "12:00").ok(201).size())
+        assertContains(shift(anaId, today, today, "11:00", "13:00").ok(409).text("message"), "ya tiene un turno")
+        shift(luisId, today, today, "00:00", "16:00").ok(201)
+        shift(luisId, today, today, "16:00", "00:00").ok(201)
+        val away = admin.post("/api/v1/operations/absences", mapOf("memberId" to luisId, "firstDay" to today.minusDays(1), "lastDay" to today.plusDays(1), "kind" to "VACATION")).ok(201)
+        admin.post("/api/v1/operations/absences", mapOf("memberId" to luisId, "firstDay" to today, "lastDay" to today, "kind" to "OTHER")).ok(409)
+
+        // Con turno, el barrido reparte lo pendiente; quien está ausente no recibe nada.
+        repeat(2) { task(admin, queue, "Con turno $it") }
+        eventually("el reparto a quien está de turno") { tasks(admin, "queueId=$queue").takeIf { all -> all.size == 3 && all.all { it.text("assigneeId") == anaId } } }
+
+        sql(admin, """INSERT INTO work_item (id, tenant_id, queue_id, title, priority, status, created_at, created_by)
+            SELECT gen_random_uuid(), '${admin.organization}', '$queue', 'antes', 'LOW', 'OPEN', '${today.minusDays(7)}T10:30:00-05:00', 'prueba' FROM generate_series(1, 16)""")
+        val hours = admin.get("/api/v1/operations/queues/$queue/coverage?from=$today&days=1").ok().toList()
+        assertEquals(24, hours.size)
+        assertEquals(listOf(1, 3), listOf("people", "needed").map { hours[10][it].intValue() }) // 16 en 8 semanas = 2 por hora, a 90 minutos
+        assertEquals(2.0, hours[10]["expected"].asDouble())
+        assertEquals(0, hours[11]["needed"].intValue())
+
+        val mine = ana.get("/api/v1/operations/shifts?from=$today&to=$today").ok()
+        assertEquals(setOf(anaId), mine["shifts"].toList().map { it.text("memberId") }.toSet())
+        assertEquals(0, mine["absences"].size())
+        admin.delete("/api/v1/operations/absences/${away.text("id")}").ok(204)
+        assertEquals(2, admin.post("/api/v1/operations/shifts/removal", mapOf("memberIds" to listOf(luisId), "from" to today, "to" to today)).ok()["removed"].intValue())
+    }
+
+    @Test fun `completed work is evaluated once with a scorecard`() {
+        val admin = workspace()
+        val (ana, anaId) = worker(admin, "ana")
+        val (luis, luisId) = worker(admin, "luis")
+        val queue = queue(admin, "Calidad", "memberIds" to listOf(anaId, luisId))
+        val card = admin.post("/api/v1/operations/scorecards", mapOf("name" to "Atención", "queueId" to queue, "criteria" to listOf(mapOf("name" to "Saludo", "weight" to 1), mapOf("name" to "Solución", "weight" to 3), mapOf("name" to "Identidad", "weight" to 1, "critical" to true)))).ok(201).text("id")
+        fun done(): String {
+            val id = task(admin, queue, "Gestionar", "assigneeId" to anaId).text("id")
+            ana.post("/api/v1/tasks/$id/start").ok()
+            ana.post("/api/v1/tasks/$id/completion", mapOf("text" to "Listo")).ok()
+            return id
+        }
+        fun review(id: String, vararg met: Boolean?) = admin.post("/api/v1/tasks/$id/review", mapOf("scorecardId" to card, "met" to met.toList(), "comment" to "Revisado"))
+        val open = task(admin, queue, "Abierta", "assigneeId" to anaId).text("id")
+        review(open, true, true, true).ok(409)
+        val first = done()
+        review(first, true, true).ok(400)
+        assertEquals(75, review(first, false, true, null).ok(201)["score"].intValue())
+        review(first, true, true, true).ok(409)
+        assertEquals(0, review(done(), true, true, false).ok(201)["score"].intValue()) // falló lo crítico
+        assertEquals(listOf("Saludo", "Solución", "Identidad"), ana.get("/api/v1/tasks/$first/review").ok()["answers"].toList().map { it.text("criterion") })
+        luis.get("/api/v1/tasks/$first/review").ok(404)
+        val person = admin.get("/api/v1/tasks/summary").ok()["people"].toList().single { it.text("memberId") == anaId }
+        assertEquals(listOf(2, 38), listOf("reviews", "quality").map { person[it].intValue() })
     }
 
     @Test fun `automatic queues share the work without passing the maximum`() {

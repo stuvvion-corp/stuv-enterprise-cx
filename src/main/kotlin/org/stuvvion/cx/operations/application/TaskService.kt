@@ -3,9 +3,11 @@ package org.stuvvion.cx.operations.application
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.configuration.api.RegionalPolicy
@@ -23,6 +25,7 @@ import org.stuvvion.cx.operations.api.Tasks
 import org.stuvvion.cx.operations.domain.Distribution
 import org.stuvvion.cx.operations.domain.EntryKind
 import org.stuvvion.cx.operations.domain.ItemStatus
+import org.stuvvion.cx.operations.domain.QueuePlan
 import org.stuvvion.cx.operations.domain.WorkCalendar
 import org.stuvvion.cx.operations.domain.WorkItem
 import org.stuvvion.cx.operations.domain.WorkQueue
@@ -46,7 +49,7 @@ data class TaskDraft(
 data class TaskChange(val queueId: UUID, val priority: Priority, val assigneeId: UUID?, val version: Long)
 
 class TaskService(
-    private val items: WorkItemRepository, private val queues: WorkQueueRepository, private val customers: Customers, private val institutions: Institutions, private val directory: Directory,
+    private val items: WorkItemRepository, private val queues: WorkQueueRepository, private val workforce: WorkforceRepository, private val customers: Customers, private val institutions: Institutions, private val directory: Directory,
     private val region: RegionalPolicy, private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
 ) : Tasks {
     // ---- consulta ----
@@ -214,7 +217,7 @@ class TaskService(
 
     private suspend fun overdue(tenantId: UUID, item: WorkItem, queue: WorkQueue) {
         val now = clock.instant()
-        val target = queue.plan.escalateTo?.takeIf { it != item.assigneeId && canWork(tenantId, it, item.institutionId) }
+        val target = queue.plan.escalateTo?.takeIf { it != item.assigneeId && it !in absent(tenantId) && canWork(tenantId, it, item.institutionId) }
         var after = item.copy(overdueAt = now)
         if (target != null) after = after.assignedTo(target, now, calendar(tenantId, queue))
         change(tenantId, after, "Venció el plazo" + if (target == null) "" else ". Pasó a ${name(tenantId, target)}", SYSTEM)
@@ -240,12 +243,21 @@ class TaskService(
     private suspend fun distribute(tenantId: UUID, queue: WorkQueue) {
         if (queue.plan.distribution == Distribution.MANUAL || queue.plan.memberIds.isEmpty()) return
         items.lockQueue(tenantId, queue.id)
+        val present = present(tenantId, queue.plan)
         for (item in items.lockUnassigned(tenantId, setOf(queue.id), BATCH)) {
-            val able = queue.plan.memberIds.filter { canWork(tenantId, it, item.institutionId) }.toSet()
+            val able = present.filter { canWork(tenantId, it, item.institutionId) }.toSet()
             val chosen = queue.plan.pick(items.loads(tenantId, queue.id, able)) ?: continue
             assign(tenantId, item, queue, chosen, "Se repartió a ${name(tenantId, chosen)}", SYSTEM)
         }
     }
+
+    /** A quién se le puede repartir ahora: nadie recibe trabajo en sus días de ausencia. */
+    private suspend fun present(tenantId: UUID, plan: QueuePlan): Set<UUID> {
+        val free = plan.memberIds - absent(tenantId)
+        return if (plan.onShiftOnly) free intersect workforce.onShift(tenantId, clock.instant()) else free
+    }
+
+    private suspend fun absent(tenantId: UUID) = workforce.absent(tenantId, LocalDate.ofInstant(clock.instant(), ZoneId.of(region.timezone())))
 
     private suspend fun assign(tenantId: UUID, item: WorkItem, queue: WorkQueue, memberId: UUID, text: String, by: String) =
         change(tenantId, item.assignedTo(memberId, clock.instant(), calendar(tenantId, queue)), text, by)

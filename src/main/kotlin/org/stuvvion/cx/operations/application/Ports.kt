@@ -22,9 +22,9 @@ data class ItemFilter(
     val open: Boolean? = null, val queueId: UUID? = null, val assigneeId: UUID? = null, val unassigned: Boolean = false, val overdue: Boolean = false, val customers: Set<UUID>? = null,
 )
 
-/** Lo cerrado se cuenta en el periodo; lo abierto, ahora. [onTime] null = nada con plazo se cerró. */
+/** Lo cerrado se cuenta en el periodo; lo abierto, ahora. [PersonTotals.quality] es el promedio de lo evaluado. [onTime] null = nada con plazo se cerró. */
 data class QueueTotals(val queueId: UUID, val name: String, val open: Long, val unassigned: Long, val overdue: Long, val done: Long, val onTimePercent: Int?, val averageMinutes: Long?)
-data class PersonTotals(val memberId: UUID, val name: String, val open: Long, val overdue: Long, val done: Long)
+data class PersonTotals(val memberId: UUID, val name: String, val open: Long, val overdue: Long, val done: Long, val reviews: Long, val quality: Int?)
 data class OperationsSummary(val queues: List<QueueTotals>, val people: List<PersonTotals>)
 
 interface WorkQueueRepository {

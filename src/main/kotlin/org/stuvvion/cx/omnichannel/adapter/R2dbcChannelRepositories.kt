@@ -24,6 +24,7 @@ import org.stuvvion.cx.omnichannel.domain.ConfigVersion
 import org.stuvvion.cx.omnichannel.domain.Configured
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.shared.adapter.bindOrNull
+import org.stuvvion.cx.shared.adapter.bytes
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull
 import org.stuvvion.cx.shared.adapter.jsonOrNull
@@ -35,8 +36,7 @@ import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
 import tools.jackson.databind.json.JsonMapper
-
-internal fun Readable.bytes(name: String): ByteArray? = get(name, ByteBuffer::class.java)?.let { b -> ByteArray(b.remaining()).also(b::get) }
+import tools.jackson.module.kotlin.readValue
 
 @Repository
 class R2dbcChannelRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ChannelRepository {

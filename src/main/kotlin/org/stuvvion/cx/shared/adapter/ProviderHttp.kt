@@ -1,4 +1,4 @@
-package org.stuvvion.cx.omnichannel.adapter
+package org.stuvvion.cx.shared.adapter
 
 import java.net.URI
 import java.time.Duration
@@ -20,8 +20,9 @@ class ProviderReply(val status: Int, val type: String?, val body: ByteArray) {
 class ProviderHttp(builder: WebClient.Builder) {
     private val web = builder.clone().codecs { it.defaultCodecs().maxInMemorySize(FileType.MAX_BYTES + 1024) }.build()
 
-    suspend fun send(method: HttpMethod, url: String, authorization: String, type: MediaType? = null, body: Any? = null, seconds: Long = 15): ProviderReply {
+    suspend fun send(method: HttpMethod, url: String, authorization: String, type: MediaType? = null, body: Any? = null, seconds: Long = 15, headers: Map<String, String> = emptyMap()): ProviderReply {
         val request = web.method(method).uri(URI(url)).header("Authorization", authorization)
+        headers.forEach { (name, value) -> request.header(name, value) }
         if (type != null) request.contentType(type)
         if (body != null) request.bodyValue(body)
         return request.exchangeToMono { r -> r.bodyToMono<ByteArray>().defaultIfEmpty(ByteArray(0)).map { ProviderReply(r.statusCode().value(), r.headers().contentType().orElse(null)?.toString(), it) } }.timeout(Duration.ofSeconds(seconds)).awaitSingle()

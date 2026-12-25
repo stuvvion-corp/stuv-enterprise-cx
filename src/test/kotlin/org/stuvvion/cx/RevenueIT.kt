@@ -1,9 +1,12 @@
 package org.stuvvion.cx
 
+import java.math.RoundingMode
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -13,12 +16,14 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpMethod
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.cx.support.FakeApi
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
@@ -322,6 +327,83 @@ class RevenueIT : HttpIT() {
         assertFalse(titles.toSet().size < 6)
     }
 
+    // ---- factura electrónica ----
+    private fun Space.electronic(contract: String) {
+        admin.put("$base/invoicing-account", mapOf("emissionPointId" to POINT, "apiKey" to "stv_clave_de_prueba", "accounts" to mapOf("receivable" to "1.1", "income" to "4.1", "vat" to "2.1", "bank" to "1.0", "withholding" to "1.2"))).ok()
+        admin.put("$base/contracts/$contract/billing-data", mapOf("data" to mapOf("idType" to "RUC", "number" to "1710034065001", "name" to "Banco AAA", "email" to "pagos@example.com"))).ok()
+    }
+    private fun Space.documents(batch: JsonNode) = admin.get("$base/batches/${batch.batchId()}/electronic-documents").ok().toList()
+    private fun Space.emit(batch: JsonNode, vararg body: Pair<String, Any?>, code: Int = 202) = admin.post("$base/batches/${batch.batchId()}/electronic-documents", mapOf(*body)).ok(code)
+
+    @Test fun `an approved batch becomes an invoice authorized by the SRI and a credit note corrects it`() {
+        val s = Space()
+        val contract = s.contract(s.plan(ACTIVATION, mapOf("key" to "pen", "name" to "Cancelación", "kind" to "PENALTY", "milestone" to "CANCELLED", "levels" to listOf(mapOf("fixed" to "3")))))
+        s.sale("E-1"); s.sale("E-2"); s.sale("E-3")
+        s.file("E-1;ACT;$today;Tarjeta;100", "E-2;ACT;$today;Tarjeta;100", "E-3;CAN;$today;Tarjeta;100")
+        val batch = s.step(s.batch(contract), "approval")
+        assertContains(s.emit(batch, code = 409).toString(), "punto de emisión")
+        s.electronic(contract)
+        val account = s.admin.get("$base/invoicing-account").ok()
+        assertTrue(account["ready"].booleanValue() && "stv_" !in account.toString())
+        s.admin.put("$base/contracts/$contract/billing-data", mapOf("data" to mapOf("idType" to "RUC", "number" to "1710034065", "name" to "X"), "version" to 1)).ok(400)
+
+        s.emit(batch)
+        s.emit(batch, code = 409) // ya va una en camino
+        s.invoice(batch, "001-001-000000001", "1.00", 409)
+        val invoiced = eventually("la factura autorizada") { s.admin.get("$base/batches/${batch.batchId()}").ok()["view"]["batch"].takeIf { it.text("status") == "INVOICED" } }
+        // 40 de activaciones menos 3 de penalización, más 15 % de IVA.
+        assertEquals("42.55", invoiced["invoice"].text("total"))
+        assertContains(Regex("001-002-\\d{9}").find(invoiced["invoice"].text("number"))?.value.orEmpty(), "001-002-")
+        val sent = issuer.calls.filter { it.method == "POST" && it.path == "/api/v1/invoices" && s.documents(batch)[0].text("id") == it.headers["idempotency-key"] }
+        val body = JSON.readTree(sent.last().body)
+        assertEquals(listOf("40.00" to "3.00"), body["lines"].toList().map { it["unitPrice"].asString().toBigDecimal().setScale(2).toPlainString() to it["discount"].asString().toBigDecimal().setScale(2).toPlainString() })
+        assertEquals("04", body["buyer"].text("idType"))
+        assertEquals("Bearer stv_clave_de_prueba", sent.last().headers["authorization"])
+        val document = s.documents(batch).single().text("id")
+        val file = http.get().uri("$base/batches/${batch.batchId()}/electronic-documents/$document/file").header("Authorization", "Bearer ${FakeManagement.token(s.admin)}").exchange().expectStatus().isOk.expectBody(String::class.java).returnResult().responseBody
+        assertEquals("%PDF-ride", file)
+
+        val entries = http.get().uri("$base/accounting-entries?from=$today&to=$today").header("Authorization", "Bearer ${FakeManagement.token(s.admin)}").exchange().expectStatus().isOk.expectBody(String::class.java).returnResult().responseBody!!
+        for (part in listOf("\"1.1\"", "\"42.55\";\"\"", "\"4.1\"", "\"\";\"37.00\"", "\"2.1\"", "\"\";\"5.55\"")) assertContains(entries, part)
+
+        s.file("E-1;CAN;$today;Tarjeta;100")
+        val credit = s.step(s.batch(contract), "approval")
+        assertContains(s.emit(credit, code = 400).toString(), "nota de crédito")
+        s.emit(credit, "supportBatchId" to batch.batchId(), "reason" to "Cancelada")
+        val noted = eventually("la nota de crédito") { s.admin.get("$base/batches/${credit.batchId()}").ok()["view"]["batch"].takeIf { it.text("status") == "INVOICED" } }
+        assertTrue(noted["invoice"].text("total").startsWith("-"))
+        assertEquals(invoiced["invoice"].text("number"), JSON.readTree(issuer.calls.last { it.path.endsWith("/credit-notes") }.body)["data"]["support"].text("number"))
+    }
+
+    @Test fun `a rejected invoice leaves the batch free and the bank settlement shows the differences`() {
+        val s = Space()
+        val contract = s.contract()
+        s.sale("R-1"); s.sale("R-2"); s.sale("R-3")
+        s.file("R-1;ACT;$today;Tarjeta;100", "R-2;ACT;$today;Tarjeta;100", "R-3;ACT;$today;Tarjeta;100")
+        val batch = s.step(s.batch(contract), "approval")
+        s.electronic(contract)
+        s.admin.put("$base/contracts/$contract/billing-data", mapOf("data" to mapOf("idType" to "RUC", "number" to "1710034065001", "name" to "RECHAZADO"), "version" to 1)).ok()
+        s.emit(batch)
+        val rejected = eventually("el rechazo") { s.documents(batch).single().takeIf { it.text("status") == "REJECTED" } }
+        assertContains(rejected.text("error"), "RUC no existe")
+        assertEquals("APPROVED", s.admin.get("$base/batches/${batch.batchId()}").ok()["view"]["batch"].text("status"))
+
+        fun settle(text: String) = http.put().uri("$base/batches/${batch.batchId()}/settlement").header("Authorization", "Bearer ${FakeManagement.token(s.admin)}").header("Content-Type", "text/csv").bodyValue(text).exchange().expectBody(String::class.java).returnResult().let { it.status.value() to JSON.readTree(it.responseBody) }
+        assertEquals(400, settle("R-1;20.00\nR-2;1.234").first)
+        val compared = settle("Solicitud;Comisión\nR-1;20,00\nR-2;15.00\nR-9;20.00").second["settlement"]["comparison"]
+        assertEquals(mapOf("R-2" to "AMOUNT_DIFFERS", "R-3" to "NOT_PAID", "R-9" to "NOT_CHARGED"), compared["differences"].toList().associate { it.text("reference") to it.text("result") })
+
+        // Vencida: se avisa una sola vez.
+        s.invoice(batch, "001-001-000000777", "69.00")
+        sql(s.admin, "UPDATE billing_batch SET due_on = current_date - 2, issued_on = current_date - 40")
+        eventually("el aviso de vencimiento") { count(s.admin, "SELECT count(*) FROM outbox_event WHERE type = 'BillingBatchOverdue'").takeIf { it == 1 } }
+    }
+
+    private fun count(admin: Person, query: String): Int = TestDatabase.connect(TestDatabase.APP).use { c ->
+        c.createStatement().execute("SELECT set_config('app.tenant_id', '${admin.organization}', false)")
+        c.createStatement().executeQuery(query).run { next(); getInt(1) }
+    }
+
     private fun sql(admin: Person, statement: String): Int = TestDatabase.connect(TestDatabase.APP).use { c ->
         c.createStatement().execute("SELECT set_config('app.tenant_id', '${admin.organization}', false)")
         c.createStatement().executeUpdate(statement)
@@ -329,12 +411,36 @@ class RevenueIT : HttpIT() {
 
     companion object {
         private val serial = AtomicInteger()
+        private const val POINT = "7b0a1f52-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+        /** STUVVION Facturación de mentira: acepta, tarda una consulta y autoriza en producción; el total es el de los pagos. */
+        private val issued = ConcurrentHashMap<String, Pair<String, String>>()
+        private val issuer = FakeApi { call ->
+            fun answer(id: String, state: String, total: String, error: String? = null): String {
+                val key = "25122026" + "01" + "1790012345001" + "2" + "001002" + "%09d".format(Math.floorMod(id.hashCode(), 1_000_000_000)) + "1234567810"
+                return """{"id":"$id","accessKey":"$key","environment":2,"state":"$state","total":$total,"authorizedAt":${if (state == "AUTHORIZED") "\"2026-12-25T10:00:00Z\"" else "null"},"lastError":${error?.let { "\"$it\"" } ?: "null"}}"""
+            }
+            when {
+                call.path.endsWith("/ride.pdf") -> FakeApi.Answer(200, "%PDF-ride".toByteArray(), "application/pdf")
+                call.method == "POST" -> {
+                    val body = HttpIT.JSON.readTree(call.body)
+                    val id = UUID.nameUUIDFromBytes(call.headers.getValue("idempotency-key").toByteArray()).toString()
+                    val lines = (body["data"] ?: body)["lines"].toList().sumOf { (it["unitPrice"].asString().toBigDecimal() - it["discount"].asString().toBigDecimal()) }
+                    val total = body["payments"]?.get(0)?.get("total")?.asString() ?: (lines * "1.15".toBigDecimal()).setScale(2, RoundingMode.HALF_UP).toPlainString()
+                    issued[id] = (if ("RECHAZADO" in call.body) "NOT_AUTHORIZED" else "AUTHORIZED") to total
+                    FakeApi.Answer(202, answer(id, "SIGNED", total))
+                }
+                else -> call.path.substringAfterLast('/').let { id -> issued.getValue(id).let { (state, total) -> FakeApi.Answer(200, answer(id, state, total, "RUC no existe".takeIf { state != "AUTHORIZED" })) } }
+            }
+        }
         private val ACTIVATION = mapOf("key" to "act", "name" to "Activación", "milestone" to "ACTIVATED", "levels" to listOf(mapOf("fixed" to "20")), "reversedBy" to listOf("RETURNED", "CANCELLED"), "reversalDays" to 90)
 
         @JvmStatic @DynamicPropertySource
         fun revenue(registry: DynamicPropertyRegistry) {
             registry.add("cx.ingestion.workers") { "2" }
             registry.add("cx.ingestion.poll-interval") { "100ms" }
+            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.revenue.invoicing-url") { issuer.url }
+            registry.add("cx.revenue.invoicing-interval") { "300ms" }
         }
     }
 }

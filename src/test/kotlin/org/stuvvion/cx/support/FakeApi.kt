@@ -15,7 +15,7 @@ class FakeApi(private val answer: (Call) -> Answer) {
         executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
         createContext("/") { x ->
             val call = Call(x.requestMethod, x.requestURI.toString(), x.requestHeaders.entries.associate { it.key.lowercase() to it.value.first() }, x.requestBody.readAllBytes()).also(calls::add)
-            val reply = answer(call)
+            val reply = try { answer(call) } catch (e: Exception) { e.printStackTrace(); Answer(500, "{}") }
             x.responseHeaders.add("Content-Type", reply.type)
             x.sendResponseHeaders(reply.status, if (reply.body.isEmpty()) -1 else reply.body.size.toLong())
             x.responseBody.use { it.write(reply.body) }

@@ -49,6 +49,7 @@ import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 @Repository
 class R2dbcWorkQueueRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : WorkQueueRepository {
@@ -171,11 +172,12 @@ class R2dbcWorkItemRepository(private val db: DatabaseClient) : WorkItemReposito
     }.flow().toList()
 
     override suspend fun personTotals(tenantId: UUID, scope: InstitutionScope, since: Instant, now: Instant): List<PersonTotals> = db.sql(
-        """SELECT m.id, m.display_name, count(*) FILTER (WHERE t.closed_at IS NULL) AS open, count(*) FILTER (WHERE t.closed_at IS NULL AND t.due_at <= :now) AS overdue, count(*) FILTER (WHERE $DONE) AS done
-           FROM work_item t JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.assignee_id
+        """SELECT m.id, m.display_name, count(*) FILTER (WHERE t.closed_at IS NULL) AS open, count(*) FILTER (WHERE t.closed_at IS NULL AND t.due_at <= :now) AS overdue, count(*) FILTER (WHERE $DONE) AS done,
+           count(r.score) FILTER (WHERE $DONE) AS reviews, (avg(r.score) FILTER (WHERE $DONE))::int AS quality
+           FROM work_item t JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.assignee_id LEFT JOIN work_review r ON r.tenant_id = t.tenant_id AND r.item_id = t.id
            WHERE t.tenant_id = :tenant AND ${inScope("t.institution_id")} AND (t.closed_at IS NULL OR $DONE) GROUP BY m.id, m.display_name ORDER BY open DESC, lower(m.display_name), m.id""",
     ).bind("tenant", tenantId).bindScope(scope).bind("since", since.utc()).bind("now", now.utc())
-        .map { r -> PersonTotals(r.uuid("id"), r.text("display_name"), r.long("open"), r.long("overdue"), r.long("done")) }.flow().toList()
+        .map { r -> PersonTotals(r.uuid("id"), r.text("display_name"), r.long("open"), r.long("overdue"), r.long("done"), r.long("reviews"), r.intOrNull("quality")) }.flow().toList()
 
     private fun Readable.toView() = WorkItemView(toItem(), text("queue_name"), textOrNull("assignee_name"), textOrNull("customer_name"))
 

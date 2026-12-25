@@ -52,3 +52,9 @@ GRANT UPDATE ON knowledge_article, knowledge_feedback TO stuvcx_app;
 GRANT UPDATE ON broadcast, customer_notice, address_block TO stuvcx_app;
 GRANT UPDATE (status, reason, attempts, next_attempt_at, external_id, sent_at, clicks, unsubscribed_at) ON outbound_message TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION outreach_tenants(), outbound_message_tenant(uuid) TO stuvcx_app;
+-- Factura electrónica. De un comprobante cambia su autorización, nunca lo que se envió.
+GRANT UPDATE ON invoicing_account, contract_billing, billing_settlement TO stuvcx_app;
+GRANT UPDATE (status, external_id, number, access_key, authorized_at, total, test, error, attempts, next_attempt_at) ON electronic_document TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_electronic_documents(), tenants_with_overdue_batches() TO stuvcx_app;
+GRANT UPDATE ON work_scorecard TO stuvcx_app;
+GRANT DELETE ON work_shift, work_absence TO stuvcx_app;

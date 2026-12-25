@@ -19,15 +19,18 @@ data class Hours(val days: Set<Int>, val opensAt: LocalTime, val closesAt: Local
 
 /**
  * [maxOpen] = tareas abiertas por persona en esta cola a partir de las cuales no se le reparten más. [slaMinutes] es el plazo y solo corre dentro de [hours];
- * sin horario corre siempre. Al vencer, la tarea pasa a [escalateTo] si está definido.
+ * sin horario corre siempre. Al vencer, la tarea pasa a [escalateTo] si está definido. Con [onShiftOnly] solo se reparte a quien está en su turno.
+ * [minutesPerTask] es el trabajo que da una tarea: con él se calcula cuánta gente hace falta.
  */
 data class QueuePlan(
     val name: String, val description: String? = null, val distribution: Distribution = Distribution.MANUAL, val memberIds: Set<UUID> = emptySet(), val maxOpen: Int? = null,
     val slaMinutes: Int? = null, val hours: Hours? = null, val escalateTo: UUID? = null, val evidenceRequired: Boolean = false, val active: Boolean = true,
+    val onShiftOnly: Boolean = false, val minutesPerTask: Int? = null,
 ) {
     fun checked(): QueuePlan {
         if (maxOpen != null && maxOpen !in 1..500) throw InvalidInputException("El máximo de tareas por persona va de 1 a 500.")
         if (slaMinutes != null && slaMinutes !in 1..129_600) throw InvalidInputException("El plazo va de 1 a 129600 minutos.")
+        if (minutesPerTask != null && minutesPerTask !in 1..960) throw InvalidInputException("El trabajo por tarea va de 1 a 960 minutos.")
         if (hours != null) {
             if (hours.days.isEmpty() || hours.days.any { it !in 1..7 }) throw InvalidInputException("Elige al menos un día de atención.")
             if (hours.closesAt <= hours.opensAt) throw InvalidInputException("La hora de cierre debe ser posterior a la de apertura.")

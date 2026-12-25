@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
@@ -107,7 +108,6 @@ import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
 import org.stuvvion.cx.omnichannel.adapter.MailboxAdapter
 import org.stuvvion.cx.omnichannel.adapter.MetaGraph
 import org.stuvvion.cx.omnichannel.adapter.MetaInboxAdapter
-import org.stuvvion.cx.omnichannel.adapter.ProviderHttp
 import org.stuvvion.cx.omnichannel.adapter.SimulatedAdapter
 import org.stuvvion.cx.omnichannel.adapter.TwilioSmsAdapter
 import org.stuvvion.cx.omnichannel.adapter.WebChatAdapter
@@ -133,6 +133,8 @@ import org.stuvvion.cx.operations.application.QueueService
 import org.stuvvion.cx.operations.application.TaskService
 import org.stuvvion.cx.operations.application.WorkItemRepository
 import org.stuvvion.cx.operations.application.WorkQueueRepository
+import org.stuvvion.cx.operations.application.WorkforceRepository
+import org.stuvvion.cx.operations.application.WorkforceService
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
@@ -141,6 +143,7 @@ import org.stuvvion.cx.revenue.application.BillingRepository
 import org.stuvvion.cx.revenue.application.BillingService
 import org.stuvvion.cx.revenue.application.ContractRepository
 import org.stuvvion.cx.revenue.application.ContractService
+import org.stuvvion.cx.revenue.application.ElectronicRepository
 import org.stuvvion.cx.revenue.application.LedgerRepository
 import org.stuvvion.cx.revenue.application.LedgerService
 import org.stuvvion.cx.revenue.application.RatingService
@@ -148,6 +151,7 @@ import org.stuvvion.cx.revenue.application.RevenueJournal
 import org.stuvvion.cx.revenue.application.SettlementService
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
+import org.stuvvion.cx.shared.adapter.ProviderHttp
 import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.SecretBox
@@ -263,9 +267,12 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     // ---- operaciones ----
     @Bean fun workQueueService(queues: WorkQueueRepository, access: AccessService, audit: AuditRecorder, clock: Clock) = QueueService(queues, access, access, audit, clock)
     @Bean fun taskService(
-        items: WorkItemRepository, queues: WorkQueueRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, audit: AuditRecorder,
-        events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = TaskService(items, queues, customers, institutions, access, settings, access, audit, events, tx, clock)
+        items: WorkItemRepository, queues: WorkQueueRepository, workforce: WorkforceRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
+        audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = TaskService(items, queues, workforce, customers, institutions, access, settings, access, audit, events, tx, clock)
+    @Bean fun workforceService(
+        workforce: WorkforceRepository, queues: WorkQueueRepository, tasks: TaskService, access: AccessService, settings: R2dbcSettingRepository, audit: AuditRecorder, clock: Clock,
+    ) = WorkforceService(workforce, queues, tasks, access, settings, access, audit, clock)
 
     // ---- workflow ----
     @Bean fun workflowStarter(workflows: WorkflowRepository, runs: RunRepository, clock: Clock) = WorkflowStarter(workflows, runs, clock)
@@ -305,8 +312,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = ContractService(contracts, ledger, rating, histories, institutions, settings, access, journal, clock)
     @Bean fun ledgerService(ledger: LedgerRepository, rating: RatingService, institutions: OrganizationService, access: AccessService, tx: TenantTransaction) = LedgerService(ledger, rating, institutions, access, tx)
     @Bean fun billingService(
-        billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
-    ) = BillingService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)
+        billing: BillingRepository, electronic: ElectronicRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
+    ) = BillingService(billing, electronic, ledger, contracts, rating, institutions, settings, access, journal, clock)
     @Bean fun settlementService(
         billing: BillingRepository, ledger: LedgerRepository, contracts: ContractRepository, rating: RatingService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: RevenueJournal, clock: Clock,
     ) = SettlementService(billing, ledger, contracts, rating, institutions, settings, access, journal, clock)

@@ -36,6 +36,7 @@ import org.stuvvion.cx.omnichannel.domain.Origin
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
+import org.stuvvion.cx.shared.adapter.bytes
 import org.stuvvion.cx.shared.adapter.inScope
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull

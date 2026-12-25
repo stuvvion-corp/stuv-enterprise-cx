@@ -70,6 +70,8 @@ object Triggers {
         Trigger("RevenueReversed", "Se anula lo que se cobraba por una operación", OPERATION, revenue),
         Trigger("BillingBatchApproved", "Se aprueba un lote de facturación", "billing_batch", batch),
         Trigger("BillingBatchInvoiced", "Se factura un lote", "billing_batch", batch + invoice),
+        Trigger("BillingBatchOverdue", "Vence una factura sin pagar", "billing_batch", batch + invoice),
+        Trigger("ElectronicDocumentRejected", "El SRI rechaza una factura", "billing_batch", batch + reason),
         Trigger("BillingBatchPaid", "Se termina de pagar un lote", "billing_batch", batch + invoice),
         Trigger(
             "RevenueDisputeOpened", "Se objeta un cobro", "revenue_dispute",
