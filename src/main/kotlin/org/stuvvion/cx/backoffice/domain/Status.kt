@@ -4,11 +4,9 @@ import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import org.stuvvion.cx.backoffice.api.Milestone
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.requiredText
-
-/** Qué representa un estado para el resto de CX. Los nombres los pone cada espacio; esto es lo único fijo. */
-enum class Milestone { NONE, APPROVED, DELIVERED, RETURNED, ACTIVATED, REJECTED, CANCELLED }
 
 /** Qué significa para la venta: sigue en curso, se concretó o se perdió. */
 enum class Commercial { PENDING, WON, LOST }

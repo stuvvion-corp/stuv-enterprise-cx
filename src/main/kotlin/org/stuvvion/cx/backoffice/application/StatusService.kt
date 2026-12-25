@@ -2,8 +2,8 @@ package org.stuvvion.cx.backoffice.application
 
 import java.time.Clock
 import java.util.UUID
+import org.stuvvion.cx.backoffice.api.Milestone
 import org.stuvvion.cx.backoffice.domain.Commercial
-import org.stuvvion.cx.backoffice.domain.Milestone
 import org.stuvvion.cx.backoffice.domain.OperationStatus
 import org.stuvvion.cx.backoffice.domain.StatusPlan
 import org.stuvvion.cx.configuration.api.ApprovalPolicy

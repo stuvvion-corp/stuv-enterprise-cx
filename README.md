@@ -4,7 +4,7 @@ Plataforma empresarial de experiencia del cliente y comunicaciones de STUVVION. 
 El cliente (Kotlin Multiplatform) está en `stuvvion-corp/stuv-enterprise-cx-app`.
 
 ## Estado
-Back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
+Ingresos (Fase 10), back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de datos y portal bancario (Fase 7) y omnicanal (Fase 6) sobre la telefonía propia (Fase 5), el Contact Center (Fase 4), Customer 360 y Growth (Fase 3), la administración y el núcleo (Fases 1 y 2). El plan completo y lo pendiente están en `docs/`.
 
 | Contexto | Qué hace |
 |---|---|
@@ -22,6 +22,7 @@ Back office y conciliación (Fase 8), tareas y workflow (Fase 9), ingesta de dat
 | `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `backoffice` | Operaciones de los bancos con sus estados, equivalencias, excepciones, entregas, casos y conciliación con las ventas. |
+| `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes de facturación, facturas y pagos registrados, ajustes y objeciones. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
@@ -52,6 +53,10 @@ curl -H "X-Api-Key: $CLAVE" "$CX/intake/v1/files/$ID"   # estado y resultado
 ## Operaciones de los bancos
 Una plantilla de archivo con destino «Operaciones del banco» lleva cada fila al back office. La columna que identifica el registro es el número de operación; CX reconoce además `estado`, `fecha_estado`, `motivo`, `producto`, `monto`, `documento` y `nombre`.
 Un estado que CX no conoce espera a que alguien con `backoffice.statuses` diga a qué equivale. `BACKOFFICE_INTERVAL` (2 s) es cada cuánto se aplican las equivalencias decididas.
+
+## Ingresos
+Una operación aprobada no es un ingreso: cada contrato dice qué hito o estado se cobra, cuánto y qué lo anula. CX no trae condiciones de ningún banco.
+Lo que cambia (un archivo, una venta anulada, un contrato publicado) deja la operación por evaluar, y un proceso la evalúa cada `REVENUE_INTERVAL` (5 s). Los importes no llevan impuestos y la factura se emite en el sistema contable: aquí se registra cuál fue y cómo se pagó. `GET /api/v1/revenue/lines/report` da el detalle en CSV.
 
 ## Desarrollo
 Requiere Java 25 (o `-PjavaVersion=21`), Docker y Management en local.
