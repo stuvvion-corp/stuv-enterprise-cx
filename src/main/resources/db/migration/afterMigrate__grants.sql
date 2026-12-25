@@ -43,3 +43,6 @@ GRANT UPDATE (credited, note, closed_at, closed_by) ON revenue_dispute TO stuvcx
 GRANT UPDATE (voided_reason, voided_at, voided_by) ON billing_payment TO stuvcx_app;
 GRANT UPDATE, DELETE ON revenue_queue TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
+-- Documentos y base de conocimiento. De un documento solo cambia que se quitó.
+GRANT UPDATE (removed_by, removed_at, removed_reason) ON document TO stuvcx_app;
+GRANT UPDATE ON knowledge_article, knowledge_feedback TO stuvcx_app;

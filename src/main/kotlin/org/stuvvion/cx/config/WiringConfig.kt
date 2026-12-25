@@ -138,6 +138,7 @@ import org.stuvvion.cx.revenue.application.RevenueJournal
 import org.stuvvion.cx.revenue.application.SettlementService
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
@@ -337,8 +338,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = ChannelConfigService(channels, adapters, desk, institutions, box, access, journal, clock)
     @Bean fun intake(
         channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
-        store: AttachmentStore, box: SecretBox, access: AccessService, journal: ChannelJournal, tx: TenantTransaction, clock: Clock,
-    ) = Intake(channels, conversations, adapters, directory, customers, settings, institutions, store, box, access, journal, tx, clock)
+        store: AttachmentStore, box: SecretBox, access: AccessService, journal: ChannelJournal, guard: FileGuard, tx: TenantTransaction, clock: Clock,
+    ) = Intake(channels, conversations, adapters, directory, customers, settings, institutions, store, box, access, journal, guard, tx, clock)
     @Bean fun courier(
         channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, box: SecretBox, tx: TenantTransaction, clock: Clock,
     ) = Courier(channels, conversations, adapters, directory, intake, store, box, tx, clock)
@@ -349,8 +350,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = Keeper(channels, conversations, directory, desk, access, institutions, closer, store, tx, clock)
     @Bean fun conversationService(
         channels: ChannelRepository, conversations: ConversationRepository, adapters: ChannelAdapters, desk: ContactDesk, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
-        closer: ConversationCloser, store: AttachmentStore, access: AccessService, journal: ChannelJournal, clock: Clock,
-    ) = ConversationService(channels, conversations, adapters, desk, customers, access, settings, settings, institutions, closer, store, access, journal, clock)
+        closer: ConversationCloser, store: AttachmentStore, access: AccessService, journal: ChannelJournal, guard: FileGuard, clock: Clock,
+    ) = ConversationService(channels, conversations, adapters, desk, customers, access, settings, settings, institutions, closer, store, access, journal, guard, clock)
     @Bean fun webChatService(
         channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
     ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), tx, clock)

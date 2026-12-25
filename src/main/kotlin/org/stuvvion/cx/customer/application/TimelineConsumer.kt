@@ -20,7 +20,7 @@ class TimelineConsumer(private val customers: CustomerRepository) : EventConsume
             "LeadConverted" to "Llegó como lead", "OpportunityOpened" to "Se abrió una oportunidad", "OpportunityWon" to "Oportunidad ganada",
             "OpportunityLost" to "Oportunidad perdida", "SaleRegistered" to "Venta registrada", "SaleCancelled" to "Venta anulada", "ActivityCompleted" to "Actividad realizada",
             "InteractionClosed" to "Contacto", "ConversationClosed" to "Conversación", "OperationStatusChanged" to "Operación del banco", "DeliveryScheduled" to "Entrega", "DeliveryFailed" to "Entrega",
-            "DeliveryCompleted" to "Entrega", "CaseOpened" to "Se abrió un caso", "CaseResolved" to "Se resolvió un caso", "WorkItemCompleted" to "Tarea realizada", "WorkflowNote" to "Nota",
+            "DeliveryCompleted" to "Entrega", "CaseOpened" to "Se abrió un caso", "CaseResolved" to "Se resolvió un caso", "WorkItemCompleted" to "Tarea realizada", "WorkflowNote" to "Nota", "DocumentAttached" to "Se guardó un documento",
         )
     }
 }

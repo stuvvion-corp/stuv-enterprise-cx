@@ -14,7 +14,6 @@ import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.Contact
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Message
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
@@ -22,10 +21,12 @@ import org.stuvvion.cx.omnichannel.domain.Origin
 import org.stuvvion.cx.omnichannel.domain.asksToStop
 import org.stuvvion.cx.omnichannel.domain.deadline
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
@@ -36,7 +37,7 @@ internal const val SYSTEM = "sistema"
 class Intake(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val directory: ChannelDirectory, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val store: AttachmentStore, private val box: SecretBox, private val gate: AccessGate, private val journal: ChannelJournal,
-    private val tx: TenantTransaction, private val clock: Clock,
+    private val guard: FileGuard, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     /** Aviso de un proveedor. Se puede repetir sin efecto. */
     suspend fun webhook(channelId: UUID, request: Webhook) {
@@ -116,7 +117,7 @@ class Intake(
 
     private suspend fun saved(tenantId: UUID, message: Message, file: IncomingFile, now: Instant): Boolean {
         if (!store.ready) return false
-        val (type, name) = try { FileType.of(file.contentType, file.bytes) to FileType.name(file.name) } catch (_: InvalidInputException) { return false }
+        val (type, name) = try { (FileType.of(file.contentType, file.bytes) to FileType.name(file.name)).also { guard.check(file.bytes) } } catch (_: InvalidInputException) { return false }
         conversations.insert(tenantId, Attachment(UUID.randomUUID(), message.conversationId, message.id, store.save(file.bytes), name, type.contentType, file.bytes.size.toLong()), null, now)
         return true
     }

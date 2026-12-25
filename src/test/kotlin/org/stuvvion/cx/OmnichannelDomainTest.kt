@@ -35,7 +35,7 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.ChannelPlan
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Hours
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
 import org.stuvvion.cx.omnichannel.domain.Origin

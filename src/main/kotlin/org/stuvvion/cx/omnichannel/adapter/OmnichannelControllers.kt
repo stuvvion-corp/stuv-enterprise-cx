@@ -3,15 +3,11 @@ package org.stuvvion.cx.omnichannel.adapter
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.slf4j.LoggerFactory
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.buffer.DataBuffer
-import org.springframework.core.io.buffer.DataBufferLimitException
-import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.CacheControl
-import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -44,10 +40,11 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.ChannelPlan
 import org.stuvvion.cx.omnichannel.domain.ConfigKind
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
+import org.stuvvion.cx.shared.adapter.attachment
+import org.stuvvion.cx.shared.adapter.joined
 import org.stuvvion.cx.shared.domain.Caller
-import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.FileType
 import reactor.core.publisher.Flux
 
 /** [secret] solo entra: null = no cambia; vacío = se quita. */
@@ -176,10 +173,4 @@ class ChannelRuntime(private val courier: Courier, private val keeper: Keeper) {
     private suspend fun quietly(task: String, block: suspend () -> Unit) = try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { log.warn("{} failed {}", task, e.javaClass.simpleName) }
 }
 
-private suspend fun Flux<DataBuffer>.joined(max: Int): ByteArray = try {
-    DataBufferUtils.join(this, max).awaitSingleOrNull()?.let { buffer -> try { ByteArray(buffer.readableByteCount()).also(buffer::read) } finally { DataBufferUtils.release(buffer) } } ?: ByteArray(0)
-} catch (_: DataBufferLimitException) { throw InvalidInputException("El archivo es demasiado grande.") }
-
-/** Siempre como descarga: nada que haya enviado un desconocido se abre dentro de CX. */
-private fun Pair<Attachment, ByteArray>.download(): ResponseEntity<ByteArray> = ResponseEntity.ok().contentType(MediaType.parseMediaType(first.contentType)).cacheControl(CacheControl.noStore())
-    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(first.name, StandardCharsets.UTF_8).build().toString()).body(second)
+private fun Pair<Attachment, ByteArray>.download() = attachment(first.name, first.contentType, second)

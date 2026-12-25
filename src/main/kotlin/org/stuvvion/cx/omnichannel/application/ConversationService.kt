@@ -22,7 +22,6 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.Configured
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Message
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
@@ -30,8 +29,10 @@ import org.stuvvion.cx.omnichannel.domain.Origin
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.omnichannel.domain.message
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.optionalText
@@ -61,7 +62,7 @@ data class InboxOptions(val queues: List<QueueOption>, val people: List<PersonOp
 class ConversationService(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val desk: ContactDesk, private val customers: Customers,
     private val people: Directory, private val region: RegionalPolicy, private val workload: WorkloadPolicy, private val institutions: Institutions, private val closer: ConversationCloser,
-    private val store: AttachmentStore, private val gate: AccessGate, private val journal: ChannelJournal, private val clock: Clock,
+    private val store: AttachmentStore, private val gate: AccessGate, private val journal: ChannelJournal, private val guard: FileGuard, private val clock: Clock,
 ) {
     // ---- bandeja ----
     /** Renueva la presencia y, si la persona está disponible y tiene hueco, le entrega lo que espera. */
@@ -161,6 +162,7 @@ class ConversationService(
         if (!store.ready) throw ConflictException("El servidor no tiene configurado dónde guardar adjuntos.")
         val type = FileType.of(contentType, bytes)
         val clean = FileType.name(name)
+        guard.check(bytes)
         Attachment(UUID.randomUUID(), id, null, store.save(bytes), clean, type.contentType, bytes.size.toLong()).also { conversations.insert(caller.tenantId, it, actor.memberId, clock.instant()) }
     }
 

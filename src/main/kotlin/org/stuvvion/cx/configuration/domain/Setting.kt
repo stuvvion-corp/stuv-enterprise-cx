@@ -15,7 +15,7 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     LOCALE("platform.locale", "Idioma y formato regional", "es-EC", { value ->
         (value as? String)?.takeIf { it in setOf("es-EC", "es-ES", "en-US") } ?: throw InvalidInputException("Valores admitidos: es-EC, es-ES, en-US.")
     }),
-    APPROVAL_REQUIRED("configuration.approvalRequired", "Los cambios de configuración, los flujos, los contratos y la facturación necesitan a otra persona", false, { value ->
+    APPROVAL_REQUIRED("configuration.approvalRequired", "Los cambios de configuración, los flujos, los contratos, la facturación y los artículos necesitan a otra persona", false, { value ->
         value as? Boolean ?: throw InvalidInputException("Envía true o false.")
     }),
     LEAD_SCORING("growth.leadScoring", "Puntos de cada factor en el puntaje de un lead, sobre 100", DEFAULT_SCORING, { value ->

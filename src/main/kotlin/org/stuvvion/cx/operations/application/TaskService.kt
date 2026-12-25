@@ -55,7 +55,7 @@ class TaskService(
         items.page(caller.tenantId, institutions.scope(caller, actor), viewer(caller, actor), full, clock.instant(), after, limit.coerceIn(1, 200))
     }
 
-    suspend fun detail(caller: Caller, id: UUID): WorkItemDetail = gate.allowAny(caller, USERS) { actor -> visible(caller, actor, id); reload(caller, id) }
+    suspend fun detail(caller: Caller, id: UUID): WorkItemDetail = gate.allowAny(caller, USERS) { actor -> reachable(caller, actor, id); reload(caller, id) }
 
     suspend fun summary(caller: Caller, days: Int): OperationsSummary = gate.allow(caller, Permission.TASKS_SUPERVISE) { actor ->
         if (days !in 1..366) throw InvalidInputException("El periodo va de 1 a 366 días.")
@@ -289,7 +289,8 @@ class TaskService(
         return item to queue(caller.tenantId, item.queueId)
     }
 
-    private suspend fun visible(caller: Caller, actor: Actor, id: UUID) = requireVisible(caller, actor, items.find(caller.tenantId, id)?.item ?: throw NotFoundException("No existe esa tarea."))
+    /** Dentro de una transacción ya autorizada. */
+    internal suspend fun reachable(caller: Caller, actor: Actor, id: UUID): WorkItem = (items.find(caller.tenantId, id)?.item ?: throw NotFoundException("No existe esa tarea.")).also { requireVisible(caller, actor, it) }
 
     private suspend fun requireVisible(caller: Caller, actor: Actor, item: WorkItem) {
         val viewer = viewer(caller, actor)
