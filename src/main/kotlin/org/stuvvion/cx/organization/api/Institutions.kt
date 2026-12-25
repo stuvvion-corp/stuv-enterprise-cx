@@ -14,6 +14,8 @@ interface Institutions {
     suspend fun requireAssignable(tenantId: UUID, memberId: UUID, institutionId: UUID?)
     /** ¿Puede [memberId] atender a clientes de [institutionId]? */
     suspend fun sees(tenantId: UUID, memberId: UUID, institutionId: UUID?): Boolean
+    /** Personas no suspendidas que pueden atender a clientes de [institutionId]. Lo mismo que [sees], en una consulta. */
+    suspend fun seenBy(tenantId: UUID, institutionId: UUID?): Set<UUID>
 }
 
 data class InstitutionRef(val id: UUID, val name: String)

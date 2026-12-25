@@ -117,6 +117,9 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
     // ---- líneas y teléfonos ----
     override suspend fun lines(tenantId: UUID): List<Line> = query("SELECT * FROM telecom_line WHERE tenant_id = :tenant", tenantId).map { r -> r.toLine() }.flow().toList()
 
+    override suspend fun line(tenantId: UUID, memberId: UUID): Line? =
+        query("SELECT * FROM telecom_line WHERE tenant_id = :tenant AND member_id = :member", tenantId).bind("member", memberId).map { r -> r.toLine() }.awaitSingleOrNull()
+
     override suspend fun openLine(tenantId: UUID, line: Line): Line? {
         val before = query("SELECT * FROM telecom_line WHERE tenant_id = :tenant AND member_id = :member FOR UPDATE", tenantId).bind("member", line.memberId).map { r -> r.toLine() }.awaitSingleOrNull()
         if (before?.channel != line.channel) query(

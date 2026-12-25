@@ -73,7 +73,11 @@ interface CallDesk {
     suspend fun arrived(tenantId: UUID, call: IncomingCall): UUID?
     /** Contestaron una llamada que marcó el sistema. Le da a alguien si hay quién. */
     suspend fun answered(tenantId: UUID, interactionId: UUID)
-    /** Una vuelta del marcador automático: atiende a quien ya contestó y marca lo que haga falta. */
+    /** Llamadas del marcador que contestaron y siguen sin nadie. */
+    suspend fun unattended(tenantId: UUID): List<UUID>
+    /** Vuelve a buscar a alguien para una de [unattended]; si ya esperó demasiado, cuelga. */
+    suspend fun retry(tenantId: UUID, interactionId: UUID)
+    /** Una vuelta del marcador automático: marca lo que haga falta. */
     suspend fun pace(tenantId: UUID)
     /** [spoke] = la persona llamada llegó a contestar. */
     suspend fun ended(tenantId: UUID, interactionId: UUID, outcome: CallOutcome, spoke: Boolean)

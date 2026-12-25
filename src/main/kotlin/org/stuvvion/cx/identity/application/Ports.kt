@@ -16,6 +16,7 @@ interface MemberRepository {
     suspend fun page(tenantId: UUID, filter: MemberFilter, afterEmail: String?, limit: Int): List<Member>
     suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int
     suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
+    suspend fun present(tenantId: UUID): Set<UUID>
     suspend fun insert(tenantId: UUID, member: Member)
     /** Guarda estado, nombre y sujeto. false si la versión ya no es la de [member]. */
     suspend fun update(tenantId: UUID, member: Member): Boolean

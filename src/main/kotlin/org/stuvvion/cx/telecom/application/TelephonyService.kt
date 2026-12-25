@@ -35,7 +35,10 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
         return if (up.isEmpty()) emptyMap() else calls.lines(tenantId).filter { it.node in up }.associate { it.memberId to LineView(it.node, it.since) }
     }
 
-    override suspend fun line(tenantId: UUID, memberId: UUID) = lines(tenantId)[memberId]
+    override suspend fun line(tenantId: UUID, memberId: UUID): LineView? {
+        val up = switch.nodes().filter { it.up }.map { it.name }.toSet()
+        return if (up.isEmpty()) null else calls.line(tenantId, memberId)?.takeIf { it.node in up }?.let { LineView(it.node, it.since) }
+    }
 
     // ---- salida ----
     override suspend fun hasRoute(tenantId: UUID, campaignId: UUID) = config.routes(tenantId).any { it.plan.active && (it.plan.campaignId == null || it.plan.campaignId == campaignId) }
@@ -95,7 +98,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
     // ---- durante la llamada ----
     override suspend fun connect(tenantId: UUID, interactionId: UUID, memberId: UUID, recorded: Boolean) {
         val call = calls.lockOpen(tenantId, interactionId) ?: throw ConflictException("Quien llamaba ya colgó.")
-        val line = calls.lines(tenantId).find { it.memberId == memberId && it.node == call.node } ?: throw ConflictException("Conecta tu teléfono para atender esta llamada.")
+        val line = calls.line(tenantId, memberId)?.takeIf { it.node == call.node } ?: throw ConflictException("Conecta tu teléfono para atender esta llamada.")
         val joined = call.copy(memberId = memberId, recorded = recorded, held = false)
         calls.update(tenantId, joined)
         join(tenantId, joined, line.channel)
@@ -150,13 +153,13 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
 
     override suspend fun monitor(tenantId: UUID, supervisorId: UUID, interactionId: UUID, mode: MonitorMode) {
         val call = talking(tenantId, interactionId)
-        val line = calls.lines(tenantId).find { it.memberId == supervisorId && it.node == call.node } ?: throw ConflictException("Conecta tu teléfono para escuchar.")
+        val line = calls.line(tenantId, supervisorId)?.takeIf { it.node == call.node } ?: throw ConflictException("Conecta tu teléfono para escuchar.")
         // Se escucha el tramo del cliente y no la línea de quien atiende: así termina con esta llamada y no sigue con la próxima.
         switch.order(call.node, Order.Spy(line.channel, call.channel, mode))
     }
 
     override suspend fun stopMonitoring(tenantId: UUID, supervisorId: UUID) {
-        calls.lines(tenantId).find { it.memberId == supervisorId }?.let { switch.order(it.node, Order.Rest(it.channel)) }
+        calls.line(tenantId, supervisorId)?.let { switch.order(it.node, Order.Rest(it.channel)) }
     }
 
     // ---- consultas ----
@@ -173,7 +176,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
     override suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): Path? =
         calls.recordings(tenantId, interactionId).find { it.id == recordingId && it.seconds != null && !it.deleted }?.let { store.find(it.file) }
 
-    suspend fun channelOf(tenantId: UUID, memberId: UUID): UUID? = calls.lines(tenantId).find { it.memberId == memberId }?.channel
+    suspend fun channelOf(tenantId: UUID, memberId: UUID): UUID? = calls.line(tenantId, memberId)?.channel
 
     private suspend fun fileOf(tenantId: UUID, interactionId: UUID, call: Call) = calls.recordings(tenantId, interactionId).last { it.callId == call.id }.file
 

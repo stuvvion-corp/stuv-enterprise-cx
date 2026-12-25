@@ -73,17 +73,15 @@ class CallDeskService(
         val seen = desk.find(tenantId, interactionId)?.interaction?.takeIf { it.status == InteractionStatus.DIALING } ?: return true
         val campaign = campaigns.find(tenantId, seen.campaignId)!!
         val now = clock.instant()
-        for (memberId in reachable(tenantId, campaign, now).filterValues { it == seen.node }.keys) {
-            val agent = desk.lockAgent(tenantId, memberId, now)
-            if (agent.state != AgentState.AVAILABLE) continue
-            val work = desk.lock(tenantId, interactionId)!!
-            if (work.status != InteractionStatus.DIALING) return true
-            desk.update(tenantId, work.copy(status = InteractionStatus.ACTIVE, agentId = memberId, startedAt = now))
-            desk.saveState(tenantId, agent.become(AgentState.ON_CALL, null, now), SYSTEM)
-            telephony.connect(tenantId, interactionId, memberId, campaign.plan.recorded)
-            return true
-        }
-        return false
+        val candidates = reachable(tenantId, campaign, now).filterValues { it == seen.node }.keys.toList()
+        // Quien está bloqueado se salta: si varias llamadas contestan a la vez, no hacen cola por la misma persona. Solo se espera si no queda nadie más.
+        val agent = desk.lockFirstFree(tenantId, candidates) ?: candidates.firstNotNullOfOrNull { id -> desk.lockAgent(tenantId, id, now).takeIf { it.state == AgentState.AVAILABLE } } ?: return false
+        val work = desk.lock(tenantId, interactionId)!!
+        if (work.status != InteractionStatus.DIALING) return true
+        desk.update(tenantId, work.copy(status = InteractionStatus.ACTIVE, agentId = agent.memberId, startedAt = now))
+        desk.saveState(tenantId, agent.become(AgentState.ON_CALL, null, now), SYSTEM)
+        telephony.connect(tenantId, interactionId, agent.memberId, campaign.plan.recorded)
+        return true
     }
 
     override suspend fun ended(tenantId: UUID, interactionId: UUID, outcome: CallOutcome, spoke: Boolean) {
@@ -121,10 +119,16 @@ class CallDeskService(
     }
 
     // ---- marcador ----
+    override suspend fun unattended(tenantId: UUID): List<UUID> = telephony.unattended(tenantId).map { it.interactionId }
+
+    override suspend fun retry(tenantId: UUID, interactionId: UUID) {
+        val call = telephony.unattended(tenantId).find { it.interactionId == interactionId } ?: return
+        if (!attend(tenantId, interactionId) && call.answeredAt < clock.instant() - PATIENCE) telephony.hangup(tenantId, interactionId)
+    }
+
     override suspend fun pace(tenantId: UUID) {
         if (!desk.lockDialer(tenantId)) return
         val now = clock.instant()
-        for (call in telephony.unattended(tenantId)) if (!attend(tenantId, call.interactionId) && call.answeredAt < now - PATIENCE) telephony.hangup(tenantId, call.interactionId)
         val local = local(now)
         val taken = mutableSetOf<UUID>()
         for (campaign in campaigns.dialers(tenantId)) {
@@ -160,7 +164,9 @@ class CallDeskService(
     /** Disponibles de la cola con su teléfono conectado y acceso a la institución, y el nodo de cada persona. */
     private suspend fun reachable(tenantId: UUID, campaign: Campaign, now: Instant): Map<UUID, String> {
         val lines = telephony.lines(tenantId)
-        return desk.available(tenantId, campaign.plan.queueId, now - PRESENT).filter { it in lines && institutions.sees(tenantId, it, campaign.institutionId) }.associateWith { lines.getValue(it).node }
+        if (lines.isEmpty()) return emptyMap()
+        val allowed = institutions.seenBy(tenantId, campaign.institutionId)
+        return desk.available(tenantId, campaign.plan.queueId, now - PRESENT).filter { it in lines && it in allowed }.associateWith { lines.getValue(it).node }
     }
 
     private suspend fun local(at: Instant): LocalDateTime = LocalDateTime.ofInstant(at, ZoneId.of(region.timezone()))

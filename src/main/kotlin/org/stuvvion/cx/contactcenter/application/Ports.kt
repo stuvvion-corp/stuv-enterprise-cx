@@ -73,6 +73,8 @@ data class InteractionView(
 interface DeskRepository {
     /** Bloquea a la persona; la crea fuera de línea si es su primera vez. */
     suspend fun lockAgent(tenantId: UUID, memberId: UUID, now: Instant): Agent
+    /** La primera de [candidates] que sigue disponible y nadie tiene bloqueada, ya bloqueada. No espera a nadie. */
+    suspend fun lockFirstFree(tenantId: UUID, candidates: List<UUID>): Agent?
     suspend fun saveSkills(tenantId: UUID, memberId: UUID, skills: Set<String>)
     suspend fun skills(tenantId: UUID): Map<UUID, Set<String>>
     /** Guarda el estado y, si cambió, lo añade al historial. */

@@ -41,6 +41,8 @@ class AccessService(
 
     override suspend fun peopleWith(tenantId: UUID, permission: Permission) = members.peopleWith(tenantId, permission)
 
+    override suspend fun present(tenantId: UUID) = members.present(tenantId)
+
     override suspend fun canLead(tenantId: UUID, memberId: UUID) = permissionsOf(tenantId, memberId) != null
 
     override suspend fun <T> allow(caller: Caller, permission: Permission, action: suspend (Actor) -> T): T = allowAny(caller, setOf(permission), action)
