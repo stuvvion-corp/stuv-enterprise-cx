@@ -107,9 +107,10 @@ class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecod
             coroutineScope {
                 work = launch {
                     val guard = launch { while (true) { delay(5_000); check(clock.instant()) } }
-                    session.receive().asFlow().collect { message ->
+                    // El texto se copia aquí: después de este paso Netty libera el mensaje.
+                    session.receive().map { if (it.type == WebSocketMessage.Type.TEXT) it.payloadAsText else "" }.asFlow().collect { text ->
                         heard = clock.instant()
-                        if (message.type == WebSocketMessage.Type.TEXT) receive(this, message.payloadAsText)
+                        if (text.isNotEmpty()) receive(this, text)
                     }
                     guard.cancel()
                     following.values.forEach { it.first.cancel() }

@@ -11,7 +11,7 @@
 8. **Frontera por institución.** Cada cliente, lead, campaña, oportunidad y venta es propio del espacio o de una institución. Los de una institución solo los ven las personas autorizadas en ella (o con `institutions.all`), y los duplicados nunca se buscan entre instituciones: una misma persona atendida para dos bancos tiene dos fichas. La auditoría sí es de todo el espacio.
 9. **Identidad del cliente.** Las coincidencias por documento, correo o teléfono van a revisión humana; nada se une solo. Unir enlaza una ficha a la otra sin mover ni borrar datos, y guarda lo necesario para separarlas.
 10. **Telefonía aparte.** Señalización y medios en un nodo especializado; Kotlin orquesta y ningún audio pasa por sus event loops. Detalle en las decisiones 14 a 18.
-11. **Reparto del Contact Center.** El trabajo se entrega cuando el escritorio pregunta (`desk/sync`, cada pocos segundos); no hay procesos en memoria, así que cualquier réplica puede atender y un reinicio no pierde llamadas. PostgreSQL impide dos llamadas abiertas por persona y repartir dos veces el mismo contacto. Sin señal durante 90 s la persona queda desconectada y una llamada de entrada sin contestar vuelve a la cola a los 45 s. Pasar a WebSocket cuando la latencia o el número de agentes lo justifiquen.
+11. **Reparto del Contact Center.** El trabajo se entrega cuando el escritorio se mira (`desk/sync`, o la conexión en directo, punto 41); el reparto no vive en memoria, así que cualquier réplica puede atender y un reinicio no pierde llamadas. PostgreSQL impide dos llamadas abiertas por persona y repartir dos veces el mismo contacto. Sin señal durante 90 s la persona queda desconectada y una llamada de entrada sin contestar vuelve a la cola a los 45 s.
 12. **Permiso para llamar.** Las campañas de venta y publicidad solo llaman a quien autorizó llamadas para esa finalidad; las de atención, a quien no las rechazó. Se comprueba al cargar la base y otra vez al entregar cada contacto. «No volver a llamar» revoca el consentimiento.
 13. **Configuración del Contact Center.** Colas, tipificaciones, formularios, pausas y campañas se versionan y no se borran, solo se desactivan. Restaurar guarda el contenido antiguo como versión nueva. Una llamada cerrada no se modifica y conserva la versión del formulario con que se respondió.
 
@@ -42,11 +42,12 @@
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
 39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
+41. **Tiempo real.** `/api/v1/realtime` (WebSocket) envía el escritorio, la bandeja, una conversación abierta y la supervisión cuando cambian. El token va en el primer mensaje, no en la dirección, y los permisos se comprueban en cada lectura. Los cambios avisan al confirmarse la transacción y solo dicen qué mirar, nunca datos. Entre réplicas viajan con `NOTIFY`, por una conexión aparte: dentro de cada transacción pondría en fila los COMMIT de toda la base. Un aviso perdido solo retrasa: cada conexión vuelve a mirar sola (5 s quien espera trabajo, de 10 a 30 s lo demás). Las rutas HTTP siguen iguales y son el respaldo si el WebSocket no conecta.
 
 ## Vista
 ```
 KMP (web · Android · iOS · escritorio)
-   │ HTTPS, Bearer de Management
+   │ HTTPS y WebSocket, Bearer de Management
 Nginx ─► CX API (WebFlux) ─► PostgreSQL (RLS)   ◄─ Instituciones: portal, /intake, SFTP y correo
    │          │        └─ órdenes y eventos ─► Nodo de voz ◄─ SIP y audio ─► Carriers
    │          │ JWKS y /tenant/me                  ▲
