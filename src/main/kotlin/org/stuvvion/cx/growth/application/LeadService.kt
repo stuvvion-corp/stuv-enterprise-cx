@@ -37,7 +37,7 @@ data class Conversion(val customerId: UUID?, val confirmedNew: Boolean, val oppo
 
 class LeadService(
     private val leads: LeadRepository, private val campaigns: CampaignRepository, private val opportunities: OpportunityOpener, private val customers: Customers,
-    private val scoring: ScoringPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: GrowthJournal, private val clock: Clock,
+    private val scoring: ScoringPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: GrowthJournal, private val activities: ActivityRepository, private val clock: Clock,
 ) {
     suspend fun page(caller: Caller, filter: LeadFilter, after: UUID?, limit: Int): List<LeadView> = gate.allow(caller, Permission.GROWTH_READ) { actor ->
         leads.page(caller.tenantId, institutions.scope(caller, actor), filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
@@ -81,6 +81,7 @@ class LeadService(
             else -> "Se reabrió"
         }
         val view = save(caller, actor, before, before.copy(status = status, discardReason = discard, duplicateOf = null, version = version), "lead.status_changed", text)
+        if (discard != null) closeActivities(caller, actor, id)
         if (status == LeadStatus.QUALIFIED) announce(caller, actor, "LeadQualified", view, text)
         view
     }
@@ -98,6 +99,7 @@ class LeadService(
         leads.moveDuplicates(caller.tenantId, before.id, original.id)
         val after = before.copy(status = LeadStatus.DISCARDED, discardReason = "Repetido de «${original.name}»", duplicateOf = original.id, version = version)
         val view = save(caller, actor, before, after, "lead.marked_duplicate", "Se descartó: repetido de «${original.name}»")
+        closeActivities(caller, actor, id)
         journal.note(caller.tenantId, original.id, actor.email, "Volvió a entrar por " + (view.campaignName?.let { "la campaña «$it»" } ?: label(before.source)))
         view
     }
@@ -129,6 +131,11 @@ class LeadService(
         announce(caller, actor, "LeadConverted", view, "por ${label(before.source)}" + (view.campaignName?.let { " «$it»" } ?: ""))
         conversion.opportunityName?.let { opportunities.open(caller, actor, customer, it, conversion.amount ?: BigDecimal.ZERO, null, null, before.ownerId, view.lead) }
         view
+    }
+
+    /** Lo pendiente con un lead descartado ya no se hará: si no, seguiría en la agenda y como atrasado. */
+    private suspend fun closeActivities(caller: Caller, actor: Actor, leadId: UUID) {
+        activities.closeOfLead(caller.tenantId, leadId, "No se hizo: el lead se descartó", clock.instant()).forEach { journal.note(caller.tenantId, it, actor.email, "Se cerró: el lead se descartó") }
     }
 
     private suspend fun save(caller: Caller, actor: Actor, before: Lead, after: Lead, action: String, text: String): LeadView {

@@ -66,9 +66,12 @@ data class Match(val id: UUID, val customerA: UUID, val customerB: UUID, val rea
 data class SegmentCriteria(
     val kind: CustomerKind? = null, val institutionId: UUID? = null, val consentChannel: ContactChannel? = null, val consentPurpose: Purpose? = null, val createdFrom: LocalDate? = null,
     val batchId: UUID? = null,
+    /** Sin nada nuevo en su historial en estos días. */
+    val inactiveDays: Int? = null,
 ) {
     fun checked() = also {
         if ((consentChannel == null) != (consentPurpose == null)) throw InvalidInputException("Para filtrar por consentimiento elige canal y finalidad.")
+        if (inactiveDays != null && inactiveDays !in 1..3650) throw InvalidInputException("Los días sin actividad van de 1 a 3650.")
     }
 }
 

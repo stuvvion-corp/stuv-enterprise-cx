@@ -5,11 +5,11 @@ import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.requiredText
 
-/** Lo que pone en marcha una regla. [event] es el evento de negocio que lo anuncia. */
-enum class RuleTrigger(val event: String) {
-    LEAD_CREATED("LeadCreated"), LEAD_QUALIFIED("LeadQualified"), OPPORTUNITY_LOST("OpportunityLost"), SALE_REGISTERED("SaleRegistered");
+/** Lo que pone en marcha una regla. [event] es el evento de negocio que lo anuncia; LEAD_IDLE no tiene: lo descubre un repaso periódico. */
+enum class RuleTrigger(val event: String?) {
+    LEAD_CREATED("LeadCreated"), LEAD_QUALIFIED("LeadQualified"), LEAD_IDLE(null), OPPORTUNITY_LOST("OpportunityLost"), SALE_REGISTERED("SaleRegistered");
 
-    val aboutLead get() = this == LEAD_CREATED || this == LEAD_QUALIFIED
+    val aboutLead get() = this == LEAD_CREATED || this == LEAD_QUALIFIED || this == LEAD_IDLE
 }
 
 /** Actividad que la regla programa para dentro de [days] días. */
@@ -24,6 +24,8 @@ data class RuleMessage(val channelId: UUID, val templateId: UUID, val purpose: P
  */
 data class RulePlan(
     val name: String, val trigger: RuleTrigger, val campaignId: UUID?, val minScore: Int?, val assignees: List<UUID>, val assignOwner: Boolean, val task: RuleTask?, val active: Boolean, val message: RuleMessage? = null,
+    /** Días sin que nadie haga nada con el lead. */
+    val idleDays: Int? = null,
 ) {
     fun checked(): RulePlan {
         if (!assignOwner && task == null && message == null) throw InvalidInputException("Elige qué hace la regla: asignar responsable, programar una actividad o enviar un mensaje.")
@@ -31,6 +33,7 @@ data class RulePlan(
         if (assignOwner && !trigger.aboutLead) throw InvalidInputException("Solo se asigna responsable a los leads.")
         if (minScore != null && (!trigger.aboutLead || minScore !in 0..100)) throw InvalidInputException("El puntaje mínimo va de 0 a 100 y solo vale para leads.")
         if ((assignees.isEmpty() && (assignOwner || task != null)) || assignees.size > 50) throw InvalidInputException("Elige entre 1 y 50 personas.")
+        if ((trigger == RuleTrigger.LEAD_IDLE) != (idleDays != null) || (idleDays != null && idleDays !in 1..365)) throw InvalidInputException("Los días sin actividad van de 1 a 365 y solo valen para leads sin atender.")
         if (task != null && task.days !in 0..730) throw InvalidInputException("La actividad se programa para dentro de 0 a 730 días.")
         return copy(name = requiredText(name, "Nombre"), assignees = assignees.distinct(), task = task?.copy(subject = requiredText(task.subject, "Asunto", 200)))
     }

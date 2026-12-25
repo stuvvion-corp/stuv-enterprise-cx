@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
+import kotlin.math.max
 import kotlinx.coroutines.flow.toSet
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
@@ -68,12 +69,19 @@ import org.stuvvion.cx.growth.application.AutomationRunner
 import org.stuvvion.cx.growth.application.AutomationService
 import org.stuvvion.cx.growth.application.CampaignRepository
 import org.stuvvion.cx.growth.application.CampaignService
+import org.stuvvion.cx.growth.application.DnsRecords
+import org.stuvvion.cx.growth.application.DomainRepository
+import org.stuvvion.cx.growth.application.DomainService
 import org.stuvvion.cx.growth.application.GrowthJournal
 import org.stuvvion.cx.growth.application.HistoryRepository
+import org.stuvvion.cx.growth.application.IdleLeads
+import org.stuvvion.cx.growth.application.JourneyRepository
+import org.stuvvion.cx.growth.application.JourneyService
 import org.stuvvion.cx.growth.application.LandingRepository
 import org.stuvvion.cx.growth.application.LandingService
 import org.stuvvion.cx.growth.application.LeadRepository
 import org.stuvvion.cx.growth.application.LeadService
+import org.stuvvion.cx.growth.application.PreviewLinks
 import org.stuvvion.cx.growth.application.PublicLandingService
 import org.stuvvion.cx.growth.application.SalesRepository
 import org.stuvvion.cx.growth.application.SalesService
@@ -257,17 +265,24 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         SalesService(sales, customers, institutions, access, journal, clock)
     @Bean fun leadService(
         leads: LeadRepository, campaigns: CampaignRepository, sales: SalesService, customers: Customers, settings: R2dbcSettingRepository,
-        institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock,
-    ) = LeadService(leads, campaigns, sales, customers, settings, institutions, access, journal, clock)
+        institutions: OrganizationService, access: AccessService, journal: GrowthJournal, activities: ActivityRepository, clock: Clock,
+    ) = LeadService(leads, campaigns, sales, customers, settings, institutions, access, journal, activities, clock)
     @Bean fun activityService(
         activities: ActivityRepository, leads: LeadRepository, sales: SalesRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock,
     ) = ActivityService(activities, leads, sales, customers, institutions, access, journal, clock)
     @Bean fun summaryService(repository: SummaryRepository, settings: R2dbcSettingRepository, institutions: OrganizationService, access: AccessService, clock: Clock) =
         SummaryService(repository, settings, institutions, access, clock)
-    @Bean fun landingService(pages: LandingRepository, campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
-        LandingService(pages, campaigns, institutions, access, journal, clock)
-    @Bean fun publicLandingService(pages: LandingRepository, leads: LeadRepository, settings: R2dbcSettingRepository, journal: GrowthJournal, tx: TenantTransaction, clock: Clock) =
-        PublicLandingService(pages, leads, settings, settings, journal, tx, clock)
+    @Bean fun journeyService(journeys: JourneyRepository, leads: LeadRepository, customers: Customers, institutions: OrganizationService, access: AccessService, clock: Clock) = JourneyService(journeys, leads, customers, institutions, access, clock)
+    @Bean fun previewLinks(box: SecretBox, clock: Clock) = PreviewLinks(box, clock)
+    @Bean fun landingService(
+        pages: LandingRepository, campaigns: CampaignRepository, domains: DomainRepository, previews: PreviewLinks, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock,
+    ) = LandingService(pages, campaigns, domains, previews, institutions, access, journal, clock)
+    @Bean fun domainService(domains: DomainRepository, pages: LandingRepository, records: DnsRecords, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, tx: TenantTransaction, clock: Clock) =
+        DomainService(domains, pages, records, institutions, access, journal, tx, clock)
+    @Bean fun idleLeads(rules: AutomationRepository, runner: AutomationRunner, tx: TenantTransaction, clock: Clock) = IdleLeads(rules, runner, tx, clock)
+    @Bean fun publicLandingService(
+        pages: LandingRepository, leads: LeadRepository, domains: DomainRepository, previews: PreviewLinks, settings: R2dbcSettingRepository, journal: GrowthJournal, tx: TenantTransaction, clock: Clock,
+    ) = PublicLandingService(pages, leads, domains, previews, settings, settings, journal, tx, clock)
     @Bean fun automationService(rules: AutomationRepository, campaigns: CampaignRepository, institutions: OrganizationService, outreach: OutreachService, access: AccessService, journal: GrowthJournal, clock: Clock) =
         AutomationService(rules, campaigns, institutions, outreach, access, journal, clock)
     @Bean fun automationRunner(

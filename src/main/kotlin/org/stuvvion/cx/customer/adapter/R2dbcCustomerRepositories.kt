@@ -109,7 +109,7 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
     private fun Readable.toReach() = Reach(CustomerRef(uuid("id"), text("name"), uuidOrNull("institution_id")), texts("phones"), get("consent", Boolean::class.javaObjectType))
 
     private fun DatabaseClient.GenericExecuteSpec.bindCriteria(scope: InstitutionScope, c: SegmentCriteria) = bindScope(scope)
-        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom).bindOrNull("batch", c.batchId)
+        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom).bindOrNull("batch", c.batchId).bindOrNull("inactive", c.inactiveDays)
 
     private fun contactTerm(search: String): String {
         val digits = search.filterNot { it in " -()" }
@@ -233,7 +233,9 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
            AND (:channel::text IS NULL OR coalesce((SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id
                WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND e.channel = :channel AND e.purpose = :purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1), false))
            AND (:batch::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM import_row r JOIN customer f ON f.tenant_id = r.tenant_id AND f.id = r.customer_id
-               WHERE r.tenant_id = :tenant AND r.batch_id = :batch AND r.status IN ('APPLIED','EXISTING')))"""
+               WHERE r.tenant_id = :tenant AND r.batch_id = :batch AND r.status IN ('APPLIED','EXISTING')))
+           AND (:inactive::int IS NULL OR (c.created_at < now() - make_interval(days => :inactive) AND NOT EXISTS (SELECT 1 FROM customer_timeline h JOIN customer f ON f.tenant_id = h.tenant_id AND f.id = h.customer_id
+               WHERE h.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND h.occurred_at >= now() - make_interval(days => :inactive))))"""
     }
 }
 

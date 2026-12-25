@@ -78,3 +78,8 @@ GRANT EXECUTE ON FUNCTION intelligence_tenants() TO stuvcx_app;
 GRANT UPDATE ON transcript, speech_topic, dialogue, quality_scorecard, quality_proposal TO stuvcx_app;
 GRANT UPDATE (status, model, input_tokens, output_tokens, millis, output, outcome) ON ai_use TO stuvcx_app;
 GRANT UPDATE (quote), DELETE ON dialogue_topic TO stuvcx_app;
+-- Páginas: imágenes, dominios y reglas de inactividad.
+GRANT UPDATE (position, alt), DELETE ON landing_image TO stuvcx_app;
+GRANT UPDATE, DELETE ON landing_domain TO stuvcx_app;
+GRANT UPDATE ON automation_mark TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION landing_domain_tenant(text), tenants_with_idle_rules() TO stuvcx_app;

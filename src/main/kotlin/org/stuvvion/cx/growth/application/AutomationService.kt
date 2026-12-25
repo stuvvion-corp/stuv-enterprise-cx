@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.Purpose
@@ -24,6 +25,7 @@ import org.stuvvion.cx.outreach.api.Outreach
 import org.stuvvion.cx.outreach.api.OutreachMessage
 import org.stuvvion.cx.outreach.api.OutreachResult
 import org.stuvvion.cx.outreach.api.Recipient
+import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.shared.domain.InvalidInputException
@@ -41,6 +43,11 @@ interface AutomationRepository {
     suspend fun active(tenantId: UUID, trigger: RuleTrigger, institutionId: UUID?): List<AutomationRule>
     /** Anota una aplicación y devuelve el turno que le toca, desde 0. */
     suspend fun nextTurn(tenantId: UUID, id: UUID): Long
+    /** Se consulta sin tenant. */
+    suspend fun tenantsWithIdleRules(): List<UUID>
+    suspend fun idleRules(tenantId: UUID): List<AutomationRule>
+    /** Leads abiertos que llevan quietos lo que dice [rule] y sobre los que aún no actuó por esa pausa. Quedan anotados. */
+    suspend fun claimIdle(tenantId: UUID, rule: AutomationRule, at: Instant, limit: Int): List<UUID>
 }
 
 /** Reglas de automatización, vistas desde el panel. */
@@ -79,7 +86,7 @@ class AutomationService(
 
     private fun snapshot(r: AutomationRule) = mapOf(
         "name" to r.plan.name, "institutionId" to r.institutionId, "trigger" to r.plan.trigger.name, "campaignId" to r.plan.campaignId, "minScore" to r.plan.minScore, "assignees" to r.plan.assignees,
-        "assignOwner" to r.plan.assignOwner, "task" to r.plan.task?.let { "${it.type.name}: ${it.subject} (+${it.days} días)" }, "message" to r.plan.message?.let { mapOf("channelId" to it.channelId, "templateId" to it.templateId, "purpose" to it.purpose.name) }, "active" to r.plan.active,
+        "assignOwner" to r.plan.assignOwner, "task" to r.plan.task?.let { "${it.type.name}: ${it.subject} (+${it.days} días)" }, "message" to r.plan.message?.let { mapOf("channelId" to it.channelId, "templateId" to it.templateId, "purpose" to it.purpose.name) }, "active" to r.plan.active, "idleDays" to r.plan.idleDays,
     )
 
     companion object {
@@ -94,7 +101,7 @@ class AutomationRunner(
     private val region: RegionalPolicy, private val journal: GrowthJournal, private val clock: Clock,
 ) : EventConsumer {
     override val name = "growth.automation"
-    override val types = RuleTrigger.entries.map { it.event }.toSet()
+    override val types = RuleTrigger.entries.mapNotNull { it.event }.toSet()
 
     /** Sobre qué actúa la regla, tal como está ahora: el evento pudo tardar en llegar. */
     private data class Target(
@@ -104,16 +111,22 @@ class AutomationRunner(
     override suspend fun handle(event: DomainEvent) {
         val trigger = RuleTrigger.entries.first { it.event == event.type }
         var target = target(event.tenantId, trigger, event.entityId) ?: return
-        for (rule in rules.active(event.tenantId, trigger, target.institutionId)) {
-            if (rule.plan.matches(target.campaignId, target.lead?.score)) {
-                rule.plan.message?.let { write(event, rule, it, target) }
-                target = if (rule.plan.assignOwner || rule.plan.task != null) apply(event.tenantId, rule, target) else target.also { rules.nextTurn(event.tenantId, rule.id) }
-            }
-        }
+        for (rule in rules.active(event.tenantId, trigger, target.institutionId)) if (rule.plan.matches(target.campaignId, target.lead?.score)) target = run(event.tenantId, rule, target, event.id.toString())
+    }
+
+    /** Un lead que nadie ha tocado en los días de [rule]. */
+    suspend fun idle(tenantId: UUID, rule: AutomationRule, leadId: UUID, at: Instant) {
+        target(tenantId, RuleTrigger.LEAD_IDLE, leadId)?.let { run(tenantId, rule, it, "$leadId:${at.toEpochMilli()}") }
+    }
+
+    /** [occasion] distingue esta vez de otras: el mismo mensaje no sale dos veces por ella. */
+    private suspend fun run(tenantId: UUID, rule: AutomationRule, target: Target, occasion: String): Target {
+        rule.plan.message?.let { write(tenantId, occasion, rule, it, target) }
+        return if (rule.plan.assignOwner || rule.plan.task != null) apply(tenantId, rule, target) else target.also { rules.nextTurn(tenantId, rule.id) }
     }
 
     private suspend fun target(tenantId: UUID, trigger: RuleTrigger, id: UUID): Target? = when (trigger) {
-        RuleTrigger.LEAD_CREATED, RuleTrigger.LEAD_QUALIFIED ->
+        RuleTrigger.LEAD_CREATED, RuleTrigger.LEAD_QUALIFIED, RuleTrigger.LEAD_IDLE ->
             leads.find(tenantId, id)?.lead?.takeIf { !it.status.closed }?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, lead = it, facts = mapOf("interes" to it.interest)) }
         RuleTrigger.OPPORTUNITY_LOST -> sales.opportunity(tenantId, id)?.opportunity?.let { Target(id, it.institutionId, it.campaignId, it.ownerId, customerId = it.customerId, opportunityId = id, facts = mapOf("producto" to it.name, "valor" to it.amount.toPlainString())) }
         RuleTrigger.SALE_REGISTERED -> sales.sale(tenantId, id)?.sale?.takeIf { it.status == SaleStatus.REGISTERED }?.let { sale ->
@@ -123,21 +136,21 @@ class AutomationRunner(
     }
 
     /** Al lead se le contesta por lo que pidió; para ofrecerle algo hace falta que lo haya aceptado. Con un cliente manda su consentimiento. */
-    private suspend fun write(event: DomainEvent, rule: AutomationRule, message: RuleMessage, target: Target) {
+    private suspend fun write(tenantId: UUID, occasion: String, rule: AutomationRule, message: RuleMessage, target: Target) {
         val lead = target.lead
-        val channel = outreach.channelOf(event.tenantId, message.channelId)
+        val channel = outreach.channelOf(tenantId, message.channelId)
         val address = if (channel == ContactChannel.EMAIL) lead?.email else lead?.phone
         val sent = when {
             lead != null && message.purpose != Purpose.SERVICE && channel != null && channel !in lead.consentChannels -> OutreachResult.Skipped("No autorizó mensajes por este canal")
             else -> outreach.send(
-                event.tenantId,
+                tenantId,
                 OutreachMessage(
                     target.institutionId, message.channelId, message.templateId, message.purpose, Recipient(target.customerId, address, lead?.name), AutomationService.FIELDS.associateWith { target.facts[it] ?: "—" },
-                    "Automatización: ${rule.plan.name}", "rule:${rule.id}:${event.id}",
+                    "Automatización: ${rule.plan.name}", "rule:${rule.id}:$occasion",
                 ),
             )
         }
-        journal.note(event.tenantId, target.id, "automatización «${rule.plan.name}»", when (sent) { is OutreachResult.Queued -> "Se le envió un mensaje"; is OutreachResult.Skipped -> "No se le escribió: ${sent.reason}" })
+        journal.note(tenantId, target.id, "automatización «${rule.plan.name}»", when (sent) { is OutreachResult.Queued -> "Se le envió un mensaje"; is OutreachResult.Skipped -> "No se le escribió: ${sent.reason}" })
     }
 
     private suspend fun apply(tenantId: UUID, rule: AutomationRule, target: Target): Target {
@@ -172,4 +185,21 @@ class AutomationRunner(
         val people = rule.plan.assignees
         return people.indices.map { people[((turn + it) % people.size).toInt()] }.firstOrNull { institutions.sees(tenantId, it, institutionId) }
     }
+}
+
+/** Repasa los leads que nadie atiende y les aplica sus reglas. */
+class IdleLeads(private val rules: AutomationRepository, private val runner: AutomationRunner, private val tx: TenantTransaction, private val clock: Clock) {
+    suspend fun sweep() {
+        for (tenant in rules.tenantsWithIdleRules()) {
+            for (rule in tx.inTenant(tenant) { rules.idleRules(tenant) }) {
+                // Lote a lote: si uno falla, lo ya hecho queda hecho y lo demás se intenta en el siguiente repaso.
+                do {
+                    val at = clock.instant()
+                    val claimed = tx.inTenant(tenant) { rules.claimIdle(tenant, rule, at, BATCH).onEach { runner.idle(tenant, rule, it, at) } }
+                } while (claimed.size == BATCH)
+            }
+        }
+    }
+
+    private companion object { const val BATCH = 50 }
 }
