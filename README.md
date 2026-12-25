@@ -13,16 +13,19 @@ Ingresos (Fase 10), back office y conciliación (Fase 8), tareas y workflow (Fas
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
 | `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
+| `documents` | Archivos con versiones y vencimiento ligados a clientes, casos, entregas, tareas, contratos y oportunidades. |
+| `knowledge` | Base de conocimiento con borrador, revisión, versiones y permisos. |
+| `outreach` | Campañas de mensajes, avisos automáticos por evento, bajas, clics y límites de envío. |
 | `growth` | Campañas, páginas web de captación, leads, automatización, embudo, oportunidades, ventas, actividades y resumen comercial. |
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |
-| `operations` | Tareas, colas de trabajo, reparto, plazos en horario de atención, evidencias, escalado y resumen por cola y persona. |
+| `operations` | Tareas, colas de trabajo, reparto, turnos, ausencias, cobertura, plazos en horario de atención, evidencias, evaluación y resumen por cola y persona. |
 | `workflow` | Flujos por pasos que inician los eventos de negocio o una persona: decisiones, tareas, aprobaciones, esperas y versiones. |
 | `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
 | `banking` | Portal bancario: lo que cada institución ve de sí misma y las personas que autoriza. |
 | `backoffice` | Operaciones de los bancos con sus estados, equivalencias, excepciones, entregas, casos y conciliación con las ventas. |
-| `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes de facturación, facturas y pagos registrados, ajustes y objeciones. |
+| `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes, factura electrónica, asientos, liquidación del banco, pagos, ajustes y objeciones. |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
@@ -31,11 +34,15 @@ El aislamiento entre tenants lo impone PostgreSQL (Row-Level Security) además d
 La voz va por un nodo aparte (FreeSWITCH) que se explica en [`telephony/`](telephony/README.md). Sin él, CX funciona igual y las llamadas se hacen con teléfonos externos.
 
 ## Canales
-Cada canal usa un adaptador con proveedor y versión. Hoy hay tres, y **ningún proveedor real de WhatsApp, SMS, correo o redes está integrado**:
+Cada canal usa un adaptador con proveedor y versión. Los de Meta, Twilio y correo siguen la documentación de cada proveedor y se probaron contra servidores simulados: **ninguno ha hablado todavía con una cuenta real**.
 
 | Adaptador | Canales | Qué necesita |
 |---|---|---|
 | `stuvvion-webchat` 1 | Chat web | Nada. Se pega `<script src="https://SERVIDOR/public/webchat/CANAL/widget.js" defer></script>` en la página. |
+| `whatsapp-cloud` | WhatsApp | Identificadores del número y de la cuenta, token y secreto de la aplicación de Meta. |
+| `messenger`, `instagram` | Redes | Página o cuenta profesional, token y secreto de la aplicación de Meta. |
+| `twilio` | SMS | Cuenta, token y número o servicio de envío. |
+| `mailbox` | Correo | Servidores SMTP e IMAP con usuario y clave. Microsoft 365 exige OAuth y todavía no se admite. |
 | `video-link` 1 | Video | La dirección de un servicio donde abrir un enlace nuevo cree la sala, como Jitsi Meet. |
 | `simulated` 1 | WhatsApp, SMS, correo y redes | `CX_CHANNEL_SIMULATOR=true`. No envía nada: solo para desarrollo, pruebas y formación. |
 
@@ -56,7 +63,7 @@ Un estado que CX no conoce espera a que alguien con `backoffice.statuses` diga a
 
 ## Ingresos
 Una operación aprobada no es un ingreso: cada contrato dice qué hito o estado se cobra, cuánto y qué lo anula. CX no trae condiciones de ningún banco.
-Lo que cambia (un archivo, una venta anulada, un contrato publicado) deja la operación por evaluar, y un proceso la evalúa cada `REVENUE_INTERVAL` (5 s). Los importes no llevan impuestos y la factura se emite en el sistema contable: aquí se registra cuál fue y cómo se pagó. `GET /api/v1/revenue/lines/report` da el detalle en CSV.
+Lo que cambia (un archivo, una venta anulada, un contrato publicado) deja la operación por evaluar, y un proceso la evalúa cada `REVENUE_INTERVAL` (5 s). Los importes no llevan impuestos. Con una clave de STUVVION Facturación (`CX_INVOICING_URL`, Ingresos → Facturación) el lote aprobado se emite como factura electrónica del SRI; sin ella se registra a mano la que se emitió fuera. `GET /api/v1/revenue/lines/report` da el detalle en CSV.
 
 ## Desarrollo
 Requiere Java 25 (o `-PjavaVersion=21`), Docker y Management en local.
