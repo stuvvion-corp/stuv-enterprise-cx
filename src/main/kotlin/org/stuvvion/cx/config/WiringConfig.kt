@@ -101,6 +101,8 @@ import org.stuvvion.cx.ingestion.application.MalwareScanner
 import org.stuvvion.cx.ingestion.application.Spool
 import org.stuvvion.cx.ingestion.application.TemplateRepository
 import org.stuvvion.cx.ingestion.application.TemplateService
+import org.stuvvion.cx.integrations.application.IntegrationService
+import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
@@ -268,19 +270,20 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun workQueueService(queues: WorkQueueRepository, access: AccessService, audit: AuditRecorder, clock: Clock) = QueueService(queues, access, access, audit, clock)
     @Bean fun taskService(
         items: WorkItemRepository, queues: WorkQueueRepository, workforce: WorkforceRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
-        audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = TaskService(items, queues, workforce, customers, institutions, access, settings, access, audit, events, tx, clock)
+        notices: Notices, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = TaskService(items, queues, workforce, customers, institutions, access, settings, access, notices, audit, events, tx, clock)
     @Bean fun workforceService(
-        workforce: WorkforceRepository, queues: WorkQueueRepository, tasks: TaskService, access: AccessService, settings: R2dbcSettingRepository, audit: AuditRecorder, clock: Clock,
-    ) = WorkforceService(workforce, queues, tasks, access, settings, access, audit, clock)
+        workforce: WorkforceRepository, queues: WorkQueueRepository, tasks: TaskService, access: AccessService, settings: R2dbcSettingRepository, notices: Notices, audit: AuditRecorder, clock: Clock,
+    ) = WorkforceService(workforce, queues, tasks, access, settings, access, notices, audit, clock)
 
     // ---- workflow ----
     @Bean fun workflowStarter(workflows: WorkflowRepository, runs: RunRepository, clock: Clock) = WorkflowStarter(workflows, runs, clock)
-    @Bean fun workflowRunner(workflows: WorkflowRepository, runs: RunRepository, tasks: Tasks, events: EventPublisher, tx: TenantTransaction, clock: Clock) = WorkflowRunner(workflows, runs, tasks, events, tx, clock)
+    @Bean fun workflowRunner(workflows: WorkflowRepository, runs: RunRepository, starter: WorkflowStarter, tasks: Tasks, cases: CaseService, outreach: OutreachService, notices: Notices, integrations: IntegrationService, settings: R2dbcSettingRepository, events: EventPublisher, tx: TenantTransaction, clock: Clock) =
+        WorkflowRunner(workflows, runs, starter, tasks, cases, outreach, notices, integrations, settings, events, tx, clock)
     @Bean fun workflowService(
-        workflows: WorkflowRepository, starter: WorkflowStarter, tasks: Tasks, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
+        workflows: WorkflowRepository, starter: WorkflowStarter, tasks: Tasks, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, outreach: OutreachService, integrations: IntegrationService,
         audit: AuditRecorder, clock: Clock,
-    ) = WorkflowService(workflows, starter, tasks, customers, institutions, access, settings, access, audit, clock)
+    ) = WorkflowService(workflows, starter, tasks, customers, institutions, access, outreach, integrations, settings, settings, access, audit, clock)
     @Bean fun runService(workflows: WorkflowRepository, runs: RunRepository, tasks: Tasks, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
         RunService(workflows, runs, tasks, institutions, access, audit, clock)
 

@@ -16,6 +16,8 @@ import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.identity.api.PersonRef
+import org.stuvvion.cx.notifications.api.NoticeSubject
+import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.operations.domain.Absence
 import org.stuvvion.cx.operations.domain.AbsenceKind
 import org.stuvvion.cx.operations.domain.Answer
@@ -67,7 +69,7 @@ interface WorkforceRepository {
 /** Turnos, ausencias, cobertura y evaluación de lo que se hizo. */
 class WorkforceService(
     private val workforce: WorkforceRepository, private val queues: WorkQueueRepository, private val tasks: TaskService, private val directory: Directory, private val region: RegionalPolicy,
-    private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock,
+    private val gate: AccessGate, private val notices: Notices, private val audit: AuditTrail, private val clock: Clock,
 ) {
     // ---- turnos ----
     /** Sin supervisar, cada quien ve lo suyo. */
@@ -170,6 +172,7 @@ class WorkforceService(
             card.id, card.plan.name, card.plan.score(met), card.plan.criteria.zip(met) { c, m -> Answer(c.name, c.weight, c.critical, m) }, requiredText(comment, "Comentario", 1000), actor.email, clock.instant(),
         )
         if (!workforce.insertReview(caller.tenantId, taskId, member, review)) throw ConflictException("Esa tarea ya se evaluó.")
+        notices.tell(caller.tenantId, setOf(member), "Evaluaron tu trabajo en «${item.title}»: ${review.score}", NoticeSubject("task", taskId))
         record(caller, actor, "task.reviewed", "task", taskId, null, mapOf("memberId" to member, "scorecardId" to card.id, "score" to review.score))
         review
     }

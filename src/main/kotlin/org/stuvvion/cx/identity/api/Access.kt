@@ -59,6 +59,7 @@ enum class Permission(val code: String, val description: String) {
     WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
     WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
     WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
+    INTEGRATIONS_MANAGE("integrations.manage", "Conectar otros sistemas: avisos por webhook y claves de API"),
     APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos"),
     BROADCASTS_MANAGE("broadcasts.manage", "Escribir envíos masivos de correo, SMS y WhatsApp"),
     BROADCASTS_SEND("broadcasts.send", "Lanzar, pausar y cancelar envíos masivos"),

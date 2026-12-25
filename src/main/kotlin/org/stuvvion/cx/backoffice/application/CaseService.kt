@@ -2,8 +2,11 @@ package org.stuvvion.cx.backoffice.application
 
 import java.time.Clock
 import java.util.UUID
+import org.stuvvion.cx.backoffice.api.Cases
+import org.stuvvion.cx.backoffice.api.NewCase
 import org.stuvvion.cx.backoffice.domain.CaseKind
 import org.stuvvion.cx.backoffice.domain.ServiceCase
+import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
@@ -28,7 +31,7 @@ data class CaseDraft(val customerId: UUID, val operationId: UUID?, val kind: Cas
 class CaseService(
     private val cases: CaseRepository, private val operations: OperationRepository, private val customers: Customers, private val tasks: Tasks, private val institutions: Institutions,
     private val gate: AccessGate, private val journal: BackofficeJournal, private val clock: Clock,
-) {
+) : Cases {
     suspend fun page(caller: Caller, filter: CaseFilter, customerId: UUID?, after: UUID?, limit: Int): List<CaseView> = gate.allowAny(caller, READERS) { actor ->
         val full = filter.copy(search = optionalText(filter.search, "Búsqueda", 160), customers = customerId?.let { customers.family(caller.tenantId, it) })
         cases.page(caller.tenantId, institutions.scope(caller, actor), full, after, limit.coerceIn(1, 200))
@@ -43,18 +46,28 @@ class CaseService(
             val operation = operations.find(caller.tenantId, draft.operationId)?.operation
             if (operation?.customerId == null || operation.customerId !in customers.family(caller.tenantId, customer.id)) throw InvalidInputException("Esa operación no es de este cliente.")
         }
-        val base = ServiceCase(
-            UUID.randomUUID(), customer.institutionId, cases.nextNumber(caller.tenantId), customer.id, draft.operationId, draft.kind, requiredText(draft.title, "Asunto", 120), longText(draft.detail), draft.priority, null, clock.instant(), actor.email,
-        )
-        val task = draft.queueId?.let {
-            tasks.open(caller.tenantId, NewTask(base.institutionId, it, "Caso ${base.number}: ${base.title}", base.detail, base.priority, base.customerId, CASE, base.id, null, actor.email, caller.correlationId))
-        }
-        val case = base.copy(workItemId = task)
-        cases.insert(caller.tenantId, case)
-        cases.append(caller.tenantId, case.id, "Se abrió el caso", clock.instant(), actor.email)
+        val case = add(caller.tenantId, customer, draft, null, actor.email, caller.correlationId)
         journal.record(caller, actor, "service_case.opened", CASE, case.id, null, mapOf("number" to case.number, "kind" to case.kind.name, "customerId" to case.customerId, "operationId" to case.operationId))
-        publish(caller, actor, "CaseOpened", case, "Caso ${case.number}. ${case.title}")
         detail(caller, actor, case.id)
+    }
+
+    /** Lo abre un flujo. Queda en el historial del caso quién lo pidió. */
+    override suspend fun open(tenantId: UUID, case: NewCase): Long {
+        val customer = customers.find(tenantId, case.customerId) ?: throw InvalidInputException("No existe ese cliente.")
+        val operation = case.operationId?.takeIf { operations.find(tenantId, it)?.operation?.customerId?.let { owner -> owner in customers.family(tenantId, customer.id) } == true }
+        return add(tenantId, customer, CaseDraft(customer.id, operation, CaseKind.valueOf(case.kind), case.title, case.detail, case.priority, case.queueId), case.runId, case.by, case.correlationId).number
+    }
+
+    private suspend fun add(tenantId: UUID, customer: CustomerRef, draft: CaseDraft, runId: UUID?, by: String, correlationId: String): ServiceCase {
+        val base = ServiceCase(
+            UUID.randomUUID(), customer.institutionId, cases.nextNumber(tenantId), customer.id, draft.operationId, draft.kind, requiredText(draft.title, "Asunto", 120), longText(draft.detail), draft.priority, null, clock.instant(), by,
+        )
+        val task = draft.queueId?.let { tasks.open(tenantId, NewTask(base.institutionId, it, "Caso ${base.number}: ${base.title}", base.detail, base.priority, base.customerId, CASE, base.id, runId, by, correlationId)) }
+        val case = base.copy(workItemId = task)
+        cases.insert(tenantId, case)
+        cases.append(tenantId, case.id, "Se abrió el caso", clock.instant(), by)
+        publish(tenantId, by, correlationId, "CaseOpened", case, "Caso ${case.number}. ${case.title}", mapOf("runId" to runId))
+        return case
     }
 
     suspend fun note(caller: Caller, id: UUID, text: String): CaseDetail = changing(caller, id) { actor, case ->
@@ -69,13 +82,13 @@ class CaseService(
         cases.update(caller.tenantId, closed)
         cases.append(caller.tenantId, id, "Se resolvió: $text", clock.instant(), actor.email)
         journal.record(caller, actor, "service_case.resolved", CASE, id, null, mapOf("number" to case.number, "resolution" to text))
-        publish(caller, actor, "CaseResolved", closed, "Caso ${case.number}. ${case.title}. Solución: $text")
+        publish(caller.tenantId, actor.email, caller.correlationId, "CaseResolved", closed, "Caso ${case.number}. ${case.title}. Solución: $text")
     }
 
     // ---- interno ----
-    private suspend fun publish(caller: Caller, actor: Actor, type: String, case: ServiceCase, detail: String) = journal.publish(
-        caller.tenantId, type, case.id, case.institutionId, case.customerId, actor.email, caller.correlationId, detail,
-        mapOf("number" to case.number, "kind" to case.kind.name, "title" to case.title, "priority" to case.priority.name, "resolution" to case.resolution),
+    private suspend fun publish(tenantId: UUID, by: String, correlationId: String, type: String, case: ServiceCase, detail: String, more: Map<String, Any?> = emptyMap()) = journal.publish(
+        tenantId, type, case.id, case.institutionId, case.customerId, by, correlationId, detail,
+        mapOf("number" to case.number, "kind" to case.kind.name, "title" to case.title, "priority" to case.priority.name, "resolution" to case.resolution) + more,
     )
 
     private suspend fun changing(caller: Caller, id: UUID, change: suspend (Actor, ServiceCase) -> Unit): CaseDetail = gate.allow(caller, Permission.CASES_WORK) { actor ->

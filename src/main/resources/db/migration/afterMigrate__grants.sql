@@ -58,3 +58,9 @@ GRANT UPDATE (status, external_id, number, access_key, authorized_at, total, tes
 GRANT EXECUTE ON FUNCTION tenants_with_electronic_documents(), tenants_with_overdue_batches() TO stuvcx_app;
 GRANT UPDATE ON work_scorecard TO stuvcx_app;
 GRANT DELETE ON work_shift, work_absence TO stuvcx_app;
+GRANT UPDATE (read_at) ON person_notice TO stuvcx_app;
+GRANT UPDATE ON notice_preference, integration, workflow_timer TO stuvcx_app;
+-- Lo que se envió no cambia; solo su entrega.
+GRANT UPDATE (status, attempts, next_attempt_at, response, error, finished_at) ON integration_delivery TO stuvcx_app;
+GRANT DELETE ON workflow_timer TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_due_deliveries(), tenants_with_due_timers() TO stuvcx_app;

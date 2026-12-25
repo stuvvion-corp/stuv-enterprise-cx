@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RestController
 class ArchitectureTest {
     private val base = "org.stuvvion.cx"
     private val imported = ClassFileImporter().withImportOption(ImportOption.DoNotIncludeTests()).importPackages(base)
-    private val contexts = listOf("tenancy", "identity", "organization", "configuration", "audit", "events", "customer", "growth", "contactcenter", "telecom", "omnichannel", "operations", "workflow", "backoffice", "revenue", "ingestion", "banking", "notifications", "documents", "knowledge", "outreach")
+    private val contexts = listOf("tenancy", "identity", "organization", "configuration", "audit", "events", "customer", "growth", "contactcenter", "telecom", "omnichannel", "operations", "workflow", "backoffice", "revenue", "ingestion", "banking", "notifications", "documents", "knowledge", "outreach", "integrations")
 
     @Test fun `domain does not depend on adapters, application or Spring`() {
         noClasses().that().resideInAPackage("..domain..").should().dependOnClassesThat()

@@ -12,6 +12,8 @@ data class Trigger(val type: String, val label: String, val entityType: String, 
 object Triggers {
     /** Lo inicia una persona sobre un cliente. */
     const val MANUAL = "Manual"
+    /** Lo inicia el calendario. */
+    const val SCHEDULE = "Schedule"
     const val TASK = "task"
     const val TASK_DONE = "WorkItemCompleted"
     const val TASK_CANCELLED = "WorkItemCancelled"
@@ -81,6 +83,7 @@ object Triggers {
         Trigger("WorkItemOverdue", "Vence el plazo de una tarea", TASK, task),
         Trigger(TASK_DONE, "Se completa una tarea", TASK, task + Fact("result", "Resultado")),
         Trigger(TASK_CANCELLED, "Se cancela una tarea", TASK, task + Fact("result", "Motivo")),
+        Trigger(SCHEDULE, "En una fecha u hora", "workflow", listOf(Fact("date", "Fecha"), Fact("day", "Día del mes", FactType.NUMBER))),
         Trigger(MANUAL, "Lo inicia una persona", "customer", listOf(Fact("customer", "Cliente"), Fact("reason", "Motivo"))),
     )
 
