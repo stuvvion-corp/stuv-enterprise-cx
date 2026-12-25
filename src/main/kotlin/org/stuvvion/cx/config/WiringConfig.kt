@@ -6,6 +6,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
@@ -117,6 +118,9 @@ import org.stuvvion.cx.omnichannel.application.ConversationService
 import org.stuvvion.cx.omnichannel.application.Courier
 import org.stuvvion.cx.omnichannel.application.Intake
 import org.stuvvion.cx.omnichannel.application.Keeper
+import org.stuvvion.cx.omnichannel.application.LiveChannels
+import org.stuvvion.cx.omnichannel.application.LiveConversation
+import org.stuvvion.cx.omnichannel.application.LiveInbox
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.operations.api.Tasks
@@ -127,6 +131,8 @@ import org.stuvvion.cx.operations.application.WorkQueueRepository
 import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.realtime.api.LiveSource
+import org.stuvvion.cx.realtime.application.LiveHub
 import org.stuvvion.cx.revenue.application.BillingRepository
 import org.stuvvion.cx.revenue.application.BillingService
 import org.stuvvion.cx.revenue.application.ContractRepository
@@ -354,6 +360,13 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun webChatService(
         channels: ChannelRepository, conversations: ConversationRepository, directory: ChannelDirectory, intake: Intake, store: AttachmentStore, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock,
     ) = WebChatService(channels, conversations, directory, intake, store, settings, RateLimiter(clock), tx, clock)
+
+    // ---- tiempo real ----
+    @Bean fun liveInbox(conversations: ConversationService) = LiveInbox(conversations)
+    @Bean fun liveConversation(conversations: ConversationService) = LiveConversation(conversations)
+    @Bean fun liveChannels(conversations: ConversationService) = LiveChannels(conversations)
+    /** Se pide tarde: los repositorios avisan por aquí y las fuentes los usan. */
+    @Bean fun liveHub(sources: ObjectProvider<LiveSource>) = LiveHub { sources.toList() }
 
     // ---- ingesta de datos ----
     @Bean fun spool(@Value("\${cx.ingestion.spool-dir}") directory: String, @Value("\${cx.ingestion.max-file-mb}") megabytes: Long) = Spool(Path.of(directory), megabytes * 1_048_576)
