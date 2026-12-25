@@ -8,6 +8,8 @@ class ConflictException(message: String) : CxException(message)
 class InvalidInputException(message: String) : CxException(message)
 class ForbiddenOperationException(message: String) : CxException(message)
 class TooManyRequestsException : CxException("Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.")
+/** El espacio se está mudando de base de datos, o la suya no responde. */
+class WorkspaceUnavailableException : CxException("Tu espacio está en mantenimiento. Inténtalo de nuevo en unos minutos.")
 /** Management no respondió o respondió algo inutilizable. */
 class IdentityUnavailableException : CxException("El servicio de identidad no está disponible. Inténtalo de nuevo en unos minutos.")
 

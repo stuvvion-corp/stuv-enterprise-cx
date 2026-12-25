@@ -5,7 +5,7 @@
 2. **Dos repositorios.** Backend Kotlin + Spring Boot (WebFlux) y cliente Kotlin Multiplatform. KMP sustituye al React de la especificación por decisión del propietario.
 3. **Identidad en Management.** CX no guarda contraseñas. Guarda pertenencia, roles y permisos propios y los lee en cada petición: suspender surte efecto de inmediato.
 4. **Tenant = organización de Management.** Sale siempre del token. Aislamiento por RLS con `FORCE`, rol de aplicación sin propiedad de tablas y claves foráneas que incluyen `tenant_id`.
-5. **Aislamiento Pool** ahora. Bridge/Silo se habilitan con bases por cliente sin cambiar el producto (Fase 12).
+5. **Aislamiento Pool** por defecto. Un espacio puede tener su propia base (Bridge) o su propia instalación (Silo) con el mismo programa: decisiones 41 a 45 y `escala.md`.
 6. **Historia inmutable.** Auditoría y versiones de configuración no se actualizan ni borran.
 7. **Eventos.** Outbox e inbox en PostgreSQL (contexto `events`). El evento se guarda en la misma transacción que el cambio y se entrega **al menos una vez**; la bandeja de entrada evita aplicarlo dos veces. Tras 8 intentos queda como fallido hasta que una persona lo reintente. Broker cuando el volumen lo pida.
 8. **Frontera por institución.** Cada cliente, lead, campaña, oportunidad y venta es propio del espacio o de una institución. Los de una institución solo los ven las personas autorizadas en ella (o con `institutions.all`), y los duplicados nunca se buscan entre instituciones: una misma persona atendida para dos bancos tiene dos fichas. La auditoría sí es de todo el espacio.
@@ -42,6 +42,11 @@
 38. **Conciliar antes de facturar.** Si el contrato lo exige, un cobro espera a una conciliación cerrada que se calculó después de que CX supiera el hecho. Una conciliación anterior a la activación no la respalda.
 39. **CX no es el sistema contable.** Los importes van sin impuestos. La factura se emite fuera y aquí se registran su número, su total con impuestos y sus pagos. Un lote negativo se documenta con una nota de crédito.
 40. **Lo aprobado no se rehace.** Las bonificaciones se calculan al aprobar el lote. Una objeción aceptada descuenta en el mismo lote si no se ha facturado y, si ya se facturó, en el siguiente. Con objeciones abiertas no se factura.
+41. **Un programa, varios papeles.** `CX_ROLES` reparte el mismo desplegable en procesos de atención, voz, segundo plano y archivos. Aísla los fallos y la CPU sin partir el código ni añadir llamadas de red entre módulos. Los trabajos ya se reservaban en PostgreSQL, así que repetir un papel no duplica nada.
+42. **La base de cada espacio se decide en un solo sitio.** Toda transacción pasa por `inTenant`, que la dirige a la base de su espacio; los módulos no lo saben. Las bases dedicadas se declaran en la configuración del servidor, no en la aplicación: crearlas y pagarlas es una decisión de quien opera. RLS rige también en ellas.
+43. **Fallar sin confundir.** Si la base de un espacio no responde, solo ese espacio recibe un 503. Nunca se le atiende desde la compartida, porque partiría sus datos en dos.
+44. **Mudar con el espacio cerrado.** Se cierra, se copia en una transacción, se comprueba y se cambia. Son minutos sin servicio para ese espacio. Replicar en caliente los evitaría, pero exige mucho más que operar, y con lo que hay hoy no se justifica.
+45. **Instalación propia en un servidor, con Docker Compose.** Las mismas imágenes, un guion y copias cifradas. Kubernetes no aporta nada en un solo servidor y obligaría al cliente a saber operarlo.
 
 ## Vista
 ```

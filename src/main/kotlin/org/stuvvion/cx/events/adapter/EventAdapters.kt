@@ -11,7 +11,6 @@ import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
-import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Repository
@@ -27,6 +26,9 @@ import org.stuvvion.cx.events.application.EventRepository
 import org.stuvvion.cx.events.application.FailedEvent
 import org.stuvvion.cx.events.application.FailedEventService
 import org.stuvvion.cx.events.application.Pending
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.int
@@ -41,7 +43,7 @@ import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcEventRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : EventRepository {
+class R2dbcEventRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : EventRepository {
     override suspend fun append(event: DomainEvent, at: Instant) = db.sql(
         """INSERT INTO outbox_event (id, tenant_id, type, schema_version, entity_id, payload, actor_email, correlation_id, causation_id, occurred_at, status, next_attempt_at)
            VALUES (:id, :tenant, :type, :schema, :entity, :payload, :actor, :correlation, :causation, :at, 'PENDING', :at)""",
@@ -49,7 +51,7 @@ class R2dbcEventRepository(private val db: DatabaseClient, private val mapper: J
         .bind("payload", mapper.toJson(event.payload)).bind("actor", event.actorEmail).bind("correlation", event.correlationId)
         .bindOrNull("causation", event.causationId).bind("at", at.utc()).await()
 
-    override suspend fun tenantsWithPending(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_pending_events() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithPending(): List<UUID> = search.withWork("tenants_with_pending_events()")
 
     override suspend fun lockNext(tenantId: UUID, now: Instant): Pending? = db.sql(
         """SELECT * FROM outbox_event WHERE tenant_id = :tenant AND status = 'PENDING' AND next_attempt_at <= :now
@@ -88,7 +90,7 @@ class R2dbcEventRepository(private val db: DatabaseClient, private val mapper: J
 }
 
 @Component
-@EnableScheduling
+@RunsIn(ProcessRole.JOBS)
 class EventSchedule(private val dispatcher: EventDispatcher) {
     private val log = LoggerFactory.getLogger(javaClass)
 

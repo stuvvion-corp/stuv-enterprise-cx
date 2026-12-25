@@ -48,6 +48,7 @@ import org.stuvvion.cx.revenue.domain.Payment
 import org.stuvvion.cx.revenue.domain.PaymentKind
 import org.stuvvion.cx.revenue.domain.RevenueLine
 import org.stuvvion.cx.revenue.domain.VersionStatus
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -138,12 +139,12 @@ private const val STATUS = """CASE WHEN b.status = 'CANCELLED' THEN 'VOID' WHEN 
     WHEN $RECONCILED THEN 'ELIGIBLE' ELSE 'PENDING_RECONCILIATION' END"""
 
 @Repository
-class R2dbcLedgerRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : LedgerRepository {
+class R2dbcLedgerRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : LedgerRepository {
     override suspend fun lock(tenantId: UUID) { db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))").bind("key", "revenue:$tenantId").fetch().awaitRowsUpdated() }
     override suspend fun tryLock(tenantId: UUID): Boolean = db.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0)) AS locked").bind("key", "revenue:$tenantId").map { r -> r.bool("locked") }.awaitOne()
 
     // ---- evaluación ----
-    override suspend fun tenantsWithUnrated(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_unrated_operations() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithUnrated(): List<UUID> = search.withWork("tenants_with_unrated_operations()")
 
     override suspend fun takeUnrated(tenantId: UUID, limit: Int): Set<UUID> = db.sql(
         """DELETE FROM revenue_queue WHERE tenant_id = :tenant AND operation_id IN (SELECT q.operation_id FROM revenue_queue q WHERE q.tenant_id = :tenant ORDER BY q.operation_id LIMIT :limit FOR UPDATE SKIP LOCKED) RETURNING operation_id""",

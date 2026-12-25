@@ -68,7 +68,7 @@ import org.stuvvion.cx.shared.domain.InstitutionScope
 
 /** Nombre vigente del cliente: si su ficha se unió a otra, el de la que sobrevive. */
 private fun customerJoin(column: String) =
-    "JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = $column JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)"
+    "JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = $column JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END"
 
 @Repository
 class R2dbcCampaignRepository(private val db: DatabaseClient) : CampaignRepository {
@@ -307,7 +307,7 @@ class R2dbcActivityRepository(private val db: DatabaseClient) : ActivityReposito
         val SELECT = """SELECT t.*, m.display_name AS owner_name, coalesce(o.name || ' · ', '') || coalesce(l.name, c.name) AS about FROM sales_activity t
             JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.owner_id LEFT JOIN lead l ON l.tenant_id = t.tenant_id AND l.id = t.lead_id
             LEFT JOIN opportunity o ON o.tenant_id = t.tenant_id AND o.id = t.opportunity_id
-            LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)"""
+            LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END"""
     }
 }
 

@@ -27,6 +27,7 @@ import org.stuvvion.cx.growth.domain.PageStatus
 import org.stuvvion.cx.growth.domain.RulePlan
 import org.stuvvion.cx.growth.domain.RuleTask
 import org.stuvvion.cx.growth.domain.RuleTrigger
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -44,8 +45,8 @@ import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 
 @Repository
-class R2dbcLandingRepository(private val db: DatabaseClient) : LandingRepository {
-    override suspend fun tenantOf(slug: String): UUID? = db.sql("SELECT t.id FROM landing_page_tenant(:slug) AS t(id) WHERE t.id IS NOT NULL").bind("slug", slug).map { r -> r.uuid("id") }.awaitSingleOrNull()
+class R2dbcLandingRepository(private val db: DatabaseClient, private val search: TenantSearch) : LandingRepository {
+    override suspend fun tenantOf(slug: String): UUID? = search.owner("landing_page_tenant(:key)", slug)
 
     override suspend fun published(tenantId: UUID, slug: String): PublicPage? = db.sql(
         """SELECT p.*, coalesce(i.name, t.name) AS company FROM landing_page p JOIN tenant t ON t.id = p.tenant_id LEFT JOIN institution i ON i.tenant_id = p.tenant_id AND i.id = p.institution_id

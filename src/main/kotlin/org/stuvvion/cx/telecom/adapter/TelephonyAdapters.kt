@@ -31,6 +31,8 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.application.PhoneService
@@ -64,14 +66,20 @@ class DiskRecordingStore(directory: String) : RecordingStore {
     override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
 }
 
-/** Mantiene la conexión con la central y las tareas periódicas. */
+/** Mantiene la conexión con la central. Todos los procesos pueden darle órdenes; solo los de voz atienden lo que cuenta. */
 @Component
-class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEvents, private val retention: RecordingRetention) : SmartLifecycle {
-    private val log = LoggerFactory.getLogger(javaClass)
+class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEvents, @Value("\${cx.roles}") roles: String) : SmartLifecycle {
+    private val listens = ProcessRole.VOICE in ProcessRole.parse(roles)
     @Volatile private var running = false
-    override fun start() { running = true; switch.start(events::handle) }
+    override fun start() { running = true; switch.start(listens, events::handle) }
     override fun stop() { running = false; switch.stop() }
     override fun isRunning() = running
+}
+
+@Component
+@RunsIn(ProcessRole.VOICE)
+class VoiceSchedule(private val events: SwitchEvents, private val retention: RecordingRetention) {
+    private val log = LoggerFactory.getLogger(javaClass)
 
     @Scheduled(fixedDelayString = "\${cx.telephony.sweep-interval}", initialDelayString = "\${cx.telephony.sweep-interval}")
     suspend fun sweep() = quietly("voice sweep") { events.sweep() }

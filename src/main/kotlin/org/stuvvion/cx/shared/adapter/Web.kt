@@ -24,6 +24,7 @@ import org.stuvvion.cx.shared.domain.IdentityUnavailableException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.TooManyRequestsException
+import org.stuvvion.cx.shared.domain.WorkspaceUnavailableException
 import reactor.core.publisher.Mono
 
 data class ErrorResponse(val code: String, val message: String)
@@ -42,6 +43,7 @@ class ApiExceptionHandler {
         is InvalidInputException -> reply(HttpStatus.BAD_REQUEST, "invalid_input", e.message!!)
         is ForbiddenOperationException -> reply(HttpStatus.FORBIDDEN, "forbidden", e.message!!)
         is TooManyRequestsException -> reply(HttpStatus.TOO_MANY_REQUESTS, "too_many_requests", e.message!!)
+        is WorkspaceUnavailableException -> reply(HttpStatus.SERVICE_UNAVAILABLE, "workspace_unavailable", e.message!!)
         is IdentityUnavailableException -> reply(HttpStatus.BAD_GATEWAY, "identity_unavailable", e.message!!)
     }
 

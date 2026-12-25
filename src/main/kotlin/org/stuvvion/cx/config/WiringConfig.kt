@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
 import org.stuvvion.cx.audit.application.AuditRecorder
@@ -170,6 +171,7 @@ import tools.jackson.databind.ser.std.ToStringSerializer
 
 /** La aplicación no conoce Spring: aquí se arma. */
 @Configuration
+@EnableScheduling
 class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigurer {
     override fun configureArgumentResolvers(configurer: ArgumentResolverConfigurer) = configurer.addCustomResolver(callers)
 

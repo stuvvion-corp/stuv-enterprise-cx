@@ -6,6 +6,7 @@ import java.net.Socket
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -20,11 +21,12 @@ class SimulatedNode(private val measures: Measures) {
     /** Llamadas en curso y cuándo contestaron, en nanosegundos; 0 = ya unida a quien atiende, o sin contestar. */
     private val calls = ConcurrentHashMap<UUID, Long>()
     private val files = ConcurrentHashMap<UUID, String>()
-    @Volatile private var client: Socket? = null
+    /** Los procesos que pidieron los eventos de las llamadas. Los demás solo dan órdenes. */
+    private val listeners = CopyOnWriteArrayList<Socket>()
     val address = "voz-1|127.0.0.1|${server.localPort}|ws://127.0.0.1:1|127.0.0.1:1"
     val open get() = calls.size
 
-    init { thread(isDaemon = true) { while (true) server.accept().let { s -> client = s; thread(isDaemon = true) { runCatching { serve(s) } } } } }
+    init { thread(isDaemon = true) { while (true) server.accept().let { s -> thread(isDaemon = true) { runCatching { serve(s) }; listeners -= s } } } }
 
     fun openLine(tenant: UUID, member: UUID) = event("CHANNEL_PARK", UUID.randomUUID(), "variable_cx_role" to "line", "variable_cx_tenant" to "$tenant", "variable_cx_member" to "$member")
 
@@ -39,6 +41,7 @@ class SimulatedNode(private val measures: Measures) {
                 send(socket, "Content-Type: api/response\nContent-Length: ${body.length}\n\n$body")
             } else {
                 send(socket, "Content-Type: command/reply\nReply-Text: +OK accepted\n\n")
+                if ("CHANNEL_PARK" in command) listeners += socket
                 if (command.startsWith("bgapi ")) obey(command.removePrefix("bgapi "))
             }
         }
@@ -71,7 +74,7 @@ class SimulatedNode(private val measures: Measures) {
 
     private fun event(name: String, channel: UUID, vararg headers: Pair<String, String>) {
         val body = (listOf("Event-Name" to name, "Unique-ID" to "$channel") + headers).joinToString("") { (k, v) -> "$k: ${URLEncoder.encode(v, Charsets.UTF_8).replace("+", "%20")}\n" } + "\n"
-        client?.let { send(it, "Content-Length: ${body.toByteArray().size}\nContent-Type: text/event-plain\n\n$body") }
+        for (listener in listeners) runCatching { send(listener, "Content-Length: ${body.toByteArray().size}\nContent-Type: text/event-plain\n\n$body") }
     }
 
     private fun send(socket: Socket, text: String) = synchronized(this) { socket.getOutputStream().run { write(text.toByteArray()); flush() } }

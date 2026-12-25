@@ -109,7 +109,7 @@ tasks.register<JavaExec>("loadTest") {
     javaLauncher = javaToolchains.launcherFor(java.toolchain)
     dependsOn(tasks.bootJar)
     jvmArgs("-Dstdout.encoding=UTF-8")
-    listOf("scenario", "steps", "hold", "cores", "pool", "phone", "image", "customers").forEach { name -> findProperty(name)?.let { systemProperty(name, it) } }
+    listOf("scenario", "steps", "hold", "cores", "pool", "phone", "image", "customers", "processes").forEach { name -> findProperty(name)?.let { systemProperty(name, it) } }
     systemProperty("jar", tasks.bootJar.get().archiveFile.get().asFile.path)
     systemProperty("report", layout.buildDirectory.dir("reports/load").get().asFile.path)
 }

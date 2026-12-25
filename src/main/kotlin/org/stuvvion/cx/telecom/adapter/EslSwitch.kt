@@ -100,7 +100,11 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
     private val links = addresses.map { Link(it) }
     private val lanes = List(LANES) { Channel<SwitchEvent>(Channel.UNLIMITED) }
 
-    fun start(handler: suspend (SwitchEvent) -> Unit) {
+    @Volatile private var listens = true
+
+    /** [listens] = false: solo da órdenes. Lo que pasa en el nodo lo atiende otro proceso; aquí llega únicamente que una orden no se pudo dar. */
+    fun start(listens: Boolean = true, handler: suspend (SwitchEvent) -> Unit) {
+        this.listens = listens
         for (lane in lanes) scope.launch { for (event in lane) handle(event, handler) }
         links.forEach { link -> scope.launch { link.run() } }
     }
@@ -237,6 +241,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
                             up = true
                             since = clock.instant()
                             log.info("voice node {} connected", address.name)
+                            if (!listens) { send("event plain HEARTBEAT"); continue }
                             send("event plain CHANNEL_PARK CHANNEL_PROGRESS CHANNEL_PROGRESS_MEDIA CHANNEL_HANGUP_COMPLETE RECORD_STOP BACKGROUND_JOB HEARTBEAT")
                             trunks.clear()
                             emit(SwitchEvent.Online(address.name))

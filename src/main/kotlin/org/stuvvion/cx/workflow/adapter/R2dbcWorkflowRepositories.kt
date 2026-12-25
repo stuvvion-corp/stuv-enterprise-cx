@@ -12,6 +12,7 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -92,7 +93,7 @@ class R2dbcWorkflowRepository(private val db: DatabaseClient, private val mapper
 }
 
 @Repository
-class R2dbcRunRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : RunRepository {
+class R2dbcRunRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : RunRepository {
     override suspend fun page(tenantId: UUID, scope: InstitutionScope, workflowId: UUID?, status: RunStatus?, after: UUID?, limit: Int): List<RunView> = db.sql(
         """$VIEW WHERE r.tenant_id = :tenant AND ${inScope("r.institution_id")} AND (:workflow::uuid IS NULL OR r.workflow_id = :workflow) AND (:status::text IS NULL OR r.status = :status)
            AND (:after::uuid IS NULL OR (r.started_at, r.id) < (SELECT a.started_at, a.id FROM workflow_run a WHERE a.tenant_id = :tenant AND a.id = :after))
@@ -134,7 +135,7 @@ class R2dbcRunRepository(private val db: DatabaseClient, private val mapper: Jso
     override suspend fun lockWaitingFor(tenantId: UUID, workItemId: UUID): Run? =
         db.sql("SELECT * FROM workflow_run WHERE tenant_id = :tenant AND work_item_id = :item AND status = 'RUNNING' FOR UPDATE").bind("tenant", tenantId).bind("item", workItemId).map { r -> r.toRun() }.awaitSingleOrNull()
 
-    override suspend fun tenantsWithDueRuns(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_due_runs() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithDueRuns(): List<UUID> = search.withWork("tenants_with_due_runs()")
 
     // ---- aprobaciones ----
     override suspend fun insert(tenantId: UUID, approval: Approval) = db.sql(
@@ -181,7 +182,7 @@ class R2dbcRunRepository(private val db: DatabaseClient, private val mapper: Jso
     private companion object {
         /** El nombre es el de la ficha vigente si la del cliente se unió a otra. */
         const val JOINS = """JOIN workflow w ON w.tenant_id = r.tenant_id AND w.id = r.workflow_id
-            LEFT JOIN customer cf ON cf.tenant_id = r.tenant_id AND cf.id = r.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)"""
+            LEFT JOIN customer cf ON cf.tenant_id = r.tenant_id AND cf.id = r.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END"""
         const val VIEW = "SELECT r.*, w.name AS workflow_name, c.name AS customer_name FROM workflow_run r $JOINS"
     }
 }

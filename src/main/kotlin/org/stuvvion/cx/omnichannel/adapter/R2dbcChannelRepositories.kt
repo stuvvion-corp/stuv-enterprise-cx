@@ -22,6 +22,7 @@ import org.stuvvion.cx.omnichannel.domain.ConfigKind
 import org.stuvvion.cx.omnichannel.domain.ConfigVersion
 import org.stuvvion.cx.omnichannel.domain.Configured
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.jsonOrNull
@@ -93,7 +94,7 @@ class R2dbcChannelRepository(private val db: DatabaseClient, private val mapper:
 }
 
 @Repository
-class R2dbcChannelDirectory(private val db: DatabaseClient) : ChannelDirectory {
-    override suspend fun ofChannel(channelId: UUID): UUID? = db.sql("SELECT t.id FROM channel_tenant(:channel) AS t(id) WHERE t.id IS NOT NULL").bind("channel", channelId).map { r -> r.uuid("id") }.awaitSingleOrNull()
-    override suspend fun tenantsWith(work: ChannelWork): List<UUID> = db.sql("SELECT t.id FROM conversation_tenants(:work) AS t(id)").bind("work", work.name).map { r -> r.uuid("id") }.flow().toList()
+class R2dbcChannelDirectory(private val search: TenantSearch) : ChannelDirectory {
+    override suspend fun ofChannel(channelId: UUID): UUID? = search.owner("channel_tenant(:key)", channelId)
+    override suspend fun tenantsWith(work: ChannelWork): List<UUID> = search.withWork("conversation_tenants(:key)", work.name)
 }

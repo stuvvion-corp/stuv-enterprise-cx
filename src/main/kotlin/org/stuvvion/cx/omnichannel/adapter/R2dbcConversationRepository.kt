@@ -327,7 +327,7 @@ class R2dbcConversationRepository(private val db: DatabaseClient, private val ma
             (SELECT count(*) FROM conversation_message x WHERE x.tenant_id = t.tenant_id AND x.conversation_id = t.id AND x.direction = 'IN' AND x.seq > t.seen_seq) AS unread
             FROM conversation t JOIN channel_account a ON a.tenant_id = t.tenant_id AND a.id = t.channel_id JOIN contact_queue q ON q.tenant_id = t.tenant_id AND q.id = t.queue_id
             JOIN channel_contact k ON k.tenant_id = t.tenant_id AND k.id = t.contact_id LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id
-            LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id) LEFT JOIN member p ON p.tenant_id = t.tenant_id AND p.id = t.agent_id
+            LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END LEFT JOIN member p ON p.tenant_id = t.tenant_id AND p.id = t.agent_id
             LEFT JOIN disposition d ON d.tenant_id = t.tenant_id AND d.id = t.disposition_id LEFT JOIN disposition dp ON dp.tenant_id = d.tenant_id AND dp.id = d.parent_id"""
         /** Primero la prioridad; después, a quien antes hay que contestar. */
         val QUEUED = "t.status = 'QUEUED' AND t.queue_id = ANY(:queues) AND ${inScope("t.institution_id")} ORDER BY t.priority DESC, t.due_at NULLS LAST, t.created_at, t.id"

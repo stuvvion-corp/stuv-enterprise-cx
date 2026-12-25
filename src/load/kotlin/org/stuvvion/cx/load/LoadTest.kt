@@ -45,7 +45,7 @@ private fun desks(steps: List<Int>, hold: Int, telephony: Boolean): Table {
         "agentes", "peticiones/s", "p50 ms", "p95 ms", "p99 ms", "errores %", "cerradas/min", "en vivo p95 ms", "llamadas a la vez", "conectar p95 ms", "abandono %", "CPU CX", "CPU PG", "CPU generador", "RAM CX MB", "RAM PG MB",
         "transacciones/s", "WAL KB/s", "fsync/s", "eventos pendientes",
     )
-    Lab(option("jar", "build/libs/stuv-enterprise-cx.jar"), Cores.parse(option("cores", "//")), option("pool", "10").toInt(), tenant, node?.address).use { lab ->
+    Lab(option("jar", "build/libs/stuv-enterprise-cx.jar"), Cores.parse(option("cores", "//")), option("pool", "10").toInt(), tenant, node?.address, option("processes", "web,voice,jobs,ingestion").split('/')).use { lab ->
         runBlocking {
             val center = Center(lab, measures, tenant, steps.max(), customers = option("customers", "20000").toInt())
             center.prepare()

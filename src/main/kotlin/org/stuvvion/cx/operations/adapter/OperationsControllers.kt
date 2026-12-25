@@ -27,6 +27,8 @@ import org.stuvvion.cx.operations.application.TaskDraft
 import org.stuvvion.cx.operations.application.TaskService
 import org.stuvvion.cx.operations.application.WorkItemDetail
 import org.stuvvion.cx.operations.domain.QueuePlan
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 
 data class SaveWorkQueueRequest(val plan: QueuePlan, val version: Long)
@@ -81,6 +83,7 @@ class TaskController(private val tasks: TaskService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class OperationsSchedule(private val tasks: TaskService) {
     private val log = LoggerFactory.getLogger(javaClass)
 

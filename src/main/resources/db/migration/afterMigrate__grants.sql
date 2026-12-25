@@ -43,3 +43,6 @@ GRANT UPDATE (credited, note, closed_at, closed_by) ON revenue_dispute TO stuvcx
 GRANT UPDATE (voided_reason, voided_at, voided_by) ON billing_payment TO stuvcx_app;
 GRANT UPDATE, DELETE ON revenue_queue TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
+-- Dónde vive cada espacio lo decide quien administra el servidor, no la aplicación.
+REVOKE INSERT ON tenant_closure FROM stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenant_open(uuid) TO stuvcx_app;

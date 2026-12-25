@@ -4,6 +4,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import org.testcontainers.utility.MountableFile
 
 /**
  * PostgreSQL con los mismos dos roles que producción: el migrador es propietario del esquema y la aplicación no lo es.
@@ -29,5 +30,14 @@ object TestDatabase {
     val port: Int get() = container.firstMappedPort
     val database: String get() = container.databaseName
 
-    fun connect(user: String): Connection = DriverManager.getConnection(container.jdbcUrl, user, PASSWORD)
+    fun connect(user: String, database: String = this.database): Connection = DriverManager.getConnection("jdbc:postgresql://$host:$port/$database", user, PASSWORD)
+
+    /** Ejecuta db/tenant.sh dentro del contenedor, con las órdenes de psql para el origen y el destino. */
+    fun tenantScript(vararg arguments: String, from: String = database, to: String = database): String {
+        fun psql(name: String) = "psql -U ${container.username} -d $name"
+        container.copyFileToContainer(MountableFile.forHostPath("db/tenant.sh", 0b111_101_101), "/tmp/tenant.sh")
+        val result = container.execInContainer("env", "FROM=${psql(from)}", "TO=${psql(to)}", "DB_PASSWORD=$PASSWORD", "DB_MIGRATOR_PASSWORD=$PASSWORD", "/tmp/tenant.sh", *arguments)
+        check(result.exitCode == 0) { result.stderr }
+        return result.stdout
+    }
 }

@@ -56,6 +56,8 @@ import org.stuvvion.cx.ingestion.domain.RowCounts
 import org.stuvvion.cx.ingestion.domain.RowStatus
 import org.stuvvion.cx.ingestion.domain.TemplatePlan
 import org.stuvvion.cx.shared.adapter.ErrorResponse
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 
 data class CreateTemplateRequest(val institutionId: UUID? = null, val name: String, val plan: TemplatePlan)
@@ -164,6 +166,7 @@ class IntakeApiController(private val channels: ChannelService) {
 
 /** Trabajo en segundo plano: lotes, buzones y servidor SFTP. Se puede apagar en los nodos que solo atienden peticiones. */
 @Component
+@RunsIn(ProcessRole.INGESTION)
 class IngestionRuntime(
     private val worker: BatchWorker, private val mail: MailIntake, private val sftp: SftpIntake, private val clock: Clock,
     @Value("\${cx.ingestion.workers}") private val workers: Int, @Value("\${cx.ingestion.poll-interval}") private val poll: Duration,

@@ -15,14 +15,18 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.transaction.reactive.executeAndAwait
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.InstitutionScope
+import org.stuvvion.cx.shared.domain.WorkspaceUnavailableException
 import tools.jackson.databind.json.JsonMapper
 
 @Component
-class R2dbcTenantTransaction(private val db: DatabaseClient, private val operator: TransactionalOperator) : TenantTransaction {
-    override suspend fun <T> inTenant(tenantId: UUID, block: suspend () -> T): T = operator.executeAndAwait {
-        // true = solo dura esta transacción; la conexión vuelve limpia al pool.
-        db.sql("SELECT set_config('app.tenant_id', :tenant, true)").bind("tenant", tenantId.toString()).fetch().awaitSingle()
-        block()
+class R2dbcTenantTransaction(private val db: DatabaseClient, private val operator: TransactionalOperator, private val databases: Databases) : TenantTransaction {
+    override suspend fun <T> inTenant(tenantId: UUID, block: suspend () -> T): T = databases.of(tenantId) {
+        operator.executeAndAwait {
+            // true = solo dura esta transacción; la conexión vuelve limpia al pool.
+            val open = db.sql("SELECT set_config('app.tenant_id', :tenant, true), tenant_open(:tenant::uuid) AS open").bind("tenant", tenantId.toString()).map { r -> r.bool("open") }.awaitSingle()
+            if (!open) throw WorkspaceUnavailableException()
+            block()
+        }
     }
 }
 

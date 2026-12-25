@@ -36,6 +36,8 @@ import org.stuvvion.cx.revenue.domain.ContractPlan
 import org.stuvvion.cx.revenue.domain.LineStatus
 import org.stuvvion.cx.revenue.domain.Obstacle
 import org.stuvvion.cx.revenue.domain.PaymentKind
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 
 data class CreateContractRequest(val institutionId: UUID? = null, val code: String, val name: String, val effectiveOn: LocalDate, val plan: ContractPlan)
@@ -114,6 +116,7 @@ class RevenueController(private val contracts: ContractService, private val ledg
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class RevenueSchedule(private val rating: RatingService) {
     private val log = LoggerFactory.getLogger(javaClass)
 

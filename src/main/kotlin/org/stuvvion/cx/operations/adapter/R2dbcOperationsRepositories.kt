@@ -31,6 +31,7 @@ import org.stuvvion.cx.operations.domain.QueuePlan
 import org.stuvvion.cx.operations.domain.QueueVersion
 import org.stuvvion.cx.operations.domain.WorkItem
 import org.stuvvion.cx.operations.domain.WorkQueue
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -85,7 +86,7 @@ class R2dbcWorkQueueRepository(private val db: DatabaseClient, private val mappe
 }
 
 @Repository
-class R2dbcWorkItemRepository(private val db: DatabaseClient) : WorkItemRepository {
+class R2dbcWorkItemRepository(private val db: DatabaseClient, private val search: TenantSearch) : WorkItemRepository {
     override suspend fun page(tenantId: UUID, scope: InstitutionScope, viewer: Viewer?, filter: ItemFilter, now: Instant, after: UUID?, limit: Int): List<WorkItemView> = db.sql(
         """$VIEW WHERE t.tenant_id = :tenant AND ${inScope("t.institution_id")}
            AND (:all OR t.assignee_id = :viewer OR t.created_by = :email OR t.queue_id = ANY(:queues))
@@ -157,7 +158,7 @@ class R2dbcWorkItemRepository(private val db: DatabaseClient) : WorkItemReposito
         "SELECT * FROM work_item WHERE tenant_id = :tenant AND closed_at IS NULL AND overdue_at IS NULL AND due_at <= :now ORDER BY due_at, id LIMIT :limit FOR UPDATE SKIP LOCKED",
     ).bind("tenant", tenantId).bind("now", now.utc()).bind("limit", limit).map { r -> r.toItem() }.flow().toList()
 
-    override suspend fun tenantsWithOpenWork(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_open_work() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithOpenWork(): List<UUID> = search.withWork("tenants_with_open_work()")
 
     override suspend fun queueTotals(tenantId: UUID, scope: InstitutionScope, since: Instant, now: Instant): List<QueueTotals> = db.sql(
         """SELECT q.id, q.name, count(t.id) FILTER (WHERE t.closed_at IS NULL) AS open, count(t.id) FILTER (WHERE t.closed_at IS NULL AND t.assignee_id IS NULL) AS unassigned,
@@ -193,6 +194,6 @@ class R2dbcWorkItemRepository(private val db: DatabaseClient) : WorkItemReposito
         /** El nombre es el de la ficha vigente si la del cliente se unió a otra. */
         const val VIEW = """SELECT t.*, q.name AS queue_name, m.display_name AS assignee_name, c.name AS customer_name FROM work_item t
             JOIN work_queue q ON q.tenant_id = t.tenant_id AND q.id = t.queue_id LEFT JOIN member m ON m.tenant_id = t.tenant_id AND m.id = t.assignee_id
-            LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)"""
+            LEFT JOIN customer cf ON cf.tenant_id = t.tenant_id AND cf.id = t.customer_id LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END"""
     }
 }

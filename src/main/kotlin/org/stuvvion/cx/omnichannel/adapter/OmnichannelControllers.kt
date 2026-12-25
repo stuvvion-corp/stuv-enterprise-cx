@@ -46,6 +46,8 @@ import org.stuvvion.cx.omnichannel.domain.ConfigKind
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
 import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import reactor.core.publisher.Flux
@@ -164,6 +166,7 @@ class ChannelWebhookController(private val intake: Intake) {
 
 /** Envíos y repaso periódico. Con varias réplicas, cada mensaje lo toma una sola. */
 @Component
+@RunsIn(ProcessRole.JOBS)
 class ChannelRuntime(private val courier: Courier, private val keeper: Keeper) {
     private val log = LoggerFactory.getLogger(javaClass)
 
