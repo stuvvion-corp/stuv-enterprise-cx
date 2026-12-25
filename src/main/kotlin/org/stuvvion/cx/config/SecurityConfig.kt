@@ -25,10 +25,12 @@ import org.springframework.security.web.server.util.matcher.ServerWebExchangeMat
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.reactive.CorsConfigurationSource
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
+import org.stuvvion.cx.identity.adapter.ApiKeyDecoder
+import org.stuvvion.cx.identity.application.ApiKeyRepository
 
 /**
  * Además de la cadena de métricas:
- *  - rutas /api → JWT de cliente emitido por Management (se valida con su JWKS, sin secreto compartido).
+ *  - rutas /api → JWT de cliente emitido por Management (se valida con su JWKS, sin secreto compartido) o una clave de API de CX.
  *  - nodo de voz → clave propia, por la red privada.
  *  - chat web y avisos de proveedores → públicos: cada uno comprueba su propia clave o firma.
  *  - páginas web publicadas → abiertas; `PublicPageController` limita su uso.
@@ -57,7 +59,7 @@ class SecurityConfig {
     }
 
     @Bean @Order(1)
-    fun apiChain(http: ServerHttpSecurity, decoder: ReactiveJwtDecoder, @Value("\${cx.cors.allowed-origins:}") origins: List<String>): SecurityWebFilterChain {
+    fun apiChain(http: ServerHttpSecurity, decoder: ReactiveJwtDecoder, keys: ApiKeyRepository, @Value("\${cx.cors.allowed-origins:}") origins: List<String>): SecurityWebFilterChain {
         // Para la web del panel, que se sirve desde otro origen. Sin cookies: solo Bearer.
         val cors = CorsConfiguration().apply {
             allowedOrigins = origins.filter { it.isNotBlank() }
@@ -69,7 +71,7 @@ class SecurityConfig {
         return http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/api/**"))
             .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .cors { it.configurationSource(source) }
-            .oauth2ResourceServer { rs -> rs.jwt { it.jwtDecoder(decoder) } }
+            .oauth2ResourceServer { rs -> rs.jwt { it.jwtDecoder(ApiKeyDecoder(decoder, keys)) } }
             .authorizeExchange { it.pathMatchers(HttpMethod.OPTIONS).permitAll().anyExchange().authenticated() }.build()
     }
 

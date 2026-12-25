@@ -78,6 +78,7 @@ import org.stuvvion.cx.growth.application.SalesRepository
 import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
+import org.stuvvion.cx.identity.application.AccessChangeDesk
 import org.stuvvion.cx.identity.application.AccessService
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
@@ -195,22 +196,22 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun auditRecorder(repository: AuditRepository, clock: Clock) = AuditRecorder(repository, clock)
-    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
-        AccessService(members, roles, audit, tx, clock)
+    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, settings: R2dbcSettingRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
+        AccessService(members, roles, settings, audit, tx, clock)
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
-        members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
+        members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory, changes: AccessChangeDesk,
         access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, policy, profiles, access, audit, events, tx, clock)
+    ) = MemberService(members, roles, policy, profiles, changes, access, audit, events, tx, clock)
     @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
-    @Bean fun roleService(roles: RoleRepository, access: AccessService, audit: AuditRecorder) = RoleService(roles, access, audit)
+    @Bean fun roleService(roles: RoleRepository, changes: AccessChangeDesk, access: AccessService, audit: AuditRecorder) = RoleService(roles, changes, access, audit)
     @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
         ConfigurationService(settings, changes, access, access, audit, clock)
     @Bean fun organizationService(repository: OrganizationRepository, access: AccessService, audit: AuditRecorder) = OrganizationService(repository, access, access, audit)
     @Bean fun tenantService(
-        tenants: TenantRepository, access: AccessService, profiles: ProfileDirectory, audit: AuditRecorder, tx: TenantTransaction, clock: Clock,
-        @Value("\${cx.provisioning.allowed-organizations:}") allowed: List<String>,
-    ) = TenantService(tenants, access, access, profiles, audit, tx, clock, allowed.filter { it.isNotBlank() }.map { UUID.fromString(it.trim()) }.toSet())
+        tenants: TenantRepository, access: AccessService, profiles: ProfileDirectory, audit: AuditRecorder, tx: TenantTransaction, clock: Clock, settings: R2dbcSettingRepository,
+        @Value("\${cx.provisioning.allowed-organizations:}") allowed: List<String>, @Value("\${cx.provisioning.operator}") operator: String,
+    ) = TenantService(tenants, access, access, profiles, audit, tx, clock, settings, allowed.filter { it.isNotBlank() }.map { UUID.fromString(it.trim()) }.toSet(), operator.takeIf { it.isNotBlank() }?.let { UUID.fromString(it.trim()) })
 
     // ---- eventos ----
     @Bean fun eventPublisher(repository: EventRepository, clock: Clock) = OutboxPublisher(repository, clock)

@@ -4,6 +4,8 @@ import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
+import org.stuvvion.cx.configuration.api.Module
 import org.stuvvion.cx.shared.domain.InvalidInputException
 
 /** Catálogo cerrado: solo existen claves que alguna parte del producto usa. Cada una valida y normaliza su valor. */
@@ -15,8 +17,12 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     LOCALE("platform.locale", "Idioma y formato regional", "es-EC", { value ->
         (value as? String)?.takeIf { it in setOf("es-EC", "es-ES", "en-US") } ?: throw InvalidInputException("Valores admitidos: es-EC, es-ES, en-US.")
     }),
-    APPROVAL_REQUIRED("configuration.approvalRequired", "Los cambios de configuración, los flujos, los contratos, la facturación y los artículos necesitan a otra persona", false, { value ->
+    APPROVAL_REQUIRED("configuration.approvalRequired", "Los cambios de configuración y de accesos, los flujos, los contratos, la facturación y los artículos necesitan a otra persona", false, { value ->
         value as? Boolean ?: throw InvalidInputException("Envía true o false.")
+    }),
+    DISABLED_MODULES("platform.disabledModules", "Módulos apagados: nadie los usa y dejan de verse", emptyList<String>(), { value ->
+        val list = value as? List<*> ?: throw InvalidInputException("Envía una lista de módulos.")
+        list.map { item -> (item as? String)?.let(Module::of)?.code ?: throw InvalidInputException("Módulos: ${Module.entries.joinToString { it.code }}.") }.distinct().sorted()
     }),
     LEAD_SCORING("growth.leadScoring", "Puntos de cada factor en el puntaje de un lead, sobre 100", DEFAULT_SCORING, { value ->
         val list = value as? List<*> ?: throw InvalidInputException("Envía una lista, por ejemplo correo=15.")

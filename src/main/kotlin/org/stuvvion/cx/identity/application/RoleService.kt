@@ -1,6 +1,8 @@
 package org.stuvvion.cx.identity.application
 
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
@@ -14,7 +16,7 @@ import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.shared.domain.staleVersion
 
-class RoleService(private val roles: RoleRepository, private val gate: AccessGate, private val audit: AuditTrail) {
+class RoleService(private val roles: RoleRepository, private val changes: AccessChangeDesk, private val gate: AccessGate, private val audit: AuditTrail) {
     suspend fun all(caller: Caller): List<Role> = gate.allow(caller, Permission.ROLES_READ) { roles.all(caller.tenantId) }
 
     suspend fun create(caller: Caller, name: String, description: String, codes: Set<String>): Role = gate.allow(caller, Permission.ROLES_MANAGE) { actor ->
@@ -25,13 +27,24 @@ class RoleService(private val roles: RoleRepository, private val gate: AccessGat
         role
     }
 
-    suspend fun update(caller: Caller, id: UUID, name: String, description: String, codes: Set<String>, version: Long): Role = gate.allow(caller, Permission.ROLES_MANAGE) { actor ->
+    suspend fun update(caller: Caller, id: UUID, name: String, description: String, codes: Set<String>, version: Long): Submitted<Role> = gate.allow(caller, Permission.ROLES_MANAGE) { actor ->
+        if (!changes.required()) return@allow Submitted(apply(caller, actor, id, name, description, codes, version), false)
+        val before = editable(caller, actor, id)
+        if (before.version != version) throw staleVersion()
+        val content = AccessContent(name = requiredText(name, "Nombre", 60), description = description(description), permissions = owned(actor, codes).map { it.code }.toSet())
+        requireFreeName(caller, before.copy(name = content.name))
+        changes.propose(caller, actor, AccessChangeKind.ROLE, id, before.name, before.permissions.map { it.code }, content.permissions.toList(), content, version)
+        Submitted(before, true)
+    }
+
+    /** Dentro de una transacción ya autorizada. */
+    internal suspend fun apply(caller: Caller, actor: Actor, id: UUID, name: String, description: String, codes: Set<String>, version: Long): Role {
         val before = editable(caller, actor, id)
         val role = before.copy(name = requiredText(name, "Nombre", 60), description = description(description), storedPermissions = owned(actor, codes), version = version)
         requireFreeName(caller, role)
         if (!roles.update(caller.tenantId, role)) throw staleVersion()
         audit.record(actor.entry(caller, "role.updated", "role", id, snapshot(before), snapshot(role)))
-        role.copy(version = version + 1)
+        return role.copy(version = version + 1)
     }
 
     suspend fun delete(caller: Caller, id: UUID) = gate.allow(caller, Permission.ROLES_MANAGE) { actor ->

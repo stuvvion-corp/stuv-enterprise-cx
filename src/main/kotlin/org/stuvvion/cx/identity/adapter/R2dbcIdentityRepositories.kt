@@ -1,8 +1,10 @@
 package org.stuvvion.cx.identity.adapter
 
 import io.r2dbc.spi.Readable
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -29,7 +31,6 @@ import org.stuvvion.cx.shared.adapter.texts
 import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
-import java.time.OffsetDateTime
 
 private fun Readable.toRole() = Role(uuid("id"), text("name"), text("description"), bool("system"), texts("permissions").mapNotNullTo(mutableSetOf(), Permission::of), long("version"))
 
@@ -74,7 +75,7 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     override suspend fun page(tenantId: UUID, filter: MemberFilter, afterEmail: String?, limit: Int): List<Member> = withRoles(
         tenantId,
         db.sql(
-            """SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND (:after::text IS NULL OR m.email > :after)
+            """SELECT m.*, $ROLE_IDS FROM member m WHERE m.tenant_id = :tenant AND NOT m.machine AND (:after::text IS NULL OR m.email > :after)
                AND (:search::text IS NULL OR position(:search in m.email) > 0 OR position(:search in lower(m.display_name)) > 0)
                AND (:status::text IS NULL OR m.status = :status)
                AND (:role::uuid IS NULL OR EXISTS (SELECT 1 FROM member_role mr WHERE mr.tenant_id = m.tenant_id AND mr.member_id = m.id AND mr.role_id = :role))
@@ -89,10 +90,10 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     }
 
     override suspend fun insert(tenantId: UUID, member: Member) = db.sql(
-        """INSERT INTO member (id, tenant_id, email, display_name, subject, status, created_at, activated_at)
-           VALUES (:id, :tenant, :email, :name, :subject, :status, :created, :activated)""",
+        """INSERT INTO member (id, tenant_id, email, display_name, subject, status, created_at, activated_at, machine)
+           VALUES (:id, :tenant, :email, :name, :subject, :status, :created, :activated, :machine)""",
     ).bind("id", member.id).bind("tenant", tenantId).bind("email", member.email).bind("name", member.displayName).bindOrNull("subject", member.subject)
-        .bind("status", member.status.name).bind("created", member.createdAt.utc()).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).await()
+        .bind("status", member.status.name).bind("created", member.createdAt.utc()).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).bind("machine", member.machine).await()
 
     override suspend fun update(tenantId: UUID, member: Member): Boolean = db.sql(
         """UPDATE member SET display_name = :name, subject = :subject, status = :status, activated_at = :activated, version = version + 1
@@ -114,14 +115,14 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     override suspend fun othersWith(tenantId: UUID, permission: Permission, except: UUID): Int = db.sql(
         """SELECT count(DISTINCT m.id)::int AS n FROM member m JOIN member_role mr ON mr.tenant_id = m.tenant_id AND mr.member_id = m.id
            JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
-           WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND m.id <> :except AND (r.system OR :permission = ANY(r.permissions))""",
+           WHERE m.tenant_id = :tenant AND m.status = 'ACTIVE' AND NOT m.machine AND m.id <> :except AND (r.system OR :permission = ANY(r.permissions))""",
     ).bind("tenant", tenantId).bind("except", except).bind("permission", permission.code).map { r -> r.int("n") }.awaitOne()
 
     override suspend fun present(tenantId: UUID): Set<UUID> =
-        db.sql("SELECT id FROM member WHERE tenant_id = :tenant AND status <> 'SUSPENDED'").bind("tenant", tenantId).map { r -> r.uuid("id") }.flow().toList().toSet()
+        db.sql("SELECT id FROM member WHERE tenant_id = :tenant AND NOT machine AND status <> 'SUSPENDED'").bind("tenant", tenantId).map { r -> r.uuid("id") }.flow().toList().toSet()
 
     override suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef> = db.sql(
-        """SELECT m.id, m.display_name FROM member m WHERE m.tenant_id = :tenant AND m.status <> 'SUSPENDED' AND EXISTS (
+        """SELECT m.id, m.display_name FROM member m WHERE m.tenant_id = :tenant AND m.status <> 'SUSPENDED' AND NOT m.machine AND EXISTS (
                SELECT 1 FROM member_role mr JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
                WHERE mr.tenant_id = m.tenant_id AND mr.member_id = m.id AND (r.system OR :permission = ANY(r.permissions)))
            ORDER BY lower(m.display_name), m.id""",
@@ -134,7 +135,7 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     private fun Readable.roleIds() = get("role_ids", Array<UUID>::class.java)!!.toSet()
     private fun Readable.toMember() = Member(
         uuid("id"), text("email"), text("display_name"), uuidOrNull("subject"), MemberStatus.valueOf(text("status")),
-        instant("created_at"), instantOrNull("activated_at"), long("version"), emptyList(),
+        instant("created_at"), instantOrNull("activated_at"), long("version"), emptyList(), bool("machine"),
     )
 
     private companion object {

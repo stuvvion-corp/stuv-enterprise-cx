@@ -2,9 +2,12 @@ package org.stuvvion.cx.identity.application
 
 import java.time.Clock
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditOutcome
 import org.stuvvion.cx.audit.api.AuditTrail
+import org.stuvvion.cx.configuration.api.Module
+import org.stuvvion.cx.configuration.api.ModulePolicy
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
@@ -28,7 +31,7 @@ fun Actor.entry(caller: Caller, action: String, type: String, id: Any, before: M
 
 /** Lee a la persona en cada petición: suspenderla o quitarle un rol surte efecto de inmediato, aunque su token siga vigente. */
 class AccessService(
-    private val members: MemberRepository, private val roles: RoleRepository, private val audit: AuditTrail,
+    private val members: MemberRepository, private val roles: RoleRepository, private val modules: ModulePolicy, private val audit: AuditTrail,
     private val tx: TenantTransaction, private val clock: Clock,
 ) : AccessGate, Memberships, Directory {
 
@@ -65,7 +68,13 @@ class AccessService(
 
     override suspend fun standing(caller: Caller): Standing {
         val member = members.findBySubject(caller.tenantId, caller.subject) ?: return Standing(Membership.NONE)
-        return if (member.status == MemberStatus.ACTIVE) Standing(Membership.ACTIVE, member.toActor()) else Standing(Membership.SUSPENDED)
+        return if (member.status == MemberStatus.ACTIVE) Standing(Membership.ACTIVE, enabled(member.toActor())) else Standing(Membership.SUSPENDED)
+    }
+
+    /** Los permisos de un módulo apagado no valen para nadie. */
+    private suspend fun enabled(actor: Actor): Actor {
+        val off = modules.disabledModules().mapNotNull(Module::of)
+        return if (off.isEmpty()) actor else actor.copy(permissions = actor.permissions.filterNot { p -> off.any { it.covers(p.code) } }.toSet())
     }
 
     override suspend fun isInvited(tenantId: UUID, email: String) = members.findByEmail(tenantId, email)?.status == MemberStatus.INVITED
