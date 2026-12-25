@@ -16,12 +16,15 @@ import reactor.netty.http.server.HttpServer
 
 data class Person(val organization: UUID, val email: String, val role: String = "MEMBER", val verified: Boolean = true, val id: UUID = UUID.randomUUID())
 
-/** Imita el contrato de Management: JWKS, tokens de cliente RS256 y GET /api/v1/tenant/me. */
+/**
+ * Imita el contrato de Management: JWKS, tokens de cliente RS256 y GET /api/v1/tenant/me.
+ * Solo escucha en este equipo, salvo que `management.host` y `management.port` digan otra cosa (para un CX en contenedor).
+ */
 object FakeManagement {
-    private val key = RSAKeyGenerator(2048).keyID("test").generate()
+    private val key = RSAKeyGenerator(2048).keyID(UUID.randomUUID().toString()).generate()
     private val people = ConcurrentHashMap<String, Person>()
 
-    private val server = HttpServer.create().host("127.0.0.1").port(0).route { routes ->
+    private val server = HttpServer.create().host(System.getProperty("management.host", "127.0.0.1")).port(Integer.getInteger("management.port", 0)).route { routes ->
         routes.get("/.well-known/jwks.json") { _, response ->
             response.header("Content-Type", "application/json").sendString(Mono.just(JWKSet(key.toPublicJWK()).toString()))
         }

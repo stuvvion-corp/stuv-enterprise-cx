@@ -71,3 +71,7 @@ set -a; . ./.env; set +a
 Pruebas: `./gradlew test integrationTest` (las de integración levantan su propio PostgreSQL).
 Carga: `./gradlew loadTest`, con resultados y límites en [`docs/capacidad.md`](docs/capacidad.md).
 Con `API_DOCS_ENABLED=true`, la API se explora en `/swagger-ui.html`.
+
+## Producción
+Una etiqueta `vX.Y.Z` prueba, construye la imagen y la publica. El servidor se prepara una vez con `servidor-app/STUVCX-DESPLIEGUE.md` de `stuvvion-infra`; ahí están también el respaldo y la recuperación.
+El recorrido completo del MVP es `MvpFlow`: corre con las pruebas de integración y, con `./gradlew mvpFlow`, contra un servidor de ensayo (crea datos, nunca en producción).

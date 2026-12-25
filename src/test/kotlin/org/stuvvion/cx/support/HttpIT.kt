@@ -14,14 +14,10 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo las de telefonía, omnicanal e ingesta cambian sus tareas periódicas. */
-@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=1h", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0"])
-abstract class HttpIT {
-    @Autowired lateinit var context: ApplicationContext
+/** Pasos por HTTP que hace una persona con su sesión. Sirven contra el servicio en memoria ([HttpIT]) o contra uno desplegado ([MvpFlow]). */
+abstract class HttpSteps {
+    protected abstract val http: WebTestClient
 
-    protected val http by lazy { WebTestClient.bindToApplicationContext(context).apply(SecurityMockServerConfigurers.springSecurity()).configureClient().build() }
-
-    // ---- ayudas ----
     class Reply(val status: Int, val body: JsonNode)
 
     protected fun call(who: Person?, method: HttpMethod, path: String, body: Any? = null, token: String? = null): Reply {
@@ -40,11 +36,6 @@ abstract class HttpIT {
     protected fun JsonNode.text(field: String) = this[field].stringValue()
     protected fun JsonNode.texts(field: String) = this[field].toList().map { it.stringValue() }
 
-    protected fun owner(organization: UUID = newOrganization()) = Person(organization, "duena-${organization.toString().take(8)}@andino.ec", "OWNER")
-
-    /** Espacio creado, con su propietaria como primera administradora. */
-    protected fun workspace(): Person = owner().also { it.post("/api/v1/tenant").ok(201) }
-
     protected fun role(admin: Person, name: String, vararg permissions: String): String =
         admin.post("/api/v1/roles", mapOf("name" to name, "permissions" to permissions.toList())).ok(201).text("id")
 
@@ -62,8 +53,23 @@ abstract class HttpIT {
     protected fun adminRole(admin: Person) = admin.get("/api/v1/roles").ok().toList().first { it["system"].booleanValue() }.text("id")
     protected fun actions(admin: Person) = admin.get("/api/v1/audit-events?limit=200").ok().toList().map { it.text("action") }
 
+    companion object { val JSON: JsonMapper = JsonMapper.builder().build() }
+}
+
+/** El servicio completo por HTTP, con la seguridad real, PostgreSQL real y los dos roles de base de datos. Las pruebas comparten base: solo las de telefonía, omnicanal e ingesta cambian sus tareas periódicas. */
+@SpringBootTest(properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=1h", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0"])
+abstract class HttpIT : HttpSteps() {
+    @Autowired lateinit var context: ApplicationContext
+
+    override val http: WebTestClient by lazy { WebTestClient.bindToApplicationContext(context).apply(SecurityMockServerConfigurers.springSecurity()).configureClient().build() }
+
+    protected fun owner(organization: UUID = newOrganization()) = Person(organization, "duena-${organization.toString().take(8)}@andino.ec", "OWNER")
+
+    /** Espacio creado, con su propietaria como primera administradora. */
+    protected fun workspace(): Person = owner().also { it.post("/api/v1/tenant").ok(201) }
+
     companion object {
-        val JSON: JsonMapper = JsonMapper.builder().build()
+        val JSON: JsonMapper = HttpSteps.JSON
         private val enabled = List(500) { UUID.randomUUID() }
         private val next = java.util.concurrent.atomic.AtomicInteger()
         private fun newOrganization() = enabled[next.getAndIncrement()]

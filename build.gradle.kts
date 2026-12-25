@@ -86,6 +86,20 @@ tasks.register<Test>("integrationTest") {
     shouldRunAfter(tasks.test)
 }
 
+// El recorrido del MVP contra un CX desplegado para ensayo, con Management simulado (stuvvion-infra, ensayo/cx). Nunca contra producción: crea datos.
+// Ejecutar: ./gradlew mvpFlow -Purl=https://cx.ejemplo -Porganization=UUID [-PmanagementPort=8099]
+tasks.register<JavaExec>("mvpFlow") {
+    description = "Recorre el MVP de principio a fin contra un servidor de ensayo."
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "org.stuvvion.cx.support.MvpFlowKt"
+    javaLauncher = javaToolchains.launcherFor(java.toolchain)
+    jvmArgs("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8")
+    systemProperty("management.host", "0.0.0.0")
+    systemProperty("management.port", findProperty("managementPort") ?: "8099")
+    args(findProperty("url") ?: "", findProperty("organization") ?: "")
+}
+
 // Requiere Docker. Ejecutar: ./gradlew loadTest -Pscenario=desk|dialer|media [-Psteps=100,200,400]
 tasks.register<JavaExec>("loadTest") {
     description = "Prueba de carga en local contra el jar real. No toca servidores ni carriers."

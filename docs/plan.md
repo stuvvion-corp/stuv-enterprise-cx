@@ -45,7 +45,7 @@ Completado:
 - **Autorización por institución** en todo lo anterior.
 
 Pendiente de las secciones 7 y 8 de la especificación:
-- **Para publicar páginas en producción:** el proxy debe dirigir `/p/` a este servicio, fijar `X-Real-IP` y declararlo en `CX_CLIENT_IP_HEADER`. Se hace en `stuvvion-infra`; aquí no se ha tocado. Sin esa cabecera, detrás del proxy el tope por visitante puede contar a todas las visitas como una sola o dejarse engañar.
+- **Para publicar páginas en producción:** el proxy debe dirigir `/p/` a este servicio, fijar `X-Real-IP` y declararlo en `CX_CLIENT_IP_HEADER`. Ya está preparado en `stuvvion-infra` (`servidor-app/STUVCX-DESPLIEGUE.md`), sin aplicar todavía. Sin esa cabecera, detrás del proxy el tope por visitante puede contar a todas las visitas como una sola o dejarse engañar.
 - El tope de envíos vive en memoria de cada réplica, y un ataque desde muchas direcciones puede agotar el de una página. Si ocurre, hará falta protección en el borde (WAF o CAPTCHA).
 - Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
 - Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
