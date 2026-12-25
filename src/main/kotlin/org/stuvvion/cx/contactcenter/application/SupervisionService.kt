@@ -43,7 +43,11 @@ class SupervisionService(
     private val supervision: SupervisionRepository, private val desk: DeskRepository, private val service: DeskService, private val catalog: CatalogRepository, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal,
     private val telephony: Telephony, private val clock: Clock,
-) : AttendedCalls {
+) : AttendedCalls, LiveSource {
+    override val topic = Topic.SUPERVISION
+    override val pace: Duration = Duration.ofSeconds(2)
+    override suspend fun view(caller: Caller, id: UUID?): LiveView = live(caller).let { LiveView(it, it.copy(now = Instant.EPOCH), emptySet(), Duration.ofSeconds(10)) }
+
     suspend fun live(caller: Caller): Live = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val now = clock.instant()
         service.releaseAbsent(caller.tenantId, now)
