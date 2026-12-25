@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
+import org.stuvvion.cx.audit.api.AuditSignals
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
@@ -108,6 +109,10 @@ import org.stuvvion.cx.ingestion.application.MalwareScanner
 import org.stuvvion.cx.ingestion.application.Spool
 import org.stuvvion.cx.ingestion.application.TemplateRepository
 import org.stuvvion.cx.ingestion.application.TemplateService
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.application.LockGuard
+import org.stuvvion.cx.locks.application.LockRepository
+import org.stuvvion.cx.locks.application.LockService
 import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
@@ -129,6 +134,7 @@ import org.stuvvion.cx.omnichannel.application.Keeper
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.operations.api.Tasks
+import org.stuvvion.cx.operations.api.WorkCalendar
 import org.stuvvion.cx.operations.application.QueueService
 import org.stuvvion.cx.operations.application.TaskService
 import org.stuvvion.cx.operations.application.WorkItemRepository
@@ -145,6 +151,11 @@ import org.stuvvion.cx.revenue.application.LedgerService
 import org.stuvvion.cx.revenue.application.RatingService
 import org.stuvvion.cx.revenue.application.RevenueJournal
 import org.stuvvion.cx.revenue.application.SettlementService
+import org.stuvvion.cx.security.api.Alerts
+import org.stuvvion.cx.security.application.AlertRecorder
+import org.stuvvion.cx.security.application.SecurityDesk
+import org.stuvvion.cx.security.application.SecurityRepository
+import org.stuvvion.cx.security.application.SecurityWatch
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
 import org.stuvvion.cx.shared.application.ProfileDirectory
@@ -199,17 +210,26 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
         members: MemberRepository, roles: RoleRepository, security: AccessSecurityRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
-        access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, security, policy, profiles, access, audit, events, tx, clock)
+        locks: LockGuard, access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = MemberService(members, roles, security, policy, profiles, locks, access, audit, events, tx, clock)
     @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
     @Bean fun roleService(roles: RoleRepository, access: AccessService, audit: AuditRecorder) = RoleService(roles, access, audit)
-    @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
-        ConfigurationService(settings, changes, access, access, audit, clock)
+    @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, locks: LockGuard, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        ConfigurationService(settings, changes, access, locks, access, audit, clock)
     @Bean fun organizationService(repository: OrganizationRepository, access: AccessService, audit: AuditRecorder) = OrganizationService(repository, access, access, audit)
     @Bean fun tenantService(
         tenants: TenantRepository, access: AccessService, profiles: ProfileDirectory, audit: AuditRecorder, tx: TenantTransaction, clock: Clock,
         @Value("\${cx.provisioning.allowed-organizations:}") allowed: List<String>,
     ) = TenantService(tenants, access, access, profiles, audit, tx, clock, allowed.filter { it.isNotBlank() }.map { UUID.fromString(it.trim()) }.toSet())
+
+    // ---- alertas, incidentes y bloqueos ----
+    @Bean fun alertRecorder(repository: SecurityRepository, clock: Clock) = AlertRecorder(repository, clock)
+    @Bean fun securityWatch(signals: AuditSignals, alerts: Alerts, tx: TenantTransaction, clock: Clock) = SecurityWatch(signals, alerts, tx, clock)
+    @Bean fun securityDesk(repository: SecurityRepository, calendar: WorkCalendar, settings: R2dbcSettingRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        SecurityDesk(repository, access, calendar, settings, access, audit, clock)
+    @Bean fun lockGuard(repository: LockRepository, alerts: Alerts, tx: TenantTransaction, clock: Clock) = LockGuard(repository, alerts, tx, clock)
+    /** Lo que se puede bloquear es cada servicio que implementa [LockTarget]. */
+    @Bean fun lockService(guard: LockGuard, repository: LockRepository, targets: List<LockTarget>, access: AccessService, alerts: Alerts, audit: AuditRecorder, clock: Clock) = LockService(guard, repository, targets, access, alerts, audit, clock)
 
     // ---- eventos ----
     @Bean fun eventPublisher(repository: EventRepository, clock: Clock) = OutboxPublisher(repository, clock)
@@ -218,13 +238,13 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     // ---- clientes ----
     @Bean fun customerService(
-        customers: CustomerRepository, matches: MatchRepository, segments: SegmentRepository, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock,
-    ) = CustomerService(customers, matches, segments, institutions, access, audit, clock)
+        customers: CustomerRepository, matches: MatchRepository, segments: SegmentRepository, institutions: OrganizationService, locks: LockGuard, access: AccessService, audit: AuditRecorder, clock: Clock,
+    ) = CustomerService(customers, matches, segments, institutions, locks, access, audit, clock)
     @Bean fun timelineConsumer(customers: CustomerRepository) = TimelineConsumer(customers)
 
     // ---- growth ----
     @Bean fun growthJournal(audit: AuditRecorder, history: HistoryRepository, events: EventPublisher, clock: Clock) = GrowthJournal(audit, history, events, clock)
-    @Bean fun campaignService(campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal) = CampaignService(campaigns, institutions, access, journal)
+    @Bean fun campaignService(campaigns: CampaignRepository, institutions: OrganizationService, locks: LockGuard, access: AccessService, journal: GrowthJournal) = CampaignService(campaigns, institutions, locks, access, journal)
     @Bean fun salesService(sales: SalesRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
         SalesService(sales, customers, institutions, access, journal, clock)
     @Bean fun leadService(
@@ -250,9 +270,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)
     @Bean fun catalogService(catalog: CatalogRepository, desk: DeskRepository, access: AccessService, journal: ContactJournal) = CatalogService(catalog, desk, access, access, journal)
     @Bean fun contactCampaignService(
-        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal,
+        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, locks: LockGuard, access: AccessService, journal: ContactJournal,
         telephony: Telephony, clock: Clock,
-    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, telephony, clock)
+    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, locks, access, journal, telephony, clock)
     @Bean fun deskService(
         desk: DeskRepository, campaigns: ContactCampaignRepository, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
         access: AccessService, journal: ContactJournal, events: EventPublisher, picker: ContactPicker, telephony: Telephony, clock: Clock,
@@ -288,8 +308,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         StatusService(statuses, institutions, settings, access, journal, clock)
     @Bean fun operationService(
         operations: OperationRepository, statuses: StatusRepository, deliveries: DeliveryRepository, sales: Sales, customers: Customers, tasks: Tasks, institutions: OrganizationService, settings: R2dbcSettingRepository,
-        access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
-    ) = OperationService(operations, statuses, deliveries, sales, customers, tasks, institutions, settings, access, journal, tx, clock)
+        locks: LockGuard, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = OperationService(operations, statuses, deliveries, sales, customers, tasks, institutions, settings, locks, access, journal, tx, clock)
     @Bean fun deliveryService(
         deliveries: DeliveryRepository, operations: OperationRepository, statuses: StatusRepository, service: OperationService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
         journal: BackofficeJournal, clock: Clock,
@@ -298,8 +318,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         cases: CaseRepository, operations: OperationRepository, customers: Customers, tasks: Tasks, institutions: OrganizationService, access: AccessService, journal: BackofficeJournal, clock: Clock,
     ) = CaseService(cases, operations, customers, tasks, institutions, access, journal, clock)
     @Bean fun reconciliationService(
-        repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
-    ) = ReconciliationService(repository, sales, institutions, settings, access, journal, tx, clock)
+        repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, locks: LockGuard, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = ReconciliationService(repository, sales, institutions, settings, locks, access, journal, tx, clock)
 
     // ---- ingresos ----
     @Bean fun revenueJournal(audit: AuditRecorder, events: EventPublisher) = RevenueJournal(audit, events)
@@ -385,8 +405,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun templateService(templates: TemplateRepository, files: FileTools, spool: Spool, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
         TemplateService(templates, files, spool, institutions, access, access, audit, clock)
     @Bean fun batchService(
-        batches: BatchRepository, templates: TemplateRepository, intake: IntakeService, spool: Spool, institutions: OrganizationService, access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
-    ) = BatchService(batches, templates, intake, spool, institutions, access, tx, audit, clock)
+        batches: BatchRepository, templates: TemplateRepository, intake: IntakeService, spool: Spool, institutions: OrganizationService, locks: LockGuard, access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
+    ) = BatchService(batches, templates, intake, spool, institutions, locks, access, tx, audit, clock)
     @Bean fun channelService(
         channels: IntakeChannelRepository, batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, spool: Spool, secrets: ChannelSecrets, institutions: OrganizationService,
         access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,

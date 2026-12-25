@@ -17,6 +17,12 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
@@ -33,8 +39,8 @@ data class LoadResult(val added: Long, val already: Long, val withoutPhone: Long
 /** Campañas de contacto: a quién se llama, quién lo hace, cuándo y cómo se registra. Las de captación de leads son de Growth. */
 class ContactCampaignService(
     private val campaigns: ContactCampaignRepository, private val catalog: CatalogRepository, private val desk: DeskRepository, private val customers: Customers,
-    private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal, private val telephony: Telephony, private val clock: Clock,
-) {
+    private val institutions: Institutions, private val locks: Locks, private val gate: AccessGate, private val journal: ContactJournal, private val telephony: Telephony, private val clock: Clock,
+) : LockTarget {
     suspend fun all(caller: Caller): List<CampaignView> = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor -> campaigns.all(caller.tenantId, institutions.scope(caller, actor)) }
 
     /** La institución y el código no cambian después: identifican de quién son los datos y los reportes. */
@@ -50,6 +56,7 @@ class ContactCampaignService(
     }
 
     suspend fun update(caller: Caller, id: UUID, plan: CampaignPlan, version: Long): Campaign = gate.allow(caller, Permission.CONTACT_MANAGE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         catalog.lock(caller.tenantId)
         val before = visible(caller, actor, id)
         if (before.status == CampaignStatus.FINISHED) throw ConflictException("La campaña ya terminó.")
@@ -64,6 +71,7 @@ class ContactCampaignService(
     }
 
     suspend fun changeStatus(caller: Caller, id: UUID, status: CampaignStatus, version: Long): Campaign = gate.allow(caller, Permission.CONTACT_MANAGE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         catalog.lock(caller.tenantId)
         val before = visible(caller, actor, id)
         if (!before.status.canBecome(status)) throw ConflictException("La campaña no puede pasar a ese estado desde el actual.")
@@ -88,6 +96,7 @@ class ContactCampaignService(
         if (campaign.plan.direction != Direction.OUTBOUND) throw ConflictException("Solo las campañas de salida tienen base de clientes.")
         if (campaign.status == CampaignStatus.FINISHED) throw ConflictException("La campaña ya terminó.")
         checkPriority(priority)
+        locks.requireFree(caller, actor, lockType, id)
         val now = clock.instant()
         var result = LoadResult(0, 0, 0, 0)
         var after: UUID? = null
@@ -121,6 +130,13 @@ class ContactCampaignService(
     }
 
     // ---- interno ----
+    override val lockKind get() = LockKind.CAMPAIGN
+    override val lockType get() = "contact_campaign"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.CONTACT_MANAGE)
+        return visible(caller, actor, lockId(id)).let { Lockable(it.id.toString(), it.plan.name) }
+    }
+
     private suspend fun checked(caller: Caller, plan: CampaignPlan): CampaignPlan {
         if (catalog.queues(caller.tenantId).none { it.id == plan.queueId }) throw InvalidInputException("No existe esa cola.")
         val roots = catalog.dispositions(caller.tenantId).filter { it.plan.parentId == null }.map { it.id }.toSet()

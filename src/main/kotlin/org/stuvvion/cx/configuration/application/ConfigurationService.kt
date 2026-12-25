@@ -12,6 +12,11 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
@@ -42,8 +47,8 @@ data class Setting(val key: String, val description: String, val value: Any, val
 
 class ConfigurationService(
     private val repository: SettingRepository, private val changes: ConfigChangeRepository, private val directory: Directory,
-    private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock,
-) {
+    private val locks: Locks, private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock,
+) : LockTarget {
     suspend fun all(caller: Caller): List<Setting> = gate.allow(caller, Permission.CONFIGURATION_READ) {
         val current = repository.current(caller.tenantId).associateBy { it.key }
         val pending = changes.pending(caller.tenantId).associateBy { it.key }
@@ -94,6 +99,13 @@ class ConfigurationService(
 
     private fun setting(key: String) = SettingKey.of(key) ?: throw NotFoundException("No existe esa configuración.")
 
+    override val lockKind get() = LockKind.RESOURCE
+    override val lockType get() = "setting"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.CONFIGURATION_MANAGE)
+        return setting(id).let { Lockable(it.key, it.description.take(200)) }
+    }
+
     private suspend fun pendingChange(caller: Caller, id: UUID): ConfigChange {
         val change = changes.find(caller.tenantId, id) ?: throw NotFoundException("No existe esa solicitud.")
         if (change.status != ChangeStatus.PENDING) throw ConflictException("La solicitud ya se resolvió.")
@@ -114,6 +126,7 @@ class ConfigurationService(
 
     /** Aplica el cambio, o lo deja propuesto si el espacio exige aprobación. */
     private suspend fun submit(caller: Caller, actor: Actor, key: SettingKey, value: Any, expectedVersion: Int, restoredFrom: Int?): Setting {
+        locks.requireFree(caller, actor, lockType, key.key)
         changes.lock(caller.tenantId)
         val current = repository.current(caller.tenantId).associateBy { it.key }
         val version = current[key.key]?.version ?: 0

@@ -13,6 +13,8 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.ImportOutcome
 import org.stuvvion.cx.customer.api.ImportedCustomer
 import org.stuvvion.cx.customer.api.NewCustomer
+import org.stuvvion.cx.customer.api.Purpose
+import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.api.documentType
@@ -26,8 +28,6 @@ import org.stuvvion.cx.customer.domain.Match
 import org.stuvvion.cx.customer.domain.MatchStatus
 import org.stuvvion.cx.customer.domain.Product
 import org.stuvvion.cx.customer.domain.ProductKind
-import org.stuvvion.cx.customer.api.Purpose
-import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.domain.Relation
 import org.stuvvion.cx.customer.domain.Segment
 import org.stuvvion.cx.customer.domain.SegmentCriteria
@@ -36,6 +36,12 @@ import org.stuvvion.cx.customer.domain.masked
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
@@ -62,8 +68,8 @@ enum class InteractionType { NOTE, CALL, EMAIL, MESSAGE, MEETING, COMPLAINT }
 
 class CustomerService(
     private val customers: CustomerRepository, private val matches: MatchRepository, private val segments: SegmentRepository,
-    private val institutions: Institutions, private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock,
-) : Customers {
+    private val institutions: Institutions, private val locks: Locks, private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock,
+) : Customers, LockTarget {
     // ---- consulta ----
     /** Un documento completo o un dato de contacto en la búsqueda encuentra la ficha; el documento nunca se busca por partes. */
     suspend fun page(caller: Caller, search: String?, criteria: SegmentCriteria, after: UUID?, limit: Int): List<Customer> = gate.allow(caller, Permission.CUSTOMERS_READ) { actor ->
@@ -84,7 +90,7 @@ class CustomerService(
 
     /** [documentNumber] null conserva el documento actual: quien lo ve enmascarado puede editar el resto. */
     suspend fun update(caller: Caller, id: UUID, name: String, documentType: DocumentType?, documentNumber: String?, version: Long): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
-        val before = visible(caller, actor, id)
+        val before = editable(caller, actor, id)
         val after = before.copy(name = requiredText(name, "Nombre", 160), document = document(documentType, documentNumber) ?: before.document, version = version)
         if (!customers.update(caller.tenantId, after)) throw staleVersion()
         record(caller, actor, "customer.updated", before.id, snapshot(before), snapshot(after))
@@ -93,7 +99,7 @@ class CustomerService(
     }
 
     suspend fun addContact(caller: Caller, id: UUID, type: ContactType, value: String, label: String): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
-        val customer = visible(caller, actor, id)
+        val customer = editable(caller, actor, id)
         val contact = contact(type, value, label)
         customers.saveContact(caller.tenantId, customer.id, contact)
         record(caller, actor, "customer.contact_added", customer.id, after = mapOf("type" to type.name, "value" to masked(contact.value)))
@@ -102,14 +108,14 @@ class CustomerService(
     }
 
     suspend fun removeContact(caller: Caller, id: UUID, contactId: UUID): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
-        val customer = visible(caller, actor, id)
+        val customer = editable(caller, actor, id)
         val removed = customers.deactivateContact(caller.tenantId, customers.family(caller.tenantId, customer.id), contactId) ?: throw NotFoundException("No existe ese dato de contacto.")
         record(caller, actor, "customer.contact_removed", customer.id, before = mapOf("type" to removed.type.name, "value" to masked(removed.value)))
         profileOf(caller, actor, customer)
     }
 
     suspend fun addProduct(caller: Caller, id: UUID, kind: ProductKind, name: String, reference: String?, openedOn: LocalDate?): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
-        val customer = visible(caller, actor, id)
+        val customer = editable(caller, actor, id)
         val product = Product(UUID.randomUUID(), kind, requiredText(name, "Nombre"), optionalText(reference, "Referencia", 60), openedOn, true, 1)
         customers.insert(caller.tenantId, customer.id, product)
         record(caller, actor, "customer.product_added", customer.id, after = mapOf("kind" to kind.name, "name" to product.name, "reference" to product.reference?.let(::masked)))
@@ -117,7 +123,7 @@ class CustomerService(
     }
 
     suspend fun setProductActive(caller: Caller, id: UUID, productId: UUID, active: Boolean, version: Long): Profile360 = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->
-        val customer = visible(caller, actor, id)
+        val customer = editable(caller, actor, id)
         val family = customers.family(caller.tenantId, customer.id)
         val before = customers.products(caller.tenantId, family).find { it.id == productId } ?: throw NotFoundException("No existe ese producto.")
         if (!customers.setProductActive(caller.tenantId, family, productId, active, version)) throw staleVersion()
@@ -171,8 +177,8 @@ class CustomerService(
         matches.lock(caller.tenantId)
         val match = pendingMatch(caller, matchId)
         if (survivorId != match.customerA && survivorId != match.customerB) throw InvalidInputException("Elige una de las dos fichas.")
-        val survivor = visible(caller, actor, survivorId)
-        val source = visible(caller, actor, if (survivorId == match.customerA) match.customerB else match.customerA)
+        val survivor = editable(caller, actor, survivorId)
+        val source = editable(caller, actor, if (survivorId == match.customerA) match.customerB else match.customerA)
         if (survivor.kind != source.kind) throw ConflictException("Una persona y una empresa no se pueden unir. Descarta la coincidencia o corrige la ficha.")
         val (kept, other) = survivor.document to source.document
         if (kept != null && other != null && kept.type == other.type && kept != other) throw ConflictException("Tienen documentos distintos del mismo tipo: no son el mismo cliente.")
@@ -331,6 +337,16 @@ class CustomerService(
     /** Lo que no se puede ver no existe: así no se revela que un cliente está en otra institución. */
     private suspend fun visible(caller: Caller, actor: Actor, id: UUID): Customer =
         current(caller.tenantId, id)?.takeIf { institutions.scope(caller, actor).sees(it.institutionId) } ?: throw NotFoundException("No existe ese cliente.")
+
+    /** Un consentimiento o una nota se registran aunque otra persona tenga la ficha: retirar un permiso no espera a nadie. */
+    private suspend fun editable(caller: Caller, actor: Actor, id: UUID): Customer = visible(caller, actor, id).also { locks.requireFree(caller, actor, lockType, it.id) }
+
+    override val lockKind get() = LockKind.RECORD
+    override val lockType get() = "customer"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.CUSTOMERS_MANAGE)
+        return visible(caller, actor, lockId(id)).let { Lockable(it.id.toString(), it.name) }
+    }
 
     private suspend fun pendingMatch(caller: Caller, id: UUID): Match {
         val match = matches.find(caller.tenantId, id) ?: throw NotFoundException("No existe esa coincidencia.")

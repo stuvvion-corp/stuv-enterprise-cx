@@ -18,6 +18,12 @@ import org.stuvvion.cx.identity.api.PortalRole
 import org.stuvvion.cx.identity.domain.Member
 import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -30,14 +36,15 @@ import org.stuvvion.cx.shared.domain.staleVersion
 
 class MemberService(
     private val members: MemberRepository, private val roles: RoleRepository, private val security: AccessSecurityRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
-    private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
-) : PortalPeople {
+    private val locks: Locks, private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
+) : PortalPeople, LockTarget {
     suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
         members.page(caller.tenantId, filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
     }
 
     /** El nombre con el que se la ve en CX; el de su cuenta STUVVION no cambia. */
     suspend fun rename(caller: Caller, id: UUID, displayName: String, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         val before = manageable(caller, actor, id)
         val after = save(caller, before.copy(displayName = requiredText(displayName, "Nombre"), version = version))
         audit.record(actor.entry(caller, "member.renamed", "member", id, mapOf("displayName" to before.displayName), mapOf("displayName" to after.displayName)))
@@ -74,6 +81,7 @@ class MemberService(
         events.publish(DomainEvent(caller.tenantId, INVITATION_EVENT, id, actor.email, caller.correlationId, emptyMap()))
 
     suspend fun changeRoles(caller: Caller, id: UUID, roleIds: Set<UUID>, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         members.lockAdministration(caller.tenantId)
         val before = manageable(caller, actor, id)
         val granted = grantable(caller, actor, roleIds)
@@ -84,6 +92,7 @@ class MemberService(
         after
     }
 
+    /** Quitar un acceso no espera a que nadie suelte un bloqueo. */
     suspend fun suspendAccess(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> suspendAccess(caller, actor, id, version) }
 
     private suspend fun suspendAccess(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
@@ -100,6 +109,7 @@ class MemberService(
     suspend fun reactivate(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> reactivate(caller, actor, id, version) }
 
     private suspend fun reactivate(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
+        locks.requireFree(caller, actor, lockType, id)
         val before = manageable(caller, actor, id)
         if (before.status != MemberStatus.SUSPENDED) throw ConflictException("El acceso no está suspendido.")
         requireAllowedDomain(before.email)
@@ -167,6 +177,13 @@ class MemberService(
         security.unlink(caller.tenantId, id)
         security.revokeSessions(caller.tenantId, id, clock.instant())
         audit.record(actor.entry(caller, "member.company_unlinked", "member", id))
+    }
+
+    override val lockKind get() = LockKind.USER
+    override val lockType get() = "member"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.MEMBERS_MANAGE)
+        return manageable(caller, actor, lockId(id)).let { Lockable(it.id.toString(), it.displayName) }
     }
 
     private suspend fun save(caller: Caller, member: Member): Member {

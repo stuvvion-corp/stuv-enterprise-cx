@@ -22,6 +22,12 @@ import org.stuvvion.cx.ingestion.domain.RowStatus
 import org.stuvvion.cx.ingestion.domain.RowValidator
 import org.stuvvion.cx.ingestion.domain.StoredFile
 import org.stuvvion.cx.ingestion.domain.TemplatePlan
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -42,8 +48,8 @@ data class RecordView(val batchId: UUID, val institutionName: String?, val fileN
 /** Lotes, para el equipo y para el portal bancario. La diferencia está solo en [DataView]: quien entra por el portal ve lo de sus instituciones y nada más. */
 class BatchService(
     private val batches: BatchRepository, private val templates: TemplateRepository, private val intake: IntakeService, private val spool: Spool, private val institutions: Institutions,
-    private val gate: AccessGate, private val tx: TenantTransaction, private val audit: AuditTrail, private val clock: Clock,
-) {
+    private val locks: Locks, private val gate: AccessGate, private val tx: TenantTransaction, private val audit: AuditTrail, private val clock: Clock,
+) : LockTarget {
     // ---- recepción por la aplicación ----
     suspend fun upload(caller: Caller, institutionId: UUID?, templateId: UUID?, name: String, content: Flow<ByteArray>): BatchSummary {
         // Antes de recibir nada: quien no puede subir no ocupa disco.
@@ -137,6 +143,7 @@ class BatchService(
 
     /** [values] son los campos corregidos, por identificador; null deja el campo vacío. Lo que venía en el archivo no cambia. */
     suspend fun correct(caller: Caller, id: UUID, number: Int, values: Map<String, String?>, version: Long): RowView = gate.allowAny(caller, setOf(Permission.INGESTION_OPERATE, Permission.BANK_CORRECT)) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         val view = viewOf(caller, actor)
         val batch = visible(caller, view, id, lock = true)
         if (batch.status != BatchStatus.REVIEW) throw ConflictException("Solo se corrigen registros de un lote en revisión.")
@@ -194,6 +201,7 @@ class BatchService(
 
     /** Lee otra vez el mismo original, en un lote nuevo; el anterior se descarta y conserva su resultado. */
     suspend fun reprocess(caller: Caller, id: UUID, templateId: UUID?): BatchDetail = gate.allow(caller, Permission.INGESTION_OPERATE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         val old = visible(caller, viewOf(caller, actor), id, lock = true)
         if (old.quarantine != null && !old.released) throw ConflictException("El archivo está en cuarentena.")
         if (old.status !in setOf(BatchStatus.REVIEW, BatchStatus.NEEDS_TEMPLATE, BatchStatus.FAILED, BatchStatus.DISCARDED)) throw ConflictException("Este lote no se puede volver a procesar.")
@@ -216,9 +224,17 @@ class BatchService(
     }
 
     private suspend fun decide(caller: Caller, permission: Permission, id: UUID, change: suspend (Actor, Batch) -> Batch): BatchDetail = gate.allow(caller, permission) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         val after = change(actor, visible(caller, viewOf(caller, actor), id, lock = true))
         batches.save(caller.tenantId, after)
         detail(caller, after)
+    }
+
+    override val lockKind get() = LockKind.IMPORT
+    override val lockType get() = "import_batch"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.INGESTION_OPERATE)
+        return visible(caller, viewOf(caller, actor), lockId(id)).let { Lockable(it.id.toString(), batches.file(caller.tenantId, it.fileId)!!.name) }
     }
 
     private suspend fun detail(caller: Caller, batch: Batch) = BatchDetail(batches.summary(caller.tenantId, batch.id)!!, batches.children(caller.tenantId, batch.id))

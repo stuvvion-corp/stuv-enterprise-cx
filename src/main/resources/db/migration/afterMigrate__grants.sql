@@ -47,3 +47,7 @@ GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
 GRANT UPDATE ON member_second_step, session_proof, access_rule, sso_provider, sso_login, sso_session TO stuvcx_app;
 GRANT DELETE ON member_second_step, member_recovery_code, session_proof, sso_identity, sso_login, sso_session TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION sso_tenant(text) TO stuvcx_app;
+-- Bloqueos, alertas e incidentes.
+GRANT USAGE ON SEQUENCE lock_fence TO stuvcx_app;
+GRANT UPDATE ON resource_lock, security_alert, security_incident TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_expired_locks(), frequent_denials(timestamptz, int) TO stuvcx_app;
