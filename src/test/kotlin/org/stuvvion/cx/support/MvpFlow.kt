@@ -27,11 +27,13 @@ class MvpFlow(override val http: WebTestClient, private val owner: Person, priva
     private val desk = "/api/v1/contact-center"
     private val office = "/api/v1/backoffice"
     private val files = "/api/v1/ingestion"
+    private val revenue = "/api/v1/revenue"
     private lateinit var bank: String
     private lateinit var manager: Person
     private lateinit var agent: Person
     private lateinit var operator: Person
     private lateinit var banker: Person
+    private lateinit var billing: Person
 
     private fun JsonNode.version() = this["version"].longValue()
 
@@ -43,8 +45,9 @@ class MvpFlow(override val http: WebTestClient, private val owner: Person, priva
         step("Recibir los resultados del banco y actualizar estados") { bankResults(customer) }
         step("Gestionar la entrega con sus tareas", ::deliver)
         step("Registrar la activación", ::activate)
-        // Cuando exista el módulo de ingresos (Fase 10), aquí va la elegibilidad de facturación.
+        val contract = step("Acordar con el banco qué se cobra", ::contract)
         step("Conciliar y generar los reportes") { reconcile(customer) }
+        step("Comprobar que la activación se puede facturar") { billing(contract) }
         step("Nadie ve lo que no le corresponde", ::boundaries)
     }
 
@@ -61,9 +64,10 @@ class MvpFlow(override val http: WebTestClient, private val owner: Person, priva
             "agente" to role(owner, "Agente", "contact.agent", "customers.read", "growth.read", "sales.manage"),
             "operaciones" to role(owner, "Operaciones", "backoffice.read", "backoffice.operate", "backoffice.statuses", "backoffice.reconcile", "ingestion.read", "ingestion.operate", "tasks.work", "tasks.manage", "workflows.read", "workflows.manage", "workflows.publish"),
             "banco" to role(owner, "Banco", "bank.portal", "bank.upload"),
+            "facturacion" to role(owner, "Facturación", "revenue.contracts", "revenue.bill"),
         ).map { (name, role) -> join(owner, role, name) }
         owner.put("/api/v1/institutions/$bank/members", mapOf("memberIds" to people.map { it.second })).ok()
-        people.map { it.first }.let { (first, second, third, fourth) -> manager = first; agent = second; operator = third; banker = fourth }
+        people.map { it.first }.let { (first, second, third, fourth, fifth) -> manager = first; agent = second; operator = third; banker = fourth; billing = fifth }
         agentId = people[1].second
         operatorId = people[2].second
         agent.post("/api/v1/roles", mapOf("name" to "Propio", "permissions" to listOf("roles.manage"))).ok(403)
@@ -170,6 +174,28 @@ class MvpFlow(override val http: WebTestClient, private val owner: Person, priva
         val waiting = operator.get("$office/bank-statuses").ok().toList().map { it["status"] }.single { it.text("original") == "ACT" }
         operator.put("$office/bank-statuses/${waiting.text("id")}", mapOf("statusId" to status("Activada"), "version" to waiting.version())).ok()
         eventually("la activación") { operation()["view"]["operation"]["activatedOn"].takeIf { !it.isNull } }
+    }
+
+    /** Cobra el 10 % de cada venta activada, y solo después de conciliar. */
+    private fun contract(): String {
+        val rule = mapOf("key" to "activacion", "name" to "Activación", "milestone" to "ACTIVATED", "levels" to listOf(mapOf("percent" to "10")))
+        val plan = mapOf("rules" to listOf(rule), "requiresReconciliation" to true, "paymentDays" to 30)
+        val request = mapOf("institutionId" to bank, "code" to "C-1", "name" to "Colocación", "effectiveOn" to "$today", "plan" to plan)
+        val contract = billing.post("$revenue/contracts", request).ok(201)["view"]["contract"]
+        val publication = "$revenue/contracts/${contract.text("id")}/draft/publication"
+        billing.post(publication, mapOf("version" to contract.version())).ok(403) // lo aprueba otra persona
+        owner.post(publication, mapOf("version" to contract.version())).ok()
+        eventually("el cobro a la espera de la conciliación") { charge()?.takeIf { it.text("status") == "PENDING_RECONCILIATION" } }
+        return contract.text("id")
+    }
+    private fun charge() = billing.get("$revenue/lines?operationId=${operation()["view"]["operation"].text("id")}").ok().toList().singleOrNull()
+
+    private fun billing(contract: String) {
+        val charge = eventually("el cobro listo para facturar") { charge()?.takeIf { it.text("status") == "ELIGIBLE" } }
+        assertEquals("CHARGE" to "15.00", charge["line"].text("kind") to charge["line"].text("amount"))
+        val batch = billing.post("$revenue/batches", mapOf("contractId" to contract, "lastDay" to "$today")).ok(201)["view"]
+        assertEquals("15.00", batch.text("total"))
+        agent.get("$revenue/lines").ok(403)
     }
 
     private fun reconcile(customer: String) {
