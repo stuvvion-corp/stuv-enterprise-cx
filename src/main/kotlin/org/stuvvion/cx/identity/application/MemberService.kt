@@ -29,7 +29,7 @@ import org.stuvvion.cx.shared.domain.requiredText
 import org.stuvvion.cx.shared.domain.staleVersion
 
 class MemberService(
-    private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
+    private val members: MemberRepository, private val roles: RoleRepository, private val security: AccessSecurityRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory,
     private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
 ) : PortalPeople {
     suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
@@ -135,13 +135,38 @@ class MemberService(
         if (!profile.emailVerified) throw ForbiddenOperationException("Verifica tu correo en tu cuenta STUVVION antes de entrar.")
         val email = profile.email.trim().lowercase()
         return tx.inTenant(caller.tenantId) {
-            val invited = members.findByEmail(caller.tenantId, email)?.takeIf { it.status == MemberStatus.INVITED }
+            val invited = members.findByEmail(caller.tenantId, email)?.takeIf { it.joinable }
                 ?: throw ForbiddenOperationException("No hay una invitación pendiente para tu correo.")
             requireAllowedDomain(email)
-            val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = caller.subject, activatedAt = clock.instant()))
-            audit.record(after.toActor().entry(caller, "member.activated", "member", after.id, snapshot(invited), snapshot(after)))
+            val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = caller.subject, activatedAt = invited.activatedAt ?: clock.instant(), companySubject = false))
+            audit.record(after.toActor().entry(caller, if (invited.status == MemberStatus.INVITED) "member.activated" else "member.account_linked", "member", after.id, snapshot(invited), snapshot(after)))
             after
         }
+    }
+
+    /** Quien entra con el proveedor de su empresa, que ya respondió por su correo. Dentro de la transacción del tenant. */
+    suspend fun joinWithCompany(caller: Caller, invited: Member): Member {
+        requireAllowedDomain(invited.email)
+        val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = UUID.randomUUID(), activatedAt = clock.instant(), companySubject = true))
+        audit.record(after.toActor().entry(caller, "member.activated", "member", after.id, snapshot(invited), snapshot(after)))
+        return after
+    }
+
+    /** Quien perdió su teléfono y sus códigos de recuperación. Quien lo pide debe comprobar antes que es ella. */
+    suspend fun resetSecondStep(caller: Caller, id: UUID) = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        manageable(caller, actor, id)
+        if (id == actor.memberId) throw ConflictException("Desactiva el tuyo desde tu propia cuenta.")
+        if (!security.secondStepActive(caller.tenantId, id)) throw ConflictException("Esa persona no tiene activa la verificación en dos pasos.")
+        security.removeSecondStep(caller.tenantId, id)
+        audit.record(actor.entry(caller, "second_step.reset", "member", id))
+    }
+
+    /** Olvida quién es la persona para el proveedor de su empresa y cierra las sesiones abiertas con él. La próxima vez se vuelve a reconocer por su correo. */
+    suspend fun unlinkCompany(caller: Caller, id: UUID) = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        manageable(caller, actor, id)
+        security.unlink(caller.tenantId, id)
+        security.revokeSessions(caller.tenantId, id, clock.instant())
+        audit.record(actor.entry(caller, "member.company_unlinked", "member", id))
     }
 
     private suspend fun save(caller: Caller, member: Member): Member {

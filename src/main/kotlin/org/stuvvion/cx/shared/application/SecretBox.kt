@@ -2,7 +2,7 @@ package org.stuvvion.cx.shared.application
 
 import java.util.UUID
 
-/** Cifra lo que hay que poder leer después: las contraseñas de los carriers y de los teléfonos, y las claves de los canales. */
+/** Cifra lo que hay que poder leer después: las contraseñas de los carriers y de los teléfonos, las claves de los canales y las de verificación en dos pasos. */
 interface SecretBox {
     /** false = falta la clave en el servidor. */
     val ready: Boolean

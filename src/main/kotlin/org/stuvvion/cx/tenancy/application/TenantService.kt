@@ -8,6 +8,7 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Memberships
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.api.SecondStepNeed
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -25,10 +26,14 @@ interface TenantRepository {
 
 enum class AccessState { NOT_PROVISIONED, NOT_MEMBER, INVITED, SUSPENDED, ACTIVE }
 
-/** Lo primero que pide el cliente al entrar: decide qué pantalla mostrar. */
+/**
+ * Lo primero que pide el cliente al entrar: decide qué pantalla mostrar. [secondStep]: ENROLL = debe activar la verificación en dos pasos; VERIFY = debe escribir un código.
+ * [companyCode]: debe volver a entrar con el proveedor de su empresa, usando ese código de espacio. Mientras falte alguno de los dos, las demás peticiones se rechazan.
+ */
 data class Workspace(
     val state: AccessState, val canProvision: Boolean = false, val tenantName: String? = null,
     val memberId: UUID? = null, val email: String? = null, val displayName: String? = null, val permissions: List<String> = emptyList(),
+    val secondStep: SecondStepNeed = SecondStepNeed.NONE, val companyCode: String? = null,
 )
 
 class TenantService(
@@ -40,7 +45,7 @@ class TenantService(
             ?: return Workspace(AccessState.NOT_PROVISIONED, canProvision = caller.owner && caller.tenantId in allowedOrganizations)
         val (tenant, standing) = known
         standing.actor?.let { a ->
-            return Workspace(AccessState.ACTIVE, false, tenant.name, a.memberId, a.email, a.displayName, a.permissions.map(Permission::code).sorted())
+            return Workspace(AccessState.ACTIVE, false, tenant.name, a.memberId, a.email, a.displayName, a.permissions.map(Permission::code).sorted(), standing.secondStep, standing.companyCode)
         }
         if (standing.membership == Membership.SUSPENDED) return Workspace(AccessState.SUSPENDED, tenantName = tenant.name)
         val email = profiles.profileOf(caller).email.trim().lowercase()

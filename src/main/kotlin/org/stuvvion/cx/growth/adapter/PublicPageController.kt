@@ -9,7 +9,6 @@ import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.reactor.awaitSingle
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -23,6 +22,7 @@ import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.growth.application.PublicLandingService
 import org.stuvvion.cx.growth.application.PublicPage
 import org.stuvvion.cx.growth.application.Submission
+import org.stuvvion.cx.shared.adapter.ClientAddress
 import org.stuvvion.cx.shared.domain.InvalidInputException
 
 /** Tope de peticiones por clave y ventana. Vive en memoria: cada réplica cuenta las suyas. */
@@ -45,7 +45,7 @@ class RequestLimiter(private val clock: Clock, private val windowMillis: Long, p
  */
 @RestController
 @RequestMapping("/p/{slug}")
-class PublicPageController(private val pages: PublicLandingService, clock: Clock, @Value("\${cx.public.client-ip-header:}") private val ipHeader: String) {
+class PublicPageController(private val pages: PublicLandingService, clock: Clock, private val addresses: ClientAddress) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val visits = RequestLimiter(clock, 60_000)
     private val submissions = RequestLimiter(clock, 600_000)
@@ -90,9 +90,7 @@ class PublicPageController(private val pages: PublicLandingService, clock: Clock
         message(HttpStatus.INTERNAL_SERVER_ERROR, "Algo salió mal", "Vuelve a intentarlo en unos minutos.")
     }
 
-    /** Detrás de un proxy, la cabecera que este escribe siempre. Sin configurarla se usa la dirección de la conexión. */
-    private fun visitor(exchange: ServerWebExchange) =
-        ipHeader.takeIf { it.isNotBlank() }?.let { exchange.request.headers.getFirst(it) }?.take(64) ?: exchange.request.remoteAddress?.address?.hostAddress ?: "?"
+    private fun visitor(exchange: ServerWebExchange) = addresses.of(exchange) ?: "?"
 
     // ---- HTML ----
     private fun form(found: PublicPage, exchange: ServerWebExchange, values: Map<String, String>, chosen: Set<ContactChannel>, error: String?): ResponseEntity<String> {

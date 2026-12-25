@@ -67,6 +67,12 @@ class MemberController(private val members: MemberService) {
     @PostMapping("/{id}/invitation")
     suspend fun resendInvitation(caller: Caller, @PathVariable id: UUID) = members.resendInvitation(caller, id).toResponse()
 
+    @PostMapping("/{id}/second-step-reset") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun resetSecondStep(caller: Caller, @PathVariable id: UUID) = members.resetSecondStep(caller, id)
+
+    @PostMapping("/{id}/company-unlink") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun unlinkCompany(caller: Caller, @PathVariable id: UUID) = members.unlinkCompany(caller, id)
+
     /** Quien fue invitado entra por primera vez. */
     @PostMapping("/activation")
     suspend fun activate(caller: Caller) = members.activate(caller).toResponse()

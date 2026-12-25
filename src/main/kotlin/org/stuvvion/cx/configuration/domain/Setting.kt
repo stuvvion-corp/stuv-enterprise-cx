@@ -36,6 +36,12 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     CONVERSATIONS_PER_AGENT("omnichannel.conversationsPerAgent", "Conversaciones escritas que una persona recibe a la vez", 5, { value ->
         (value as? Int)?.takeIf { it in 1..50 } ?: throw InvalidInputException("Escribe de 1 a 50 conversaciones.")
     }),
+    SECOND_STEP("security.secondStep", "A quién se exige la verificación en dos pasos: optional = a quien la active, privileged = a quien tiene permisos delicados, all = a todos", "optional", { value ->
+        (value as? String)?.takeIf { it in setOf("optional", "privileged", "all") } ?: throw InvalidInputException("Valores admitidos: optional, privileged, all.")
+    }),
+    SECOND_STEP_HOURS("security.secondStepHours", "Horas que vale la verificación en dos pasos en una sesión", 12, { value ->
+        (value as? Int)?.takeIf { it in 1..720 } ?: throw InvalidInputException("Escribe de 1 a 720 horas.")
+    }),
     ALLOWED_EMAIL_DOMAINS("security.allowedEmailDomains", "Dominios de correo que pueden tener acceso (vacío = cualquiera)", emptyList<String>(), { value ->
         val list = value as? List<*> ?: throw InvalidInputException("Envía una lista de dominios.")
         if (list.size > 50) throw InvalidInputException("Máximo 50 dominios.")

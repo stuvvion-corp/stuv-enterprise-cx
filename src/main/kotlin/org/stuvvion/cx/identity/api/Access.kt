@@ -16,6 +16,8 @@ enum class Permission(val code: String, val description: String) {
     CONFIGURATION_MANAGE("configuration.manage", "Cambiar y revertir la configuración"),
     CONFIGURATION_APPROVE("configuration.approve", "Aprobar o rechazar cambios de configuración de otras personas"),
     AUDIT_READ("audit.read", "Consultar la auditoría"),
+    SECURITY_READ("security.read", "Ver las reglas de acceso y el inicio de sesión de la empresa"),
+    SECURITY_MANAGE("security.manage", "Configurar las reglas de acceso y el inicio de sesión de la empresa"),
     INSTITUTIONS_ALL("institutions.all", "Ver los datos comerciales de todas las instituciones"),
     CUSTOMERS_READ("customers.read", "Ver los clientes y su historial"),
     CUSTOMERS_MANAGE("customers.manage", "Crear y editar clientes, consentimientos y segmentos"),
@@ -64,7 +66,16 @@ enum class Permission(val code: String, val description: String) {
     /** Pensado para personas de una institución externa. */
     val portal get() = code.startsWith("bank.")
 
+    /** Da acceso a datos delicados o permite cambiar quién puede qué: son los que protege el segundo paso cuando no se exige a todos. */
+    val privileged get() = this in PRIVILEGED
+
     companion object {
+        private val PRIVILEGED by lazy {
+            setOf(
+                MEMBERS_MANAGE, ROLES_MANAGE, CONFIGURATION_MANAGE, CONFIGURATION_APPROVE, SECURITY_MANAGE, AUDIT_READ, CUSTOMERS_SENSITIVE, TELEPHONY_MANAGE, CALLS_MONITOR, RECORDINGS_LISTEN,
+                CHANNELS_MANAGE, INGESTION_OPERATE, INGESTION_APPROVE, INGESTION_CHANNELS, BANK_UPLOAD, BANK_CORRECT, BANK_USERS, BACKOFFICE_RECONCILE, REVENUE_APPROVE, WORKFLOWS_PUBLISH,
+            )
+        }
         private val byCode = entries.associateBy { it.code }
         fun of(code: String): Permission? = byCode[code]
     }
@@ -82,8 +93,10 @@ interface AccessGate {
 
 enum class Membership { NONE, INVITED, ACTIVE, SUSPENDED }
 
-/** [actor] solo existe cuando la persona está activa. */
-data class Standing(val membership: Membership, val actor: Actor? = null)
+enum class SecondStepNeed { NONE, ENROLL, VERIFY }
+
+/** [actor] solo existe cuando la persona está activa. [companyCode] = debe entrar con el proveedor de su empresa, y todavía no lo hizo. */
+data class Standing(val membership: Membership, val actor: Actor? = null, val secondStep: SecondStepNeed = SecondStepNeed.NONE, val companyCode: String? = null)
 
 data class PersonRef(val id: UUID, val name: String)
 
@@ -104,6 +117,8 @@ interface Directory {
     suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
     /** Personas no suspendidas. */
     suspend fun present(tenantId: UUID): Set<UUID>
+    /** La persona tiene activa la verificación en dos pasos. */
+    suspend fun secondStepActive(tenantId: UUID, memberId: UUID): Boolean
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
 }

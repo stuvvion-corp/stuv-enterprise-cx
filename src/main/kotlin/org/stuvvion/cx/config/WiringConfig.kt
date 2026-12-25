@@ -76,11 +76,20 @@ import org.stuvvion.cx.growth.application.SalesRepository
 import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
+import org.stuvvion.cx.identity.adapter.HmacCompanyTokens
+import org.stuvvion.cx.identity.application.AccessRuleService
+import org.stuvvion.cx.identity.application.AccessSecurityRepository
 import org.stuvvion.cx.identity.application.AccessService
+import org.stuvvion.cx.identity.application.CompanyTokens
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
 import org.stuvvion.cx.identity.application.RoleRepository
+import org.stuvvion.cx.identity.application.OidcClient
 import org.stuvvion.cx.identity.application.RoleService
+import org.stuvvion.cx.identity.application.SecondStepService
+import org.stuvvion.cx.identity.application.SpaceDirectory
+import org.stuvvion.cx.identity.application.SsoService
+import org.stuvvion.cx.identity.application.SsoSettings
 import org.stuvvion.cx.ingestion.adapter.ClamAvScanner
 import org.stuvvion.cx.ingestion.adapter.LocalFileTools
 import org.stuvvion.cx.ingestion.adapter.MailIntake
@@ -178,13 +187,20 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun auditRecorder(repository: AuditRepository, clock: Clock) = AuditRecorder(repository, clock)
-    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
-        AccessService(members, roles, audit, tx, clock)
+    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, security: AccessSecurityRepository, settings: R2dbcSettingRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
+        AccessService(members, roles, security, settings, settings, audit, tx, clock)
+    @Bean fun secondStepService(access: AccessService, security: AccessSecurityRepository, box: SecretBox, audit: AuditRecorder, clock: Clock) = SecondStepService(access, security, box, audit, clock)
+    @Bean fun accessRuleService(security: AccessSecurityRepository, roles: RoleRepository, access: AccessService, audit: AuditRecorder, clock: Clock) = AccessRuleService(security, roles, access, audit, clock)
+    @Bean fun companyTokens(box: SecretBox, clock: Clock): CompanyTokens = HmacCompanyTokens(box, clock)
+    @Bean fun ssoService(
+        access: AccessService, members: MemberRepository, joining: MemberService, security: AccessSecurityRepository, spaces: SpaceDirectory, oidc: OidcClient, tokens: CompanyTokens, box: SecretBox, audit: AuditRecorder,
+        tx: TenantTransaction, clock: Clock, @Value("\${cx.public.url}") publicUrl: String, @Value("\${cx.cors.allowed-origins:}") origins: List<String>, @Value("\${cx.sso.insecure}") insecure: Boolean,
+    ) = SsoService(access, members, joining, security, spaces, oidc, tokens, box, SsoSettings(publicUrl, origins.map { it.trim() }.filter { it.isNotEmpty() }.toSet(), insecure), audit, tx, clock)
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
-        members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
+        members: MemberRepository, roles: RoleRepository, security: AccessSecurityRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory,
         access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, policy, profiles, access, audit, events, tx, clock)
+    ) = MemberService(members, roles, security, policy, profiles, access, audit, events, tx, clock)
     @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
     @Bean fun roleService(roles: RoleRepository, access: AccessService, audit: AuditRecorder) = RoleService(roles, access, audit)
     @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =

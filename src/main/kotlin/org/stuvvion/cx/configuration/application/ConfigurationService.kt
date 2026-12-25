@@ -75,6 +75,7 @@ class ConfigurationService(
         val change = pendingChange(caller, id)
         if (change.requestedBy == actor.memberId) throw ForbiddenOperationException("No puedes aprobar tu propio cambio.")
         val setting = setting(change.key)
+        requireOwnSecondStep(caller, actor, setting, change.value)
         write(caller, actor, setting, setting.normalize(change.value), change.baseVersion, change.restoredFrom, change.requestedByEmail, actor.email)
         decide(caller, actor, change, ChangeStatus.APPROVED, null)
     }
@@ -106,6 +107,11 @@ class ConfigurationService(
         return decided
     }
 
+    /** Quien lo exige lo tiene funcionando: así se sabe que el servidor puede guardarlo y nadie se deja fuera a sí mismo. */
+    private suspend fun requireOwnSecondStep(caller: Caller, actor: Actor, key: SettingKey, value: Any) {
+        if (key == SettingKey.SECOND_STEP && value != key.defaultValue && !directory.secondStepActive(caller.tenantId, actor.memberId)) throw ConflictException("Activa primero tu propia verificación en dos pasos.")
+    }
+
     /** Aplica el cambio, o lo deja propuesto si el espacio exige aprobación. */
     private suspend fun submit(caller: Caller, actor: Actor, key: SettingKey, value: Any, expectedVersion: Int, restoredFrom: Int?): Setting {
         changes.lock(caller.tenantId)
@@ -118,6 +124,7 @@ class ConfigurationService(
         if ((approval || enabling) && directory.othersWith(caller.tenantId, Permission.CONFIGURATION_APPROVE, actor.memberId) == 0) {
             throw ConflictException("Hace falta otra persona activa que pueda aprobar cambios. Dale ese permiso a alguien primero.")
         }
+        requireOwnSecondStep(caller, actor, key, value)
         if (!approval) return write(caller, actor, key, value, expectedVersion, restoredFrom, actor.email, null)
         if (changes.pending(caller.tenantId).any { it.key == key.key }) throw ConflictException("Ya hay un cambio pendiente para esta configuración.")
         val change = ConfigChange(UUID.randomUUID(), key.key, value, expectedVersion, restoredFrom, ChangeStatus.PENDING, actor.memberId, actor.email, clock.instant())

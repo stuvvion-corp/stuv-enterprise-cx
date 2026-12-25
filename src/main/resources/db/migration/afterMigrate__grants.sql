@@ -43,3 +43,7 @@ GRANT UPDATE (credited, note, closed_at, closed_by) ON revenue_dispute TO stuvcx
 GRANT UPDATE (voided_reason, voided_at, voided_by) ON billing_payment TO stuvcx_app;
 GRANT UPDATE, DELETE ON revenue_queue TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenants_with_unrated_operations() TO stuvcx_app;
+-- Seguridad del acceso.
+GRANT UPDATE ON member_second_step, session_proof, access_rule, sso_provider, sso_login, sso_session TO stuvcx_app;
+GRANT DELETE ON member_second_step, member_recovery_code, session_proof, sso_identity, sso_login, sso_session TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION sso_tenant(text) TO stuvcx_app;
