@@ -6,7 +6,7 @@ import java.util.UUID
 import org.stuvvion.cx.shared.domain.Caller
 
 /** Lo que se puede seguir en directo. */
-enum class Topic { DESK, INBOX, CONVERSATION, SUPERVISION, CHANNELS }
+enum class Topic { DESK, INBOX, CONVERSATION, SUPERVISION, CHANNELS, NOTICES }
 
 /**
  * Algo cambió en [topic]. [audience] = a quién le interesa: una persona, una cola, una conversación… null = a quien lo siga en el espacio.
