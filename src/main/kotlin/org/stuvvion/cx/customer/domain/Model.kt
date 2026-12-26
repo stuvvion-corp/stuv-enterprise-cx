@@ -7,6 +7,7 @@ import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 
 enum class DocumentType { CEDULA, RUC, PASSPORT, OTHER }
@@ -62,12 +63,22 @@ data class Merge(val matchId: UUID, val source: UUID, val survivor: UUID, val mo
 
 data class Match(val id: UUID, val customerA: UUID, val customerB: UUID, val reasons: List<String>, val status: MatchStatus, val createdAt: Instant)
 
-/** Filtro guardado sobre los clientes. Se evalúa al consultarlo: siempre refleja los datos y consentimientos de hoy. */
+/** Filtro guardado sobre los clientes. [batchId] = los que trajo ese archivo importado, creados o que ya estaban. Se evalúa al consultarlo: siempre refleja los datos y consentimientos de hoy. */
 data class SegmentCriteria(
     val kind: CustomerKind? = null, val institutionId: UUID? = null, val consentChannel: ContactChannel? = null, val consentPurpose: Purpose? = null, val createdFrom: LocalDate? = null,
+    val batchId: UUID? = null,
+    /** Sin nada nuevo en su historial en estos días. */
+    val inactiveDays: Int? = null,
+    /** Parte del nombre de un producto que tiene o compró. */
+    val hasProduct: String? = null,
+    /** Lo mismo, pero no lo tiene: a quién ofrecérselo. */
+    val lacksProduct: String? = null,
+    /** Llegó como lead de esta campaña. */
+    val campaignId: UUID? = null,
 ) {
-    fun checked() = also {
+    fun checked() = copy(hasProduct = optionalText(hasProduct, "Producto", 80), lacksProduct = optionalText(lacksProduct, "Producto", 80)).also {
         if ((consentChannel == null) != (consentPurpose == null)) throw InvalidInputException("Para filtrar por consentimiento elige canal y finalidad.")
+        if (inactiveDays != null && inactiveDays !in 1..3650) throw InvalidInputException("Los días sin actividad van de 1 a 3650.")
     }
 }
 

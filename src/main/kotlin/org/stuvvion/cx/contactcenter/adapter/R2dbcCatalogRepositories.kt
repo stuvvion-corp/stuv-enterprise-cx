@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitRowsUpdated
@@ -56,6 +57,7 @@ import org.stuvvion.cx.shared.adapter.uuidOrNull
 import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 @Repository
 class R2dbcCatalogRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : CatalogRepository {
@@ -109,22 +111,22 @@ class R2dbcCatalogRepository(private val db: DatabaseClient, private val mapper:
         db.sql("SELECT * FROM disposition WHERE tenant_id = :tenant ORDER BY active DESC, category NULLS LAST, lower(name)").bind("tenant", tenantId).map { r ->
             val plan = DispositionPlan(
                 r.uuidOrNull("parent_id"), r.text("name"), r.textOrNull("category"), DispositionResult.valueOf(r.text("result")), r.intOrNull("retry_minutes"), r.uuidOrNull("form_id"),
-                r.dateOrNull("valid_from"), r.dateOrNull("valid_until"), r.bool("active"),
+                r.dateOrNull("valid_from"), r.dateOrNull("valid_until"), r.bool("active"), r.bool("asks_reason"),
             )
             Configured(r.uuid("id"), plan, r.long("version"))
         }.flow().toList()
 
     override suspend fun insertDisposition(tenantId: UUID, disposition: Configured<DispositionPlan>) = db.sql(
-        """INSERT INTO disposition (id, tenant_id, parent_id, name, category, result, retry_minutes, form_id, valid_from, valid_until, active)
-           VALUES (:id, :tenant, :parent, :name, :category, :result, :retry, :form, :from, :until, :active)""",
+        """INSERT INTO disposition (id, tenant_id, parent_id, name, category, result, retry_minutes, form_id, valid_from, valid_until, active, asks_reason)
+           VALUES (:id, :tenant, :parent, :name, :category, :result, :retry, :form, :from, :until, :active, :asks_reason)""",
     ).bind("id", disposition.id).bind("tenant", tenantId).bindOrNull("parent", disposition.plan.parentId).bindDisposition(disposition.plan).await()
 
     override suspend fun updateDisposition(tenantId: UUID, disposition: Configured<DispositionPlan>): Boolean = db.sql(
-        "UPDATE disposition SET name = :name, category = :category, result = :result, retry_minutes = :retry, form_id = :form, valid_from = :from, valid_until = :until, active = :active, $VERSIONED",
+        "UPDATE disposition SET name = :name, category = :category, result = :result, retry_minutes = :retry, form_id = :form, valid_from = :from, valid_until = :until, active = :active, asks_reason = :asks_reason, $VERSIONED",
     ).bindDisposition(disposition.plan).bindVersion(tenantId, disposition)
 
     private fun DatabaseClient.GenericExecuteSpec.bindDisposition(p: DispositionPlan) = bind("name", p.name).bindOrNull("category", p.category).bind("result", p.result.name)
-        .bindOrNull("retry", p.retryMinutes).bindOrNull("form", p.formId).bindOrNull("from", p.validFrom).bindOrNull("until", p.validUntil).bind("active", p.active)
+        .bindOrNull("retry", p.retryMinutes).bindOrNull("form", p.formId).bindOrNull("from", p.validFrom).bindOrNull("until", p.validUntil).bind("active", p.active).bind("asks_reason", p.asksReason)
 
     // ---- pausas ----
     override suspend fun pauses(tenantId: UUID): List<Configured<PausePlan>> = db.sql("SELECT * FROM pause_reason WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId)
@@ -170,11 +172,13 @@ internal fun Readable.toContactView() = ContactView(toContact(), text("customer_
 
 @Repository
 class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCampaignRepository {
-    override suspend fun all(tenantId: UUID, scope: InstitutionScope): List<CampaignView> {
+    override suspend fun all(tenantId: UUID, scope: InstitutionScope, today: Instant): List<CampaignView> {
         val counts = db.sql("SELECT campaign_id, status, count(*) AS n FROM campaign_contact WHERE tenant_id = :tenant GROUP BY campaign_id, status").bind("tenant", tenantId)
             .map { r -> Triple(r.uuid("campaign_id"), ContactStatus.valueOf(r.text("status")), r.long("n")) }.flow().toList().groupBy { it.first }
+        val successes = db.sql("SELECT campaign_id, count(*) AS n, count(*) FILTER (WHERE closed_at >= :today) AS today FROM interaction WHERE tenant_id = :tenant AND result = 'SUCCESS' GROUP BY campaign_id")
+            .bind("tenant", tenantId).bind("today", today.utc()).map { r -> Triple(r.uuid("campaign_id"), r.long("n"), r.long("today")) }.flow().toList().associateBy { it.first }
         return db.sql("$SELECT WHERE t.tenant_id = :tenant AND ${inScope("t.institution_id")} ORDER BY t.status = 'FINISHED', lower(t.name)").bind("tenant", tenantId).bindScope(scope)
-            .map { r -> r.toCampaign() }.flow().toList().map { c -> CampaignView(c, counts[c.id].orEmpty().associate { it.second to it.third }) }
+            .map { r -> r.toCampaign() }.flow().toList().map { c -> CampaignView(c, counts[c.id].orEmpty().associate { it.second to it.third }, successes[c.id]?.second ?: 0, successes[c.id]?.third ?: 0) }
     }
 
     override suspend fun find(tenantId: UUID, id: UUID): Campaign? =
@@ -187,8 +191,8 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
     override suspend fun insert(tenantId: UUID, campaign: Campaign) {
         db.sql(
             """INSERT INTO contact_campaign (id, tenant_id, institution_id, code, status, name, product, direction, purpose, queue_id, script, strategy, priority, max_attempts, retry_minutes,
-               days, opens_at, closes_at, starts_on, ends_on, lines_per_agent, max_abandon_percent, recorded) VALUES (:id, :tenant, :institution, :code, :status, :name, :product, :direction, :purpose, :queue, :script, :strategy, :priority,
-               :attempts, :retry, :days, :opens, :closes, :starts, :ends, :lines, :abandon, :recorded)""",
+               days, opens_at, closes_at, starts_on, ends_on, lines_per_agent, max_abandon_percent, recorded, goal_total, goal_daily, hourly_limit, detect_machines) VALUES (:id, :tenant, :institution, :code, :status, :name, :product, :direction, :purpose, :queue, :script, :strategy, :priority,
+               :attempts, :retry, :days, :opens, :closes, :starts, :ends, :lines, :abandon, :recorded, :goal_total, :goal_daily, :hourly, :machines)""",
         ).bind("id", campaign.id).bind("tenant", tenantId).bindOrNull("institution", campaign.institutionId).bind("code", campaign.code).bindPlan(campaign).await()
         replaceDispositions(tenantId, campaign)
     }
@@ -196,7 +200,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
     override suspend fun update(tenantId: UUID, campaign: Campaign): Boolean {
         val saved = db.sql(
             """UPDATE contact_campaign SET status = :status, name = :name, product = :product, direction = :direction, purpose = :purpose, queue_id = :queue, script = :script, strategy = :strategy,
-               priority = :priority, max_attempts = :attempts, retry_minutes = :retry, days = :days, opens_at = :opens, closes_at = :closes, starts_on = :starts, ends_on = :ends, lines_per_agent = :lines, max_abandon_percent = :abandon, recorded = :recorded,
+               priority = :priority, max_attempts = :attempts, retry_minutes = :retry, days = :days, opens_at = :opens, closes_at = :closes, starts_on = :starts, ends_on = :ends, lines_per_agent = :lines, max_abandon_percent = :abandon, recorded = :recorded, goal_total = :goal_total, goal_daily = :goal_daily, hourly_limit = :hourly, detect_machines = :machines,
                version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version""",
         ).bindPlan(campaign).bind("tenant", tenantId).bind("id", campaign.id).bind("version", campaign.version).fetch().awaitRowsUpdated() == 1L
         if (saved) replaceDispositions(tenantId, campaign)
@@ -207,7 +211,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
         bind("status", c.status.name).bind("name", p.name).bindOrNull("product", p.product).bind("direction", p.direction.name).bind("purpose", p.purpose.name).bind("queue", p.queueId)
             .bindOrNull("script", p.script).bind("strategy", p.strategy.name).bind("priority", p.priority).bind("attempts", p.maxAttempts).bind("retry", p.retryMinutes)
             .bind("days", p.days.toTypedArray()).bind("opens", p.opensAt).bind("closes", p.closesAt).bindOrNull("starts", p.startsOn).bindOrNull("ends", p.endsOn)
-            .bind("lines", p.linesPerAgent).bind("abandon", p.maxAbandonPercent).bind("recorded", p.recorded)
+            .bind("lines", p.linesPerAgent).bind("abandon", p.maxAbandonPercent).bind("recorded", p.recorded).bindOrNull("goal_total", p.goalTotal).bindOrNull("goal_daily", p.goalDaily).bindOrNull("hourly", p.hourlyLimit).bind("machines", p.detectMachines)
     }
 
     private suspend fun replaceDispositions(tenantId: UUID, campaign: Campaign) {
@@ -237,7 +241,7 @@ class R2dbcContactCampaignRepository(private val db: DatabaseClient) : ContactCa
         CampaignPlan(
             text("name"), textOrNull("product"), Direction.valueOf(text("direction")), Purpose.valueOf(text("purpose")), uuid("queue_id"), uuids("disposition_ids").toSet(), textOrNull("script"),
             DialStrategy.valueOf(text("strategy")), int("priority"), int("max_attempts"), int("retry_minutes"), get("days", Array<Int>::class.java)!!.toSet(),
-            get("opens_at", LocalTime::class.java)!!, get("closes_at", LocalTime::class.java)!!, dateOrNull("starts_on"), dateOrNull("ends_on"), int("lines_per_agent"), int("max_abandon_percent"), bool("recorded"),
+            get("opens_at", LocalTime::class.java)!!, get("closes_at", LocalTime::class.java)!!, dateOrNull("starts_on"), dateOrNull("ends_on"), int("lines_per_agent"), int("max_abandon_percent"), bool("recorded"), intOrNull("goal_total"), intOrNull("goal_daily"), intOrNull("hourly_limit"), bool("detect_machines"),
         ),
         long("version"),
     )

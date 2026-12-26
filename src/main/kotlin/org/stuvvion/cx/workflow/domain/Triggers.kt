@@ -12,6 +12,8 @@ data class Trigger(val type: String, val label: String, val entityType: String, 
 object Triggers {
     /** Lo inicia una persona sobre un cliente. */
     const val MANUAL = "Manual"
+    /** Lo inicia el calendario. */
+    const val SCHEDULE = "Schedule"
     const val TASK = "task"
     const val TASK_DONE = "WorkItemCompleted"
     const val TASK_CANCELLED = "WorkItemCancelled"
@@ -65,11 +67,14 @@ object Triggers {
         Trigger("OperationExceptionOpened", "Una operación necesita revisión", OPERATION, operation + listOf(Fact("kind", "Tipo", options = listOf("UNEXPECTED_STATUS", "DATA_CHANGED", "OTHER_CUSTOMER")), Fact("problem", "Problema"))),
         Trigger("BankStatusUnknown", "Un banco usa un estado desconocido", "bank_status", listOf(bankStatus)),
         Trigger("CaseOpened", "Se abre un caso", "service_case", case),
+        Trigger("CaseReopened", "Se reabre un caso", "service_case", case + reason),
         Trigger("CaseResolved", "Se resuelve un caso", "service_case", case + Fact("resolution", "Solución")),
         Trigger("BillingEligibilityGranted", "Una operación se puede cobrar", OPERATION, revenue),
         Trigger("RevenueReversed", "Se anula lo que se cobraba por una operación", OPERATION, revenue),
         Trigger("BillingBatchApproved", "Se aprueba un lote de facturación", "billing_batch", batch),
         Trigger("BillingBatchInvoiced", "Se factura un lote", "billing_batch", batch + invoice),
+        Trigger("BillingBatchOverdue", "Vence una factura sin pagar", "billing_batch", batch + invoice),
+        Trigger("ElectronicDocumentRejected", "El SRI rechaza una factura", "billing_batch", batch + reason),
         Trigger("BillingBatchPaid", "Se termina de pagar un lote", "billing_batch", batch + invoice),
         Trigger(
             "RevenueDisputeOpened", "Se objeta un cobro", "revenue_dispute",
@@ -86,6 +91,7 @@ object Triggers {
         Trigger("WorkItemOverdue", "Vence el plazo de una tarea", TASK, task),
         Trigger(TASK_DONE, "Se completa una tarea", TASK, task + Fact("result", "Resultado")),
         Trigger(TASK_CANCELLED, "Se cancela una tarea", TASK, task + Fact("result", "Motivo")),
+        Trigger(SCHEDULE, "En una fecha u hora", "workflow", listOf(Fact("date", "Fecha"), Fact("day", "Día del mes", FactType.NUMBER))),
         Trigger(MANUAL, "Lo inicia una persona", "customer", listOf(Fact("customer", "Cliente"), Fact("reason", "Motivo"))),
     )
 

@@ -10,8 +10,13 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.realtime.api.Signal
+import org.stuvvion.cx.realtime.api.Signals
+import org.stuvvion.cx.realtime.api.Topic
 import org.stuvvion.cx.shared.adapter.bindOrNull
+import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
+import org.stuvvion.cx.shared.adapter.inScope
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull
 import org.stuvvion.cx.shared.adapter.int
@@ -22,11 +27,13 @@ import org.stuvvion.cx.shared.adapter.textOrNull
 import org.stuvvion.cx.shared.adapter.utc
 import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.uuidOrNull
+import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.telecom.api.CallOutcome
 import org.stuvvion.cx.telecom.api.CallState
 import org.stuvvion.cx.telecom.application.AttemptView
 import org.stuvvion.cx.telecom.application.CallRepository
 import org.stuvvion.cx.telecom.application.Device
+import org.stuvvion.cx.telecom.application.MenuReport
 import org.stuvvion.cx.telecom.application.Recording
 import org.stuvvion.cx.telecom.application.TrunkHealth
 import org.stuvvion.cx.telecom.application.TrunkTotals
@@ -35,26 +42,36 @@ import org.stuvvion.cx.telecom.domain.Call
 import org.stuvvion.cx.telecom.domain.Failure
 import org.stuvvion.cx.telecom.domain.Line
 import org.stuvvion.cx.telecom.domain.Stage
+import org.stuvvion.cx.telecom.domain.Voicemail
 
 @Repository
-class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
+class R2dbcCallRepository(private val db: DatabaseClient, private val signals: Signals) : CallRepository {
     private fun query(sql: String, tenantId: UUID) = db.sql(sql).bind("tenant", tenantId)
 
     // ---- llamadas ----
-    override suspend fun insert(tenantId: UUID, call: Call) = query(
-        """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, route_id, node, created_at, channel, member_id, status, held, recorded, muted_recording, answered_at, ended_at, outcome, stage, menu_id, steps)
-           VALUES (:id, :tenant, :interaction, :direction, :phone, :own, :route, :node, :created, :channel, :member, :status, :held, :recorded, :paused, :answered, :ended, :outcome, :stage, :menu, :steps)""", tenantId,
+    override suspend fun insert(tenantId: UUID, call: Call) { query(
+        """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, route_id, node, created_at, channel, member_id, status, held, recorded, muted_recording, answered_at, ended_at, outcome, stage, menu_id, steps, helper_id, joined, detect_machines, machine)
+           VALUES (:id, :tenant, :interaction, :direction, :phone, :own, :route, :node, :created, :channel, :member, :status, :held, :recorded, :paused, :answered, :ended, :outcome, :stage, :menu, :steps, :helper, :joined, :detect, :machine)""", tenantId,
     ).bind("direction", if (call.inbound) "INBOUND" else "OUTBOUND").bind("phone", call.phone).bind("own", call.ownNumber).bindOrNull("route", call.routeId)
-        .bind("node", call.node).bind("created", call.createdAt.utc()).bindProgress(call).await()
+        .bind("detect", call.detectMachines).bind("node", call.node).bind("created", call.createdAt.utc()).bindProgress(call).await()
+        changed(tenantId, call)
+    }
 
-    override suspend fun update(tenantId: UUID, call: Call) = query(
+    override suspend fun update(tenantId: UUID, call: Call) { query(
         """UPDATE telecom_call SET interaction_id = :interaction, channel = :channel, member_id = :member, status = :status, held = :held, recorded = :recorded, muted_recording = :paused, answered_at = :answered, ended_at = :ended,
-           outcome = :outcome, stage = :stage, menu_id = :menu, steps = :steps WHERE tenant_id = :tenant AND id = :id""", tenantId,
+           outcome = :outcome, stage = :stage, menu_id = :menu, steps = :steps, helper_id = :helper, joined = :joined, machine = :machine WHERE tenant_id = :tenant AND id = :id""", tenantId,
     ).bindProgress(call).await()
+        changed(tenantId, call)
+    }
+
+    private suspend fun changed(tenantId: UUID, call: Call) { changed(tenantId, call.memberId); changed(tenantId, call.helperId) }
+
+    /** Quien atiende ve en su escritorio cómo va la llamada y si su línea está abierta. */
+    private suspend fun changed(tenantId: UUID, memberId: UUID?) { if (memberId != null) signals.changed(tenantId, Signal(Topic.DESK, memberId)) }
 
     private fun DatabaseClient.GenericExecuteSpec.bindProgress(c: Call) = bind("id", c.id).bind("channel", c.channel).bindOrNull("member", c.memberId).bind("status", c.state.name).bind("held", c.held)
         .bind("recorded", c.recorded).bind("paused", c.recordingPaused).bindOrNull("answered", c.answeredAt?.utc()).bindOrNull("ended", c.endedAt?.utc()).bindOrNull("outcome", c.outcome?.name)
-        .bindOrNull("interaction", c.interactionId).bindOrNull("stage", c.stage?.name).bindOrNull("menu", c.menuId).bind("steps", c.steps)
+        .bindOrNull("interaction", c.interactionId).bindOrNull("stage", c.stage?.name).bindOrNull("menu", c.menuId).bind("steps", c.steps).bindOrNull("helper", c.helperId).bind("joined", c.joined).bind("machine", c.machine)
 
     override suspend fun lockOpen(tenantId: UUID, interactionId: UUID): Call? =
         query("SELECT * FROM telecom_call WHERE tenant_id = :tenant AND interaction_id = :id AND status <> 'ENDED' FOR UPDATE", tenantId).bind("id", interactionId).map { r -> r.toCall() }.awaitSingleOrNull()
@@ -75,7 +92,7 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
     private fun Readable.toCall() = Call(
         uuid("id"), uuidOrNull("interaction_id"), text("direction") == "INBOUND", text("phone"), text("own_number"), uuidOrNull("route_id"), text("node"), uuid("channel"), uuidOrNull("member_id"),
         CallState.valueOf(text("status")), bool("held"), bool("recorded"), bool("muted_recording"), instant("created_at"), instantOrNull("answered_at"), instantOrNull("ended_at"),
-        textOrNull("outcome")?.let(CallOutcome::valueOf), textOrNull("stage")?.let(Stage::valueOf), uuidOrNull("menu_id"), int("steps"),
+        textOrNull("outcome")?.let(CallOutcome::valueOf), textOrNull("stage")?.let(Stage::valueOf), uuidOrNull("menu_id"), int("steps"), uuidOrNull("helper_id"), bool("joined"), bool("detect_machines"), bool("machine"),
     )
 
     // ---- intentos ----
@@ -126,11 +143,12 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
             """INSERT INTO telecom_line (tenant_id, member_id, node, channel, since) VALUES (:tenant, :member, :node, :channel, :since)
                ON CONFLICT (tenant_id, member_id) DO UPDATE SET node = excluded.node, channel = excluded.channel, since = excluded.since""", tenantId,
         ).bind("member", line.memberId).bind("node", line.node).bind("channel", line.channel).bind("since", line.since.utc()).await()
+        changed(tenantId, line.memberId)
         return before
     }
 
     override suspend fun closeLine(tenantId: UUID, channel: UUID): Line? =
-        query("DELETE FROM telecom_line WHERE tenant_id = :tenant AND channel = :channel RETURNING *", tenantId).bind("channel", channel).map { r -> r.toLine() }.awaitSingleOrNull()
+        query("DELETE FROM telecom_line WHERE tenant_id = :tenant AND channel = :channel RETURNING *", tenantId).bind("channel", channel).map { r -> r.toLine() }.awaitSingleOrNull()?.also { changed(tenantId, it.memberId) }
 
     private fun Readable.toLine() = Line(uuid("member_id"), text("node"), uuid("channel"), instant("since"))
 
@@ -162,10 +180,78 @@ class R2dbcCallRepository(private val db: DatabaseClient) : CallRepository {
         query("SELECT * FROM telecom_recording WHERE tenant_id = :tenant AND deleted_at IS NULL AND started_at < :before ORDER BY started_at LIMIT :limit", tenantId)
             .bind("before", before.utc()).bind("limit", limit).map { r -> r.toRecording() }.flow().toList()
 
+    override suspend fun unsealed(tenantId: UUID, abandoned: Instant, limit: Int): List<Recording> =
+        query("SELECT * FROM telecom_recording WHERE tenant_id = :tenant AND deleted_at IS NULL AND sealed_at IS NULL AND (seconds IS NOT NULL OR started_at < :abandoned) ORDER BY started_at LIMIT :limit", tenantId)
+            .bind("abandoned", abandoned.utc()).bind("limit", limit).map { r -> r.toRecording() }.flow().toList()
+
+    override suspend fun markSealed(tenantId: UUID, recordingId: UUID, at: Instant): Boolean =
+        query("UPDATE telecom_recording SET sealed_at = :at WHERE tenant_id = :tenant AND id = :id AND deleted_at IS NULL", tenantId).bind("at", at.utc()).bind("id", recordingId).fetch().awaitRowsUpdated() == 1L
+
     override suspend fun markDeleted(tenantId: UUID, recordingId: UUID, at: Instant) =
         query("UPDATE telecom_recording SET deleted_at = :at WHERE tenant_id = :tenant AND id = :id", tenantId).bind("at", at.utc()).bind("id", recordingId).await()
 
     private fun Readable.toRecording() = Recording(uuid("id"), uuid("call_id"), text("file"), instant("started_at"), intOrNull("seconds"), instantOrNull("deleted_at") != null)
+
+    // ---- menús ----
+    override suspend fun insertChoice(tenantId: UUID, call: Call, key: String?, at: Instant) =
+        query("INSERT INTO telecom_menu_choice (tenant_id, call_id, step, menu_id, key, at) VALUES (:tenant, :call, :step, :menu, :key, :at) ON CONFLICT DO NOTHING", tenantId)
+            .bind("call", call.id).bind("step", call.steps).bind("menu", call.menuId!!).bindOrNull("key", key).bind("at", at.utc()).await()
+
+    override suspend fun choices(tenantId: UUID, from: Instant, to: Instant): List<MenuReport> {
+        val chosen = query("SELECT menu_id, key, count(*) AS n FROM telecom_menu_choice WHERE tenant_id = :tenant AND at >= :from AND at < :to GROUP BY menu_id, key ORDER BY key", tenantId)
+            .bind("from", from.utc()).bind("to", to.utc()).map { r -> Triple(r.uuid("menu_id"), r.textOrNull("key"), r.long("n")) }.flow().toList().groupBy { it.first }
+        // Quien no marcó nada también termina en el menú si eso lleva a colgar: solo cuenta quien se fue antes de salir de él.
+        val hungUp = query(
+            """SELECT c.menu_id, count(*) AS n FROM telecom_call c WHERE c.tenant_id = :tenant AND c.stage = 'MENU' AND c.outcome = 'LEFT_MENU' AND c.ended_at >= :from AND c.ended_at < :to
+               AND NOT EXISTS (SELECT 1 FROM telecom_menu_choice m WHERE m.tenant_id = c.tenant_id AND m.call_id = c.id AND m.step = c.steps) GROUP BY c.menu_id""", tenantId,
+        )
+            .bind("from", from.utc()).bind("to", to.utc()).map { r -> r.uuid("menu_id") to r.long("n") }.flow().toList().toMap()
+        return (chosen.keys + hungUp.keys).map { menu ->
+            val keys = chosen[menu].orEmpty()
+            val none = keys.filter { it.second == null }.sumOf { it.third }
+            MenuReport(menu, "", keys.sumOf { it.third }, keys.filter { it.second != null }.associate { it.second!! to it.third }, none, hungUp[menu] ?: 0)
+        }
+    }
+
+    // ---- buzón ----
+    override suspend fun insert(tenantId: UUID, voicemail: Voicemail) =
+        query("INSERT INTO telecom_voicemail (id, tenant_id, institution_id, call_id, phone, own_number, file, created_at) VALUES (:id, :tenant, :institution, :call, :phone, :own, :file, :at)", tenantId)
+            .bind("id", voicemail.id).bindOrNull("institution", voicemail.institutionId).bind("call", voicemail.callId).bind("phone", voicemail.phone).bind("own", voicemail.ownNumber).bind("file", voicemail.file)
+            .bind("at", voicemail.createdAt.utc()).await()
+
+    override suspend fun finishVoicemail(tenantId: UUID, file: String, seconds: Int): Voicemail? =
+        query("UPDATE telecom_voicemail SET seconds = :seconds WHERE tenant_id = :tenant AND file = :file AND seconds IS NULL RETURNING *", tenantId).bind("seconds", seconds).bind("file", file)
+            .map { r -> r.toVoicemail() }.awaitSingleOrNull()
+
+    override suspend fun voicemails(tenantId: UUID, scope: InstitutionScope, pending: Boolean, limit: Int): List<Voicemail> = query(
+        "SELECT * FROM telecom_voicemail WHERE tenant_id = :tenant AND seconds >= 2 AND (NOT :pending OR attended_at IS NULL) AND ${inScope("institution_id")} ORDER BY created_at DESC, id LIMIT :limit", tenantId,
+    ).bind("pending", pending).bindScope(scope).bind("limit", limit).map { r -> r.toVoicemail() }.flow().toList()
+
+    override suspend fun voicemail(tenantId: UUID, id: UUID): Voicemail? =
+        query("SELECT * FROM telecom_voicemail WHERE tenant_id = :tenant AND id = :id", tenantId).bind("id", id).map { r -> r.toVoicemail() }.awaitSingleOrNull()
+
+    override suspend fun attendVoicemail(tenantId: UUID, id: UUID, by: String, note: String?, at: Instant): Boolean =
+        query("UPDATE telecom_voicemail SET attended_at = :at, attended_by = :by, note = :note WHERE tenant_id = :tenant AND id = :id AND attended_at IS NULL", tenantId)
+            .bind("at", at.utc()).bind("by", by).bindOrNull("note", note).bind("id", id).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun voicemailsBefore(tenantId: UUID, before: Instant, limit: Int): List<Voicemail> =
+        query("SELECT * FROM telecom_voicemail WHERE tenant_id = :tenant AND deleted_at IS NULL AND created_at < :before ORDER BY created_at LIMIT :limit", tenantId)
+            .bind("before", before.utc()).bind("limit", limit).map { r -> r.toVoicemail() }.flow().toList()
+
+    override suspend fun unsealedVoicemails(tenantId: UUID, abandoned: Instant, limit: Int): List<Voicemail> =
+        query("SELECT * FROM telecom_voicemail WHERE tenant_id = :tenant AND deleted_at IS NULL AND sealed_at IS NULL AND (seconds IS NOT NULL OR created_at < :abandoned) ORDER BY created_at LIMIT :limit", tenantId)
+            .bind("abandoned", abandoned.utc()).bind("limit", limit).map { r -> r.toVoicemail() }.flow().toList()
+
+    override suspend fun markVoicemailSealed(tenantId: UUID, id: UUID, at: Instant): Boolean =
+        query("UPDATE telecom_voicemail SET sealed_at = :at WHERE tenant_id = :tenant AND id = :id AND deleted_at IS NULL", tenantId).bind("at", at.utc()).bind("id", id).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun markVoicemailDeleted(tenantId: UUID, id: UUID, at: Instant) =
+        query("UPDATE telecom_voicemail SET deleted_at = :at WHERE tenant_id = :tenant AND id = :id", tenantId).bind("at", at.utc()).bind("id", id).await()
+
+    private fun Readable.toVoicemail() = Voicemail(
+        uuid("id"), uuidOrNull("institution_id"), uuid("call_id"), text("phone"), text("own_number"), text("file"), instant("created_at"), intOrNull("seconds"), instantOrNull("attended_at"), textOrNull("attended_by"),
+        textOrNull("note"), instantOrNull("deleted_at") != null,
+    )
 
     // ---- salud ----
     override suspend fun health(tenantId: UUID): List<TrunkHealth> = query("SELECT * FROM telecom_trunk_health WHERE tenant_id = :tenant ORDER BY node", tenantId).map { r -> r.toHealth("since") }.flow().toList()

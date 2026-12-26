@@ -19,13 +19,15 @@ import org.springframework.test.context.DynamicPropertySource
 import org.stuvvion.cx.intelligence.application.Listener
 import org.stuvvion.cx.support.FakeAi
 import org.stuvvion.cx.support.HttpIT
-import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import tools.jackson.databind.JsonNode
 
 /** Fase 11, parte 2: ayuda a quien atiende, transcripción, temas y calidad, con una IA y un Whisper de mentira que hablan sus protocolos reales. */
 @Tag("integration")
 class ConversationIntelligenceIT : HttpIT() {
+    @Autowired lateinit var sealer: RecordingSealer
     @Autowired lateinit var listener: Listener
     private val chats = "/api/v1/omnichannel"
     private val cc = "/api/v1/contact-center"
@@ -61,7 +63,7 @@ class ConversationIntelligenceIT : HttpIT() {
         fun close(id: String) = agent.post("$chats/conversations/$id/close", mapOf("notes" to null)).let { assertTrue(it.status in 200..204, it.body.toString()) }
 
         /** Una llamada de [bank] ya cerrada y grabada. */
-        fun call(): String {
+        fun call(customer: String? = null): String {
             val (interaction, call, recording) = List(3) { UUID.randomUUID() }
             val campaign = UUID.randomUUID()
             val file = "${admin.organization}/$recording.wav"
@@ -70,8 +72,8 @@ class ConversationIntelligenceIT : HttpIT() {
             sql(
                 """INSERT INTO contact_campaign (id, tenant_id, institution_id, code, status, name, direction, purpose, queue_id, strategy, priority, max_attempts, retry_minutes, days, opens_at, closes_at)
                    VALUES ('$campaign', :t, '$bank', 'C${serial.incrementAndGet()}', 'ACTIVE', 'Campaña $campaign', 'OUTBOUND', 'SALES', '$queue', 'PREVIEW', 5, 5, 60, '{1,2,3,4,5}', '08:00', '20:00')""",
-                """INSERT INTO interaction (id, tenant_id, institution_id, campaign_id, queue_id, direction, phone, status, agent_id, created_at, queued, started_at, ended_at, closed_at, disposition_id, disposition_version, result)
-                   VALUES ('$interaction', :t, '$bank', '$campaign', '$queue', 'OUTBOUND', '+593991234567', 'CLOSED', '${member.second}', now() - interval '9 min', false, now() - interval '9 min', now() - interval '2 min', now() - interval '1 min', '$done', 1, 'SUCCESS')""",
+                """INSERT INTO interaction (id, tenant_id, institution_id, customer_id, campaign_id, queue_id, direction, phone, status, agent_id, created_at, queued, started_at, ended_at, closed_at, disposition_id, disposition_version, result)
+                   VALUES ('$interaction', :t, '$bank', ${customer?.let { "'$it'" }}, '$campaign', '$queue', 'OUTBOUND', '+593991234567', 'CLOSED', '${member.second}', now() - interval '9 min', false, now() - interval '9 min', now() - interval '2 min', now() - interval '1 min', '$done', 1, 'SUCCESS')""",
                 """INSERT INTO telecom_call (id, tenant_id, interaction_id, direction, phone, own_number, node, channel, member_id, status, recorded, created_at, answered_at, ended_at, outcome)
                    VALUES ('$call', :t, '$interaction', 'OUTBOUND', '+593991234567', '+59321234567', 'voz-1', gen_random_uuid(), '${member.second}', 'ENDED', true, now() - interval '9 min', now() - interval '9 min', now() - interval '2 min', 'TALKED')""",
                 "INSERT INTO telecom_recording (id, tenant_id, call_id, file, started_at, seconds) VALUES ('$recording', :t, '$call', '$file', now() - interval '9 min', 60)",
@@ -190,6 +192,36 @@ class ConversationIntelligenceIT : HttpIT() {
         assertTrue("quality_proposal.confirmed" in actions(c.admin))
         assertEquals(409, c.admin.put("$quality/scorecards/${card.text("id")}", mapOf("plan" to plan, "version" to 9)).status)
         assertEquals(403, c.agent.get("$quality/proposals").status)
+
+        // Al eliminar a la persona se van sus frases; la nota de quien atendió queda.
+        val contact = c.admin.get("$chats/conversations/$id").ok()["view"]["conversation"].text("contactId")
+        forget(c.admin, contact, "los requisitos, escríbame", "Fue amable", "Ana Pérez", type = "CONTACT")
+        assertEquals(70, c.admin.get(path).ok()["proposal"]["finalScore"].intValue())
+    }
+
+    @Test fun `an encrypted recording is transcribed and what was said goes with the person`() {
+        val c = Center()
+        c.admin.post("$speech/topics", mapOf("name" to "Precio", "speaker" to "CUSTOMER", "phrases" to listOf("muy caro"))).ok(201)
+        c.admin.post("$quality/scorecards", mapOf("name" to "Venta", "kind" to "CALL", "criteria" to listOf(mapOf("key" to "saludo", "label" to "Saluda", "weight" to 100, "kind" to "SAID", "phrases" to listOf("buenos días"))))).ok(201)
+        c.setting("intelligence.transcription", true)
+        c.setting("intelligence.ai", true)
+        FakeAi.agent = FakeAi.segments(Triple(0.5, 3.0, "Buenos días, le llamo del banco"))
+        FakeAi.customer = FakeAi.segments(Triple(4.0, 8.0, "Me parece muy caro para Loja"))
+        val rosa = c.admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to "Rosa Quispe", "institutionId" to c.bank)).ok(201)["customer"].text("id")
+        val id = c.call(rosa)
+        runBlocking { sealer.run() }
+        assertEquals("CXV1", Files.readAllBytes(recordings.resolve(c.value("SELECT file FROM telecom_recording")!!)).decodeToString(0, 4))
+        c.listen(); c.listen()
+        FakeAi.answer = """{"summary":"Le pareció caro","request":"Precio","pending":["Enviar propuesta"]}"""
+        c.admin.post("$help/calls/$id/summary").ok()
+
+        val access = "/api/v1/privacy-requests/${privacyRequest(c.admin, "ACCESS", rosa)}"
+        c.admin.post("$access/verification", mapOf("proof" to "Cédula", "version" to 1)).ok()
+        assertTrue("Me parece muy caro para Loja" in c.admin.get("$access/export").ok()["data"]["Transcripciones"].toString())
+        forget(c.admin, rosa, "Rosa Quispe", "caro para Loja", "le llamo del banco", "Le pareció caro", "991234567")
+        c.listen()
+        assertEquals("DELETED", c.value("SELECT status FROM transcript"))
+        assertEquals(100, c.proposals().single()["proposal"]["score"].intValue())
     }
 
     @Test fun `a recorded call becomes text by speaker, topics and a review that a person confirms`() {
@@ -271,7 +303,7 @@ class ConversationIntelligenceIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun intelligence(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 5 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.telephony.recordings-dir") { recordings.toString() }
             registry.add("cx.omnichannel.simulator") { "true" }
             registry.add("cx.ai.key") { "clave-de-mentira" }

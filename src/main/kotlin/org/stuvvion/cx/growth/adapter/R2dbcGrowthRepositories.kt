@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -127,7 +128,10 @@ class R2dbcLeadRepository(private val db: DatabaseClient) : LeadRepository {
 
     override suspend fun update(tenantId: UUID, lead: Lead): Boolean = db.sql(
         """UPDATE lead SET name = :name, email = :email, phone = :phone, company = :company, interest = :interest, consent_channels = :consents, status = :status, score = :score,
-           score_factors = :factors, owner_id = :owner, discard_reason = :discard, customer_id = :customer, duplicate_of = :duplicate, consent_evidence = :evidence, version = version + 1
+           score_factors = :factors, owner_id = :owner, discard_reason = :discard, customer_id = :customer, duplicate_of = :duplicate, consent_evidence = :evidence, version = version + 1,
+           contacted_at = CASE :status WHEN 'NEW' THEN NULL WHEN 'CONTACTED' THEN coalesce(contacted_at, now()) ELSE contacted_at END,
+           qualified_at = CASE :status WHEN 'NEW' THEN NULL WHEN 'QUALIFIED' THEN coalesce(qualified_at, now()) ELSE qualified_at END,
+           converted_at = CASE :status WHEN 'CONVERTED' THEN coalesce(converted_at, now()) END, discarded_at = CASE :status WHEN 'DISCARDED' THEN coalesce(discarded_at, now()) END
            WHERE tenant_id = :tenant AND id = :id AND version = :version""",
     ).bindData(lead).bindOrNull("discard", lead.discardReason).bindOrNull("customer", lead.customerId).bindOrNull("duplicate", lead.duplicateOf)
         .bind("tenant", tenantId).bind("id", lead.id).bind("version", lead.version).fetch().awaitRowsUpdated() == 1L
@@ -293,6 +297,10 @@ class R2dbcActivityRepository(private val db: DatabaseClient) : ActivityReposito
     override suspend fun complete(tenantId: UUID, id: UUID, outcome: String, at: Instant): Boolean =
         db.sql("UPDATE sales_activity SET outcome = :outcome, completed_at = :at WHERE tenant_id = :tenant AND id = :id AND completed_at IS NULL")
             .bind("outcome", outcome).bind("at", at.utc()).bind("tenant", tenantId).bind("id", id).fetch().awaitRowsUpdated() == 1L
+
+    override suspend fun closeOfLead(tenantId: UUID, leadId: UUID, outcome: String, at: Instant): List<UUID> =
+        db.sql("UPDATE sales_activity SET outcome = :outcome, completed_at = :at WHERE tenant_id = :tenant AND lead_id = :lead AND completed_at IS NULL RETURNING id")
+            .bind("outcome", outcome).bind("at", at.utc()).bind("tenant", tenantId).bind("lead", leadId).map { r -> r.uuid("id") }.flow().toList()
 
     private fun Readable.toView() = ActivityView(
         Activity(

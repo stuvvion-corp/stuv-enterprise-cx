@@ -3,9 +3,11 @@ package org.stuvvion.cx.operations.application
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.configuration.api.RegionalPolicy
@@ -16,6 +18,8 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.notifications.api.NoticeSubject
+import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.operations.api.NewTask
 import org.stuvvion.cx.operations.api.Priority
 import org.stuvvion.cx.operations.api.TaskRef
@@ -23,6 +27,7 @@ import org.stuvvion.cx.operations.api.Tasks
 import org.stuvvion.cx.operations.domain.Distribution
 import org.stuvvion.cx.operations.domain.EntryKind
 import org.stuvvion.cx.operations.domain.ItemStatus
+import org.stuvvion.cx.operations.domain.QueuePlan
 import org.stuvvion.cx.operations.domain.WorkCalendar
 import org.stuvvion.cx.operations.domain.WorkItem
 import org.stuvvion.cx.operations.domain.WorkQueue
@@ -46,8 +51,8 @@ data class TaskDraft(
 data class TaskChange(val queueId: UUID, val priority: Priority, val assigneeId: UUID?, val version: Long)
 
 class TaskService(
-    private val items: WorkItemRepository, private val queues: WorkQueueRepository, private val customers: Customers, private val institutions: Institutions, private val directory: Directory,
-    private val region: RegionalPolicy, private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
+    private val items: WorkItemRepository, private val queues: WorkQueueRepository, private val workforce: WorkforceRepository, private val customers: Customers, private val institutions: Institutions, private val directory: Directory,
+    private val region: RegionalPolicy, private val gate: AccessGate, private val notices: Notices, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
 ) : Tasks {
     // ---- consulta ----
     suspend fun page(caller: Caller, filter: ItemFilter, mine: Boolean, customerId: UUID?, after: UUID?, limit: Int): List<WorkItemView> = gate.allowAny(caller, USERS) { actor ->
@@ -55,7 +60,7 @@ class TaskService(
         items.page(caller.tenantId, institutions.scope(caller, actor), viewer(caller, actor), full, clock.instant(), after, limit.coerceIn(1, 200))
     }
 
-    suspend fun detail(caller: Caller, id: UUID): WorkItemDetail = gate.allowAny(caller, USERS) { actor -> visible(caller, actor, id); reload(caller, id) }
+    suspend fun detail(caller: Caller, id: UUID): WorkItemDetail = gate.allowAny(caller, USERS) { actor -> reachable(caller, actor, id); reload(caller, id) }
 
     suspend fun summary(caller: Caller, days: Int): OperationsSummary = gate.allow(caller, Permission.TASKS_SUPERVISE) { actor ->
         if (days !in 1..366) throw InvalidInputException("El periodo va de 1 a 366 días.")
@@ -76,6 +81,7 @@ class TaskService(
         if (draft.dueAt != null && draft.dueAt <= clock.instant()) throw InvalidInputException("La fecha límite ya pasó.")
         val task = NewTask(institutionId, draft.queueId, draft.title, draft.detail, draft.priority, customer?.id, null, null, null, actor.email, caller.correlationId)
         val id = insert(caller.tenantId, task, draft.assigneeId, draft.dueAt)
+        if (draft.assigneeId != null && draft.assigneeId != actor.memberId) notices.tell(caller.tenantId, setOf(draft.assigneeId), "${actor.displayName} te asignó «${draft.title.trim()}»", NoticeSubject("task", id))
         record(caller, actor, "task.created", id, null, mapOf("queueId" to draft.queueId, "priority" to draft.priority.name, "customerId" to customer?.id))
         reload(caller, id)
     }
@@ -151,6 +157,7 @@ class TaskService(
         }
         if (texts.isNotEmpty()) {
             change(caller.tenantId, after, texts.joinToString(". "), actor.email)
+            if (change.assigneeId != null && change.assigneeId != before.assigneeId && change.assigneeId != actor.memberId) notices.tell(caller.tenantId, setOf(change.assigneeId), "${actor.displayName} te asignó «${before.title}»", NoticeSubject("task", id))
             record(caller, actor, "task.changed", id, snapshot(before), snapshot(after))
             distribute(caller.tenantId, queue)
         }
@@ -214,10 +221,11 @@ class TaskService(
 
     private suspend fun overdue(tenantId: UUID, item: WorkItem, queue: WorkQueue) {
         val now = clock.instant()
-        val target = queue.plan.escalateTo?.takeIf { it != item.assigneeId && canWork(tenantId, it, item.institutionId) }
+        val target = queue.plan.escalateTo?.takeIf { it != item.assigneeId && it !in absent(tenantId) && canWork(tenantId, it, item.institutionId) }
         var after = item.copy(overdueAt = now)
         if (target != null) after = after.assignedTo(target, now, calendar(tenantId, queue))
         change(tenantId, after, "Venció el plazo" + if (target == null) "" else ". Pasó a ${name(tenantId, target)}", SYSTEM)
+        after.assigneeId?.let { notices.tell(tenantId, setOf(it), "Venció el plazo de «${item.title}»", NoticeSubject("task", item.id)) }
         publish(tenantId, "WorkItemOverdue", after, queue, item.title, SYSTEM, UUID.randomUUID().toString())
     }
 
@@ -240,12 +248,21 @@ class TaskService(
     private suspend fun distribute(tenantId: UUID, queue: WorkQueue) {
         if (queue.plan.distribution == Distribution.MANUAL || queue.plan.memberIds.isEmpty()) return
         items.lockQueue(tenantId, queue.id)
+        val present = present(tenantId, queue.plan)
         for (item in items.lockUnassigned(tenantId, setOf(queue.id), BATCH)) {
-            val able = queue.plan.memberIds.filter { canWork(tenantId, it, item.institutionId) }.toSet()
+            val able = present.filter { canWork(tenantId, it, item.institutionId) }.toSet()
             val chosen = queue.plan.pick(items.loads(tenantId, queue.id, able)) ?: continue
             assign(tenantId, item, queue, chosen, "Se repartió a ${name(tenantId, chosen)}", SYSTEM)
         }
     }
+
+    /** A quién se le puede repartir ahora: nadie recibe trabajo en sus días de ausencia. */
+    private suspend fun present(tenantId: UUID, plan: QueuePlan): Set<UUID> {
+        val free = plan.memberIds - absent(tenantId)
+        return if (plan.onShiftOnly) free intersect workforce.onShift(tenantId, clock.instant()) else free
+    }
+
+    private suspend fun absent(tenantId: UUID) = workforce.absent(tenantId, LocalDate.ofInstant(clock.instant(), ZoneId.of(region.timezone())))
 
     private suspend fun assign(tenantId: UUID, item: WorkItem, queue: WorkQueue, memberId: UUID, text: String, by: String) =
         change(tenantId, item.assignedTo(memberId, clock.instant(), calendar(tenantId, queue)), text, by)
@@ -289,7 +306,8 @@ class TaskService(
         return item to queue(caller.tenantId, item.queueId)
     }
 
-    private suspend fun visible(caller: Caller, actor: Actor, id: UUID) = requireVisible(caller, actor, items.find(caller.tenantId, id)?.item ?: throw NotFoundException("No existe esa tarea."))
+    /** Dentro de una transacción ya autorizada. */
+    internal suspend fun reachable(caller: Caller, actor: Actor, id: UUID): WorkItem = (items.find(caller.tenantId, id)?.item ?: throw NotFoundException("No existe esa tarea.")).also { requireVisible(caller, actor, it) }
 
     private suspend fun requireVisible(caller: Caller, actor: Actor, item: WorkItem) {
         val viewer = viewer(caller, actor)

@@ -9,12 +9,13 @@ import org.stuvvion.cx.customer.api.Customers
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.omnichannel.api.SentListener
+import org.stuvvion.cx.omnichannel.api.SentStatus
 import org.stuvvion.cx.omnichannel.domain.Attachment
 import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.Contact
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Message
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
@@ -22,10 +23,12 @@ import org.stuvvion.cx.omnichannel.domain.Origin
 import org.stuvvion.cx.omnichannel.domain.asksToStop
 import org.stuvvion.cx.omnichannel.domain.deadline
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
@@ -36,19 +39,37 @@ internal const val SYSTEM = "sistema"
 class Intake(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val directory: ChannelDirectory, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val store: AttachmentStore, private val box: SecretBox, private val gate: AccessGate, private val journal: ChannelJournal,
-    private val tx: TenantTransaction, private val clock: Clock,
+    private val guard: FileGuard, private val listeners: List<SentListener>, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     /** Aviso de un proveedor. Se puede repetir sin efecto. */
     suspend fun webhook(channelId: UUID, request: Webhook) {
+        val target = target(channelId)
+        record(target.tenantId, target.channel, target.adapter.receive(Webhook(request.headers, request.body, request.url, target.channel.plan.settings), target.keys))
+    }
+
+    /** El proveedor comprueba la dirección de avisos antes de usarla. */
+    suspend fun challenge(channelId: UUID, query: Map<String, String>): String = target(channelId).let { it.adapter.challenge(query, it.keys) } ?: throw ForbiddenOperationException("La comprobación no coincide con la del canal.")
+
+    private class Target(val tenantId: UUID, val channel: Channel, val adapter: MessagingAdapter, val keys: ChannelKeys)
+    private suspend fun target(channelId: UUID): Target {
         val tenantId = directory.ofChannel(channelId) ?: throw NotFoundException("No existe ese canal.")
         val (channel, sealed) = tx.inTenant(tenantId) { channels.channel(tenantId, channelId)!! to channels.secrets(tenantId)[channelId] }
         val adapter = adapters.find(channel.plan.provider, channel.plan.providerVersion) as? MessagingAdapter
-        if (!channel.plan.active || adapter == null || sealed == null || !box.ready) throw ForbiddenOperationException("Este canal no recibe avisos.")
-        for (signal in adapter.receive(request, box.open(sealed, channelId))) tx.inTenant(tenantId) {
+        if (!channel.plan.active || adapter == null || !adapter.webhook || sealed == null || !box.ready) throw ForbiddenOperationException("Este canal no recibe avisos.")
+        return Target(tenantId, channel, adapter, ChannelKeys.unpack(box.open(sealed, channelId)))
+    }
+
+    /** Cada aviso en su transacción. Repetirlos no tiene efecto. */
+    suspend fun record(tenantId: UUID, channel: Channel, signals: List<Signal>) {
+        val channelId = channel.id
+        for (signal in signals) tx.inTenant(tenantId) {
             when (signal) {
                 is Signal.Incoming -> try { accept(tenantId, channel, signal) } catch (_: InvalidInputException) { /* Una dirección ilegible no debe hacer que el proveedor repita todo el aviso. */ }
-                is Signal.StatusChanged -> conversations.lockSent(tenantId, channelId, signal.reference)?.takeIf { it.status.advancesTo(signal.status) }?.let {
-                    settled(tenantId, it.copy(status = signal.status, error = signal.error?.take(300), nextAttemptAt = null))
+                is Signal.StatusChanged -> {
+                    val message = conversations.lockSent(tenantId, channelId, signal.reference)
+                    // Lo que no es de una conversación lo escribió otro contexto.
+                    if (message == null) SentStatus.entries.find { it.name == signal.status.name }?.let { status -> listeners.forEach { it.changed(tenantId, channelId, signal.reference, status, signal.error) } }
+                    else if (message.status.advancesTo(signal.status)) settled(tenantId, message.copy(status = signal.status, error = signal.error?.take(300), nextAttemptAt = null))
                 }
             }
         }
@@ -66,7 +87,7 @@ class Intake(
     /** Guarda el mensaje. Devuelve su conversación, o null si ya se había recibido. Dentro de la transacción del tenant. */
     suspend fun accept(tenantId: UUID, channel: Channel, incoming: Signal.Incoming): UUID? {
         val name = incoming.name?.filterNot { it.isISOControl() }?.trim()?.take(120)?.takeIf { it.isNotEmpty() }
-        return accept(tenantId, channel, conversations.lockContact(tenantId, channel.id, channel.kind.address(incoming.from), name, clock.instant()), incoming)
+        return accept(tenantId, channel, conversations.lockContact(tenantId, channel.id, channel.kind.address(incoming.from), incoming.alias?.let { channel.kind.address(it) }, name, clock.instant()), incoming)
     }
 
     /** [contact] ya está bloqueado: dos mensajes a la vez de la misma persona no abren dos conversaciones. */
@@ -116,8 +137,8 @@ class Intake(
 
     private suspend fun saved(tenantId: UUID, message: Message, file: IncomingFile, now: Instant): Boolean {
         if (!store.ready) return false
-        val (type, name) = try { FileType.of(file.contentType, file.bytes) to FileType.name(file.name) } catch (_: InvalidInputException) { return false }
-        conversations.insert(tenantId, Attachment(UUID.randomUUID(), message.conversationId, message.id, store.save(file.bytes), name, type.contentType, file.bytes.size.toLong()), null, now)
+        val (type, name) = try { (FileType.of(file.contentType, file.bytes) to FileType.name(file.name)).also { guard.check(file.bytes) } } catch (_: InvalidInputException) { return false }
+        conversations.insert(tenantId, Attachment(UUID.randomUUID(), message.conversationId, message.id, store.save(tenantId, file.bytes), name, type.contentType, file.bytes.size.toLong()), null, now)
         return true
     }
 

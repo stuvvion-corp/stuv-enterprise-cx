@@ -11,7 +11,7 @@
 
   const el = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
   const call = async (path, options = {}) => {
-    const response = await fetch(base + path, { ...options, credentials: 'omit', headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { 'X-Chat-Token': token } : {}) } });
+    const response = await fetch(base + path, { ...options, credentials: 'omit', headers: { ...(options.body ? { 'Content-Type': options.type || 'application/json' } : {}), ...(token ? { 'X-Chat-Token': token } : {}) } });
     if (!response.ok) { const body = await response.json().catch(() => ({})); throw Object.assign(new Error(body.message || 'No pudimos conectar. Inténtalo de nuevo.'), { status: response.status }); }
     return response;
   };
@@ -39,7 +39,9 @@
   const start = el('form', { className: 'start' }, name, email, el('button', { textContent: 'Empezar a conversar' }));
   const text = el('textarea', { rows: 2, placeholder: 'Escribe tu mensaje', ariaLabel: 'Tu mensaje', maxLength: 4000 });
   const send = el('button', { textContent: 'Enviar' });
-  const write = el('form', {}, text, send);
+  const picker = el('input', { type: 'file', hidden: true, accept: 'image/*,audio/ogg,audio/mpeg,video/mp4,application/pdf,.docx,.xlsx,.txt' });
+  const attach = el('button', { type: 'button', textContent: '📎', ariaLabel: 'Enviar un archivo', title: 'Enviar un archivo', hidden: true });
+  const write = el('form', {}, attach, picker, text, send);
   const panel = el('div', { className: 'panel', role: 'dialog', ariaLabel: 'Chat', hidden: true }, el('header', {}, title, dismiss), lines, status, start, write);
   root.append(launcher, panel);
 
@@ -72,7 +74,7 @@
 
   launcher.onclick = async () => {
     visible = true; panel.hidden = false; launcher.hidden = true; show();
-    try { const info = await (await call('')).json(); title.textContent = info.name; if (!info.open) say('Ahora estamos fuera de horario. Déjanos tu mensaje y te responderemos.'); } catch (e) { say(e.message, true); }
+    try { const info = await (await call('')).json(); title.textContent = info.name; attach.hidden = !info.files; if (!info.open) say('Ahora estamos fuera de horario. Déjanos tu mensaje y te responderemos.'); } catch (e) { say(e.message, true); }
     await refresh(); poll(); (token ? text : name).focus();
   };
   dismiss.onclick = () => { visible = false; clearTimeout(timer); panel.hidden = true; launcher.hidden = false; launcher.focus(); };
@@ -86,6 +88,14 @@
     if (!text.value.trim() || send.disabled) return;
     send.disabled = true;
     try { await call('/messages', { method: 'POST', body: JSON.stringify({ text: text.value }) }); text.value = ''; await refresh(); } catch (x) { if (x.status === 404) forget(); say(x.message, true); } finally { send.disabled = false; text.focus(); }
+  };
+  attach.onclick = () => picker.click();
+  picker.onchange = async () => {
+    const file = picker.files[0]; picker.value = '';
+    if (!file) return;
+    if (file.size > 10485760) return say('Un archivo pesa como máximo 10 MB.', true);
+    attach.disabled = true; say('Enviando ' + file.name + '…');
+    try { await call('/attachments?name=' + encodeURIComponent(file.name), { method: 'POST', body: file, type: file.type || 'text/plain' }); say(''); await refresh(); } catch (x) { if (x.status === 404) forget(); say(x.message, true); } finally { attach.disabled = false; }
   };
   text.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); write.requestSubmit(); } };
 

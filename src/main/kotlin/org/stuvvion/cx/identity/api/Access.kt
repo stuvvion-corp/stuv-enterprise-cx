@@ -16,6 +16,12 @@ enum class Permission(val code: String, val description: String) {
     CONFIGURATION_MANAGE("configuration.manage", "Cambiar y revertir la configuración"),
     CONFIGURATION_APPROVE("configuration.approve", "Aprobar o rechazar cambios de configuración de otras personas"),
     AUDIT_READ("audit.read", "Consultar la auditoría"),
+    SECURITY_READ("security.read", "Ver las reglas de acceso y el inicio de sesión de la empresa"),
+    SECURITY_MANAGE("security.manage", "Configurar las reglas de acceso y el inicio de sesión de la empresa"),
+    INCIDENTS_MANAGE("incidents.manage", "Atender alertas y gestionar incidentes de seguridad"),
+    PRIVACY_MANAGE("privacy.manage", "Atender lo que las personas piden sobre sus datos: entregarlos, corregirlos o eliminarlos"),
+    LOCKS_READ("locks.read", "Ver quién tiene bloqueado qué y su historial"),
+    LOCKS_MANAGE("locks.manage", "Liberar a la fuerza bloqueos de otras personas"),
     INSTITUTIONS_ALL("institutions.all", "Ver los datos comerciales de todas las instituciones"),
     CUSTOMERS_READ("customers.read", "Ver los clientes y su historial"),
     CUSTOMERS_MANAGE("customers.manage", "Crear y editar clientes, consentimientos y segmentos"),
@@ -61,12 +67,27 @@ enum class Permission(val code: String, val description: String) {
     WORKFLOWS_READ("workflows.read", "Ver los flujos y sus ejecuciones"),
     WORKFLOWS_MANAGE("workflows.manage", "Diseñar flujos, y detener o reintentar ejecuciones"),
     WORKFLOWS_PUBLISH("workflows.publish", "Publicar, activar y desactivar flujos"),
-    APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos");
+    INTEGRATIONS_MANAGE("integrations.manage", "Conectar otros sistemas: avisos por webhook y claves de API"),
+    APPROVALS_DECIDE("approvals.decide", "Aprobar o rechazar lo que piden los flujos"),
+    BROADCASTS_MANAGE("broadcasts.manage", "Escribir envíos masivos de correo, SMS y WhatsApp"),
+    BROADCASTS_SEND("broadcasts.send", "Lanzar, pausar y cancelar envíos masivos"),
+    KNOWLEDGE_READ("knowledge.read", "Consultar la base de conocimiento"),
+    KNOWLEDGE_MANAGE("knowledge.manage", "Escribir los artículos de la base de conocimiento"),
+    KNOWLEDGE_PUBLISH("knowledge.publish", "Publicar, archivar y restaurar los artículos");
 
     /** Pensado para personas de una institución externa. */
     val portal get() = code.startsWith("bank.")
 
+    /** Da acceso a datos delicados o permite cambiar quién puede qué: son los que protege el segundo paso cuando no se exige a todos. */
+    val privileged get() = this in PRIVILEGED
+
     companion object {
+        private val PRIVILEGED by lazy {
+            setOf(
+                MEMBERS_MANAGE, ROLES_MANAGE, CONFIGURATION_MANAGE, CONFIGURATION_APPROVE, SECURITY_MANAGE, PRIVACY_MANAGE, AUDIT_READ, CUSTOMERS_SENSITIVE, TELEPHONY_MANAGE, CALLS_MONITOR, RECORDINGS_LISTEN,
+                CHANNELS_MANAGE, INGESTION_OPERATE, INGESTION_APPROVE, INGESTION_CHANNELS, BANK_UPLOAD, BANK_CORRECT, BANK_USERS, BACKOFFICE_RECONCILE, REVENUE_APPROVE, WORKFLOWS_PUBLISH,
+            )
+        }
         private val byCode = entries.associateBy { it.code }
         fun of(code: String): Permission? = byCode[code]
     }
@@ -84,8 +105,10 @@ interface AccessGate {
 
 enum class Membership { NONE, INVITED, ACTIVE, SUSPENDED }
 
-/** [actor] solo existe cuando la persona está activa. */
-data class Standing(val membership: Membership, val actor: Actor? = null)
+enum class SecondStepNeed { NONE, ENROLL, VERIFY }
+
+/** [actor] solo existe cuando la persona está activa. [companyCode] = debe entrar con el proveedor de su empresa, y todavía no lo hizo. */
+data class Standing(val membership: Membership, val actor: Actor? = null, val secondStep: SecondStepNeed = SecondStepNeed.NONE, val companyCode: String? = null)
 
 data class PersonRef(val id: UUID, val name: String)
 
@@ -106,6 +129,8 @@ interface Directory {
     suspend fun peopleWith(tenantId: UUID, permission: Permission): List<PersonRef>
     /** Personas no suspendidas. */
     suspend fun present(tenantId: UUID): Set<UUID>
+    /** La persona tiene activa la verificación en dos pasos. */
+    suspend fun secondStepActive(tenantId: UUID, memberId: UUID): Boolean
     /** La persona existe y no está suspendida. */
     suspend fun canLead(tenantId: UUID, memberId: UUID): Boolean
 }

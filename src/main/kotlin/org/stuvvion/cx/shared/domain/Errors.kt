@@ -7,7 +7,12 @@ class NotFoundException(message: String) : CxException(message)
 class ConflictException(message: String) : CxException(message)
 class InvalidInputException(message: String) : CxException(message)
 class ForbiddenOperationException(message: String) : CxException(message)
-class TooManyRequestsException : CxException("Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.")
+class TooManyRequestsException(message: String = "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.") : CxException(message)
+/** Falta el segundo paso en esta sesión. [enrolled] false = antes hay que activarlo. */
+class SecondStepRequiredException(val enrolled: Boolean) :
+    CxException(if (enrolled) "Escribe el código de tu aplicación de verificación para continuar." else "Activa la verificación en dos pasos para continuar.")
+/** La sesión ya no vale y hay que volver a entrar. */
+class SessionEndedException : CxException("Tu sesión terminó. Vuelve a entrar.")
 /** El espacio se está mudando de base de datos, o la suya no responde. */
 class WorkspaceUnavailableException : CxException("Tu espacio está en mantenimiento. Inténtalo de nuevo en unos minutos.")
 /** Management no respondió o respondió algo inutilizable. */

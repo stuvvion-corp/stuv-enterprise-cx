@@ -255,6 +255,16 @@ class BackofficeIT : HttpIT() {
         val history = eventually("el historial") { s.admin.get("/api/v1/customers/$customer/timeline").ok().toList().map { it.text("text") }.takeIf { t -> t.any { "entregado. Recibió Eva" in it } } }
         assertTrue(history.any { "No estaba" in it })
         assertFailsWith<SQLException> { sql(s.admin, "UPDATE delivery SET result = 'x' WHERE status = 'DELIVERED'") }
+
+        // Con una tarea abierta todavía no se puede eliminar a la persona; después, la operación queda sin decir de quién fue.
+        val request = "/api/v1/privacy-requests/${privacyRequest(s.admin, "ERASURE", customer)}"
+        s.admin.post("$request/verification", mapOf("proof" to "Cédula", "version" to 1)).ok()
+        s.admin.post("$request/approval", mapOf("version" to 2)).ok()
+        s.admin.post("$request/fulfilment", mapOf("text" to "x", "version" to 3)).let { assertEquals(409, it.status); assertContains(it.body.text("message"), "tareas sin cerrar") }
+        s.admin.post("$request/rejection", mapOf("text" to "Tiene una entrega en curso", "version" to 3)).ok()
+        for (task in s.tasks()) s.admin.post("/api/v1/tasks/${task.text("id")}/cancellation", mapOf("text" to "Ya no hace falta")).ok()
+        forget(s.admin, customer, "Av. Loja 123", "\"Eva\"", "Recibió Eva", ",Eva,")
+        assertEquals("(eliminado)", s.operation("D-1")["deliveries"].toList().first()["plan"].text("address"))
     }
 
     // ---- casos ----
@@ -282,6 +292,67 @@ class BackofficeIT : HttpIT() {
         assertEquals(1, agent.get("/api/v1/cases?open=true&customerId=$customer").ok().size())
         assertEquals(1, agent.get("/api/v1/cases?search=1").ok().size())
         assertFailsWith<SQLException> { sql(s.admin, "UPDATE service_case SET title = 'x' WHERE closed_at IS NOT NULL") }
+        for (case in agent.get("/api/v1/cases?open=true&customerId=$customer").ok().toList()) agent.post("/api/v1/cases/${case["case"].text("id")}/resolution", mapOf("text" to "Repetido")).ok()
+        for (task in s.tasks().filter { it.text("status") !in setOf("DONE", "CANCELLED") }) s.admin.post("/api/v1/tasks/${task.text("id")}/cancellation", mapOf("text" to "x")).ok()
+        forget(s.admin, customer, "Rosa", "Cobro doble", "Llamé al banco", "Comprobante 9", "Se devolvió")
+    }
+
+    @Test fun `a wrong link is undone for good and many operations are handled at once`() {
+        val s = Space()
+        val ana = s.customer("Ana", "0102030400")
+        s.sale(ana, "W-1")
+        s.file("W-1;;;;Tarjeta;100;Luis Mora;1710034065;;", "W-2;;;;;;;;;", "W-3;;;;;;;;;")
+        fun operation() = s.operation("W-1")["view"]
+        assertEquals(ana, operation()["operation"].text("customerId"))
+        val path = "$office/operations/${operation()["operation"].text("id")}/sale/separation"
+        s.admin.post(path, mapOf("reason" to "", "version" to operation()["operation"].version())).ok(400)
+        s.admin.post(path, mapOf("reason" to "Es de Luis", "version" to operation()["operation"].version())).ok()
+        assertTrue(operation()["operation"]["saleId"].isNull)
+        assertTrue(operation()["operation"]["customerId"].isNull)
+        assertEquals(0, s.admin.get("$office/exceptions").ok().size())
+        s.file("W-1;;;;Tarjeta;100;Luis Mora;1710034065;Norte;") // el mismo número no la vuelve a unir
+        assertTrue(operation()["operation"]["saleId"].isNull)
+        assertEquals("Luis Mora", operation().text("customerName"))
+        s.admin.post(path, mapOf("reason" to "x", "version" to operation()["operation"].version())).ok(409)
+
+        val queue = s.queue("Revisión")
+        val ids = listOf("W-1", "W-2", "W-3").map { s.operation(it)["view"]["operation"].text("id") }
+        val unknown = UUID.randomUUID().toString()
+        val result = s.admin.post("$office/operations/tasks", mapOf("operationIds" to ids + unknown, "queueId" to queue, "title" to "Llamar al banco")).ok()
+        assertEquals(3 to unknown, result["done"].intValue() to result["failures"].single().text("id"))
+        assertEquals(3, s.tasks().size)
+        s.file("W-1;;;;Otra;200;;;;")
+        val open = s.admin.get("$office/exceptions").ok().toList().map { it["exception"].text("id") }
+        assertEquals(1, s.admin.post("$office/exceptions/resolution", mapOf("exceptionIds" to open, "accept" to true, "note" to "Confirmado")).ok()["done"].intValue())
+        assertEquals("200.00", operation()["operation"].text("amount"))
+        s.admin.post("$office/exceptions/resolution", mapOf("exceptionIds" to emptyList<String>(), "accept" to true, "note" to "x")).ok(400)
+    }
+
+    @Test fun `a case is reopened keeping what was answered, and an open reconciliation can be discarded`() {
+        val s = Space()
+        val opened = s.admin.post("/api/v1/cases", mapOf("customerId" to s.customer("Rosa"), "kind" to "CLAIM", "title" to "Cobro doble", "queueId" to s.queue("Reclamos"))).ok(201)
+        val path = "/api/v1/cases/${opened["view"]["case"].text("id")}"
+        s.admin.post("$path/reopening", mapOf("reason" to "x")).ok(409)
+        s.admin.post("$path/resolution", mapOf("text" to "Se devolvió")).ok()
+        assertFailsWith<SQLException> { sql(s.admin, "UPDATE service_case SET closed_at = NULL, closed_by = NULL, resolution = NULL, title = 'x', reopened = 1") }
+        val again = s.admin.post("$path/reopening", mapOf("reason" to "Volvió a pasar", "queueId" to s.queue("Segunda línea"))).ok()
+        assertEquals(1, again["view"]["case"]["reopened"].intValue())
+        assertTrue(again["view"]["case"]["closedAt"].isNull)
+        assertEquals(2, again["tasks"].size())
+        assertTrue(again["entries"].toList().map { it.text("text") }.containsAll(listOf("Se resolvió: Se devolvió", "Se reabrió: Volvió a pasar")))
+        s.admin.post("$path/resolution", mapOf("text" to "Resuelto del todo")).ok()
+
+        s.file("D-1;;;;;50;;;;")
+        val base = "/api/v1/reconciliations"
+        fun create() = s.admin.post(base, mapOf("institutionId" to s.bank, "firstDay" to today.toString(), "lastDay" to today.toString())).ok(201)["reconciliation"].text("id")
+        s.admin.delete("$base/${create()}").ok(204)
+        assertEquals(0, s.admin.get(base).ok().size())
+        assertContains(actions(s.admin), "reconciliation.discarded")
+        val kept = create()
+        s.admin.get("$base/$kept/items").ok().toList().forEach { s.admin.put("$base/$kept/items/${it.text("key")}/explanation", mapOf("text" to "Revisado")).ok() }
+        s.admin.post("$base/$kept/closing", mapOf("note" to "Listo", "version" to 1)).ok()
+        s.admin.delete("$base/$kept").ok(409)
+        assertFailsWith<SQLException> { sql(s.admin, "DELETE FROM reconciliation") }
     }
 
     // ---- conciliación y portal ----

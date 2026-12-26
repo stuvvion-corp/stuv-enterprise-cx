@@ -100,17 +100,18 @@ class Databases(
         ).initialSize(0).maxSize(max).maxAcquireTime(Duration.ofSeconds(5)).build(),
     )
 
-    private suspend fun <T> at(home: UUID?, block: suspend () -> T): T {
-        val context = currentCoroutineContext()[ReactorContext]?.context ?: Context.empty()
+    /** [alone] = fuera de la transacción en curso, que ya está atada a una base. */
+    private suspend fun <T> at(home: UUID?, alone: Boolean = false, block: suspend () -> T): T {
+        val context = if (alone) Context.empty() else currentCoroutineContext()[ReactorContext]?.context ?: Context.empty()
         return withContext((if (home == null) context.delete(HOME) else context.put(HOME, home)).asCoroutineContext()) { block() }
     }
 
     /** Ejecuta [block] contra la base de [tenantId]. */
     suspend fun <T> of(tenantId: UUID, block: suspend () -> T): T {
         if (homes.isEmpty()) return block()
-        if (tenantId !in homes || tenantId in staying) return at(null, block)
+        if (tenantId !in homes || tenantId in staying) return at(null, block = block)
         if (tenantId !in ready) throw WorkspaceUnavailableException()
-        return at(tenantId, block)
+        return at(tenantId, block = block)
     }
 
     /**
@@ -121,12 +122,12 @@ class Databases(
         if (homes.isEmpty()) return read()
         var missing = homes.keys.any { it !in ready && it !in staying }
         val found = coroutineScope {
-            val shared = async { at(null) { read() }.filter { row -> tenantOf(row).let { it !in homes || it in staying } } }
+            val shared = async { at(null, alone = true) { read() }.filter { row -> tenantOf(row).let { it !in homes || it in staying } } }
             val own = homes.keys.filter { it in ready }.map { tenant ->
                 async {
                     if ((resting[tenant] ?: 0) > System.nanoTime()) return@async null
                     try {
-                        withTimeout(ANSWER_MILLIS) { at(tenant) { read() } }.filter { tenantOf(it) == tenant }.also { resting -= tenant }
+                        withTimeout(ANSWER_MILLIS) { at(tenant, alone = true) { read() } }.filter { tenantOf(it) == tenant }.also { resting -= tenant }
                     } catch (e: Exception) {
                         currentCoroutineContext().ensureActive()
                         resting[tenant] = System.nanoTime() + REST_NANOS
@@ -203,11 +204,11 @@ class TenantSearch(private val db: DatabaseClient, private val databases: Databa
     private fun ids(texts: List<String>) = texts.filter { it.isNotBlank() }.map { UUID.fromString(it.trim()) }.toSet()
 
     /** Espacios con trabajo pendiente para este proceso. [function] recibe [key] como `:key`. */
-    suspend fun withWork(function: String, key: String? = null): List<UUID> =
+    suspend fun withWork(function: String, key: Any? = null): List<UUID> =
         databases.everywhere({ it }, complete = false) { read(function, key) }.distinct().filter { (only.isEmpty() || it in only) && it !in except }
 
-    /** El espacio al que pertenece [key], o null si no lo conoce nadie. */
-    suspend fun owner(function: String, key: Any): UUID? = databases.everywhere({ it }, complete = true) { read(function, key) }.firstOrNull()
+    /** El espacio al que pertenece [key], o null si no lo conoce nadie. Si una base no responde y podría ser suyo, se avisa; con [complete] false, se da por desconocido. */
+    suspend fun owner(function: String, key: Any, complete: Boolean = true): UUID? = databases.everywhere({ it }, complete) { read(function, key) }.firstOrNull()
 
     private suspend fun read(function: String, key: Any?): List<UUID> = db.sql("SELECT DISTINCT t.id FROM $function AS t(id) WHERE t.id IS NOT NULL AND tenant_open(t.id)")
         .let { if (key == null) it else it.bind("key", key) }.map { r -> r.uuid("id") }.flow().toList()

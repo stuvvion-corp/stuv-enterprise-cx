@@ -3,6 +3,8 @@ package org.stuvvion.cx.telecom.domain
 import java.net.InetAddress
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.flow.fold
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.normalizedPhone
 import org.stuvvion.cx.shared.domain.optionalText
@@ -23,15 +25,17 @@ data class CarrierPlan(val name: String, val notes: String? = null, val active: 
     }
 }
 
-enum class Transport { UDP, TCP }
+/** TLS: la señalización va cifrada. El certificado del carrier se comprueba. */
+enum class Transport { UDP, TCP, TLS }
 
 /** Cómo quiere el carrier los números: +593991234567, 593991234567 o 0991234567. */
 enum class NumberFormat { E164, DIGITS, NATIONAL }
 
-/** Un extremo SIP del carrier. La contraseña no forma parte del plan: no se devuelve ni queda en las versiones. */
+/** Un extremo SIP del carrier. [secureAudio] = el audio solo viaja cifrado (SRTP); exige TLS, porque la clave va en la señalización. La contraseña no forma parte del plan: no se devuelve ni queda en las versiones. */
 data class TrunkPlan(
     val carrierId: UUID, val name: String, val host: String, val port: Int = 5060, val transport: Transport = Transport.UDP, val domain: String? = null, val username: String? = null,
     val registers: Boolean = false, val sourceIps: Set<String> = emptySet(), val numberFormat: NumberFormat = NumberFormat.E164, val prefix: String? = null, val maxCalls: Int = 10, val active: Boolean = true,
+    val secureAudio: Boolean = false,
 ) {
     /** [allowPrivate] solo donde el carrier llega por una red privada: si no, una troncal serviría para alcanzar servicios internos. */
     fun checked(allowPrivate: Boolean): TrunkPlan {
@@ -39,6 +43,7 @@ data class TrunkPlan(
         if (!HOST.matches(server)) throw InvalidInputException("Escribe el servidor del carrier como un nombre o una IP, sin «sip:».")
         val literal = if (IPV4.matches(server)) address(server) else null
         if (!allowPrivate && (server == "localhost" || (literal != null && internal(literal)))) throw InvalidInputException("El servidor del carrier no puede ser una dirección interna.")
+        if (secureAudio && transport != Transport.TLS) throw InvalidInputException("Para cifrar el audio, la troncal debe usar TLS: con otro transporte la clave viajaría a la vista.")
         if (port !in 1..65535) throw InvalidInputException("El puerto va de 1 a 65535.")
         if (maxCalls !in 1..10_000) throw InvalidInputException("El límite de llamadas va de 1 a 10000.")
         if (sourceIps.size > 50) throw InvalidInputException("Máximo 50 direcciones.")
@@ -66,14 +71,15 @@ data class TrunkPlan(
 
 /**
  * [phone] es de un solo espacio. Contesta una campaña de entrada ([campaignId]) o un menú ([menuId]); sin ninguno solo sirve para identificar las llamadas de salida.
- * Fuera del horario ([scheduleId]), o si la campaña no atiende, suena [closedAudioId]; sin audio, la llamada se rechaza sin contestar.
+ * Fuera del horario ([scheduleId]), o si la campaña no atiende, suena [closedAudioId]; sin audio, la llamada se rechaza sin contestar. Con [voicemail], tras el audio puede dejar un mensaje.
  */
 data class NumberPlan(
-    val phone: String, val label: String? = null, val trunkId: UUID, val campaignId: UUID? = null, val active: Boolean = true, val menuId: UUID? = null, val scheduleId: UUID? = null, val closedAudioId: UUID? = null,
+    val phone: String, val label: String? = null, val trunkId: UUID, val campaignId: UUID? = null, val active: Boolean = true, val menuId: UUID? = null, val scheduleId: UUID? = null, val closedAudioId: UUID? = null, val voicemail: Boolean = false,
 ) {
     fun checked(): NumberPlan {
         if (campaignId != null && menuId != null) throw InvalidInputException("Contesta una campaña o un menú, no los dos.")
         if (campaignId == null && menuId == null && (scheduleId != null || closedAudioId != null)) throw InvalidInputException("El horario solo sirve si el número contesta llamadas.")
+        if (voicemail && closedAudioId == null) throw InvalidInputException("El buzón necesita un audio que invite a dejar el mensaje.")
         return copy(phone = normalizedPhone(phone), label = optionalText(label, "Etiqueta", 80))
     }
 

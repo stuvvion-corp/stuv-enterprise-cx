@@ -81,6 +81,8 @@ tasks.test { useJUnitPlatform { excludeTags("integration") } }
 
 // Requiere Docker (Testcontainers). Ejecutar: ./gradlew integrationTest
 tasks.register<Test>("integrationTest") {
+    // Cada proceso levanta su propia base: las clases no se estorban.
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
     description = "Pruebas de integración con PostgreSQL real (Testcontainers)."
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs

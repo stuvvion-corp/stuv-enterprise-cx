@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.abs
 import org.stuvvion.cx.configuration.api.ApprovalPolicy
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
@@ -32,7 +33,7 @@ import org.stuvvion.cx.shared.domain.staleVersion
 
 /** Lotes de facturación. La factura se emite en el sistema contable; aquí se registra cuál fue y cómo se pagó. */
 class BillingService(
-    private val billing: BillingRepository, private val ledger: LedgerRepository, private val contracts: ContractRepository, private val rating: RatingService, private val institutions: Institutions, private val approvals: ApprovalPolicy,
+    private val billing: BillingRepository, private val electronic: ElectronicRepository, private val ledger: LedgerRepository, private val contracts: ContractRepository, private val rating: RatingService, private val institutions: Institutions, private val approvals: ApprovalPolicy,
     private val gate: AccessGate, private val journal: RevenueJournal, private val clock: Clock,
 ) {
     /** El banco los ve desde que se aprueban. */
@@ -83,6 +84,7 @@ class BillingService(
         val why = requiredText(reason, "Motivo", 300)
         if (view.batch.status == BatchStatus.APPROVED && Permission.REVENUE_APPROVE !in actor.permissions) throw ForbiddenOperationException("Anular un lote aprobado le toca a quien aprueba.")
         requireSettled(view)
+        requireNoneUnderway(caller, id)
         ledger.release(caller.tenantId, id, null)
         journal.record(caller, actor, "billing_batch.cancelled", TYPE, id, mapOf("status" to view.batch.status.name, "total" to view.total.toPlainString()), mapOf("reason" to why))
         view.batch.copy(status = BatchStatus.CANCELLED, closedReason = why, closedAt = clock.instant())
@@ -92,6 +94,7 @@ class BillingService(
     suspend fun invoice(caller: Caller, id: UUID, number: String, issuedOn: LocalDate, total: BigDecimal, version: Long): BatchDetail = changing(caller, id, version, Permission.REVENUE_BILL, setOf(BatchStatus.APPROVED)) { actor, view ->
         val document = requiredText(number, "Número de factura", 60)
         requireSettled(view)
+        requireNoneUnderway(caller, id)
         if (view.total.signum() == 0) throw ConflictException("El lote suma cero: no hay nada que facturar. Anúlalo y junta sus cobros con los siguientes.")
         val amount = signedMoney(total, "Total de la factura")
         if (amount.signum() != view.total.signum()) throw InvalidInputException(if (view.total.signum() < 0) "El lote es a favor del cliente: registra la nota de crédito con total negativo." else "El total de la factura tiene que ser mayor que cero.")
@@ -149,6 +152,10 @@ class BillingService(
 
     private fun requireSettled(view: BatchView) {
         if (view.openDisputes > 0) throw ConflictException("Hay ${view.openDisputes} objeción(es) sin resolver en el lote.")
+    }
+
+    private suspend fun requireNoneUnderway(caller: Caller, id: UUID) {
+        if (electronic.underway(caller.tenantId, id)) throw ConflictException("El SRI está autorizando un comprobante de este lote. Espera su respuesta.")
     }
 
     private suspend fun tell(caller: Caller, actor: Actor, type: String, view: BatchView, total: BigDecimal, invoice: String? = null) = journal.publish(

@@ -44,9 +44,9 @@ import org.stuvvion.cx.ingestion.application.BatchFilter
 import org.stuvvion.cx.ingestion.application.BatchService
 import org.stuvvion.cx.ingestion.application.BatchSummary
 import org.stuvvion.cx.ingestion.application.BatchWorker
+import org.stuvvion.cx.ingestion.application.ChannelSecrets
 import org.stuvvion.cx.ingestion.application.ChannelService
 import org.stuvvion.cx.ingestion.application.ChannelSupport
-import org.stuvvion.cx.ingestion.application.ChannelSecrets
 import org.stuvvion.cx.ingestion.application.TemplateService
 import org.stuvvion.cx.ingestion.domain.BatchStatus
 import org.stuvvion.cx.ingestion.domain.Channel
@@ -58,6 +58,9 @@ import org.stuvvion.cx.ingestion.domain.TemplatePlan
 import org.stuvvion.cx.shared.adapter.ErrorResponse
 import org.stuvvion.cx.shared.adapter.ProcessRole
 import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TokenBuckets
+import org.stuvvion.cx.shared.adapter.attachment
+import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.domain.Caller
 
 data class CreateTemplateRequest(val institutionId: UUID? = null, val name: String, val plan: TemplatePlan)
@@ -146,7 +149,9 @@ class IntakeChannelController(
 /** Entrega de archivos desde el sistema de una institución. La clave identifica el canal, y el canal, a la institución. */
 @RestController
 @RequestMapping("/intake/v1/files")
-class IntakeApiController(private val channels: ChannelService) {
+class IntakeApiController(private val channels: ChannelService, @Value("\${cx.ingestion.requests-per-minute}") perMinute: Int, clock: Clock) {
+    private val buckets = TokenBuckets(perMinute, clock)
+
     @PostMapping
     suspend fun deliver(@RequestHeader("X-Api-Key", required = false) key: String?, @RequestParam name: String, request: ServerHttpRequest): ResponseEntity<Any> = withChannel(key) { tenantId, channel ->
         val batch = channels.deliver(tenantId, channel.id, name, null, request.file())
@@ -159,6 +164,8 @@ class IntakeApiController(private val channels: ChannelService) {
     }
 
     private suspend fun withChannel(key: String?, action: suspend (UUID, IntakeChannel) -> ResponseEntity<Any>): ResponseEntity<Any> {
+        val wait = buckets.take(key.orEmpty().take(100))
+        if (wait > 0) return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", wait.toString()).body(ErrorResponse("too_many_requests", "Demasiadas peticiones con esta clave. Espera $wait segundos."))
         val (tenantId, channel) = key?.let { channels.byKey(it) } ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse("unauthorized", "La clave no es válida."))
         return action(tenantId, channel)
     }
@@ -168,7 +175,7 @@ class IntakeApiController(private val channels: ChannelService) {
 @Component
 @RunsIn(ProcessRole.INGESTION)
 class IngestionRuntime(
-    private val worker: BatchWorker, private val mail: MailIntake, private val sftp: SftpIntake, private val clock: Clock,
+    private val worker: BatchWorker, private val mail: MailIntake, private val pull: SftpPull, private val sftp: SftpIntake, private val clock: Clock,
     @Value("\${cx.ingestion.workers}") private val workers: Int, @Value("\${cx.ingestion.poll-interval}") private val poll: Duration,
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -179,6 +186,7 @@ class IngestionRuntime(
         val running = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scope = it }
         repeat(workers) { running.launch { while (isActive) if (quietly("batch worker") { worker.round() } != true) delay(poll.toMillis()) } }
         if (workers > 0) running.launch { while (isActive) { quietly("mail intake") { mail.round() }; delay(poll.toMillis()) } }
+        if (workers > 0) running.launch { while (isActive) { quietly("sftp pull") { pull.round() }; delay(poll.toMillis()) } }
     }
 
     /** Un lote a medias lo retoma otro proceso cuando vence su reserva. */

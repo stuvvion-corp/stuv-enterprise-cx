@@ -60,6 +60,8 @@ Los datos antiguos se quedan cerrados en la base compartida. Borrarlos es una de
 
 **Si la base de un espacio cae**, solo ese espacio se queda sin servicio. Lo que llega sin decir de quién es (un aviso, una llamada a un número) recibe un error temporal, para que el proveedor lo repita, en vez de perderse.
 
+La organización que opera CX (`CX_OPERATOR_ORGANIZATION`) debe quedarse en la compartida, donde está la lista de empresas autorizadas. Y una empresa nueva crea primero su espacio en la compartida; después se muda.
+
 ### Para quien programa
 - Toda tarea periódica lleva `@RunsIn(papel)`. `ArchitectureTest` lo exige.
 - Buscar algo sin saber el espacio se hace con `TenantSearch`, que pregunta en todas las bases. Una consulta directa solo vería la compartida.

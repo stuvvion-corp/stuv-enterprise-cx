@@ -4,6 +4,7 @@ import io.r2dbc.spi.Readable
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -11,12 +12,14 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.customer.api.Audience
 import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.CustomerKind
 import org.stuvvion.cx.customer.api.CustomerRef
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
+import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.application.CustomerRepository
 import org.stuvvion.cx.customer.application.MatchRepository
 import org.stuvvion.cx.customer.application.MergeView
@@ -53,6 +56,7 @@ import org.stuvvion.cx.shared.adapter.uuidOrNull
 import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 private fun Readable.toCustomer() = Customer(
     uuid("id"), uuidOrNull("institution_id"), CustomerKind.valueOf(text("kind")), text("name"),
@@ -89,10 +93,24 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
         "$REACH WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid AND (:after::uuid IS NULL OR c.id > :after) ORDER BY c.id LIMIT :limit",
     ).bind("tenant", tenantId).bindCriteria(scope, criteria).bindOrNull("own", institutionId).bind("reach_purpose", purpose.name).bindOrNull("after", after).bind("limit", limit).map { r -> r.toReach() }.flow().toList()
 
+    override suspend fun audience(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience = db.sql(
+        """SELECT count(*) AS total, count(*) FILTER (WHERE cardinality(addresses) > 0 AND CASE WHEN :w_purpose = 'SERVICE' THEN consent IS DISTINCT FROM false ELSE consent IS TRUE END) AS writable
+           FROM ($WRITABLE WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid) w""",
+    ).bind("tenant", tenantId).bindCriteria(scope, criteria).bindOrNull("own", institutionId).bindWritable(channel, purpose).map { r -> Audience(r.long("total"), r.long("writable")) }.awaitOne()
+
+    override suspend fun writable(tenantId: UUID, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose, after: UUID?, limit: Int): List<Writable> = db.sql(
+        "$WRITABLE WHERE $FILTER AND c.institution_id IS NOT DISTINCT FROM :own::uuid AND (:after::uuid IS NULL OR c.id > :after) ORDER BY c.id LIMIT :limit",
+    ).bind("tenant", tenantId).bindCriteria(InstitutionScope(true, emptySet()), criteria).bindOrNull("own", institutionId).bindWritable(channel, purpose).bindOrNull("after", after).bind("limit", limit)
+        .map { r -> Writable(CustomerRef(r.uuid("id"), r.text("name"), r.uuidOrNull("institution_id")), r.texts("addresses"), r.get("consent", Boolean::class.javaObjectType)) }.flow().toList()
+
+    private fun DatabaseClient.GenericExecuteSpec.bindWritable(channel: ContactChannel, purpose: Purpose) =
+        bind("w_type", if (channel == ContactChannel.EMAIL) "EMAIL" else "PHONE").bind("w_channel", channel.name).bind("w_purpose", purpose.name)
+
     private fun Readable.toReach() = Reach(CustomerRef(uuid("id"), text("name"), uuidOrNull("institution_id")), texts("phones"), get("consent", Boolean::class.javaObjectType))
 
     private fun DatabaseClient.GenericExecuteSpec.bindCriteria(scope: InstitutionScope, c: SegmentCriteria) = bindScope(scope)
-        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom)
+        .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom).bindOrNull("batch", c.batchId).bindOrNull("inactive", c.inactiveDays)
+        .bindOrNull("has", c.hasProduct?.lowercase()).bindOrNull("lacks", c.lacksProduct?.lowercase()).bindOrNull("campaign", c.campaignId)
 
     private fun contactTerm(search: String): String {
         val digits = search.filterNot { it in " -()" }
@@ -202,11 +220,31 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
                 AND e.channel = 'VOICE' AND e.purpose = :reach_purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1) AS consent
             FROM customer c"""
 
+        /** Como [REACH], para escribir por un canal. */
+        const val WRITABLE = """SELECT c.id, c.name, c.institution_id,
+            ARRAY(SELECT p.value FROM customer_contact p JOIN customer f ON f.tenant_id = p.tenant_id AND f.id = p.customer_id WHERE p.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND p.active AND p.type = :w_type GROUP BY p.value ORDER BY bool_and(p.label <> 'Principal'), p.value) AS addresses,
+            (SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id)
+                AND e.channel = :w_channel AND e.purpose = :w_purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1) AS consent
+            FROM customer c"""
+
         /** El consentimiento que cuenta es el último, sumando las fichas unidas. */
+        /** Quién tiene un producto vigente, o una venta sin anular, cuyo nombre contiene [name]. */
+        private fun owners(name: String) = """SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM (
+                   SELECT customer_id FROM customer_product WHERE tenant_id = :tenant AND active AND position($name in lower(name)) > 0
+                   UNION SELECT customer_id FROM sale WHERE tenant_id = :tenant AND status <> 'CANCELLED' AND position($name in lower(product)) > 0) o
+               JOIN customer f ON f.tenant_id = :tenant AND f.id = o.customer_id"""
         val FILTER = """c.tenant_id = :tenant AND c.merged_into IS NULL AND ${inScope("c.institution_id")}
            AND (:kind::text IS NULL OR c.kind = :kind) AND (:institution::uuid IS NULL OR c.institution_id = :institution) AND (:from::date IS NULL OR c.created_at >= :from::date)
            AND (:channel::text IS NULL OR coalesce((SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id
-               WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND e.channel = :channel AND e.purpose = :purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1), false))"""
+               WHERE e.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND e.channel = :channel AND e.purpose = :purpose ORDER BY e.occurred_at DESC, e.seq DESC LIMIT 1), false))
+           AND (:batch::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM import_row r JOIN customer f ON f.tenant_id = r.tenant_id AND f.id = r.customer_id
+               WHERE r.tenant_id = :tenant AND r.batch_id = :batch AND r.status IN ('APPLIED','EXISTING')))
+           AND (:inactive::int IS NULL OR (c.created_at < now() - make_interval(days => :inactive) AND NOT EXISTS (SELECT 1 FROM customer_timeline h JOIN customer f ON f.tenant_id = h.tenant_id AND f.id = h.customer_id
+               WHERE h.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND h.occurred_at >= now() - make_interval(days => :inactive))))
+           AND (:has::text IS NULL OR c.id IN (${owners(":has")})) AND (:lacks::text IS NULL OR c.id NOT IN (${owners(":lacks")}))
+           AND (:campaign::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM lead l JOIN customer f ON f.tenant_id = l.tenant_id AND f.id = l.customer_id
+               WHERE l.tenant_id = :tenant AND l.campaign_id = :campaign))"""
     }
 }
 

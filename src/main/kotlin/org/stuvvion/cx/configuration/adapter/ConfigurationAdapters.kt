@@ -2,6 +2,7 @@ package org.stuvvion.cx.configuration.adapter
 
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitRowsUpdated
@@ -18,9 +19,13 @@ import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.cx.configuration.api.AiPolicy
 import org.stuvvion.cx.configuration.api.ApprovalPolicy
 import org.stuvvion.cx.configuration.api.MemberPolicy
+import org.stuvvion.cx.configuration.api.ModulePolicy
 import org.stuvvion.cx.configuration.api.RecordingPolicy
 import org.stuvvion.cx.configuration.api.RegionalPolicy
+import org.stuvvion.cx.configuration.api.RetentionPolicy
 import org.stuvvion.cx.configuration.api.ScoringPolicy
+import org.stuvvion.cx.configuration.api.SecondStepPolicy
+import org.stuvvion.cx.configuration.api.SecondStepRequirement
 import org.stuvvion.cx.configuration.api.WorkloadPolicy
 import org.stuvvion.cx.configuration.application.ConfigChangeRepository
 import org.stuvvion.cx.configuration.application.ConfigurationService
@@ -32,18 +37,19 @@ import org.stuvvion.cx.configuration.domain.SettingVersion
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull
-import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.adapter.int
 import org.stuvvion.cx.shared.adapter.intOrNull
 import org.stuvvion.cx.shared.adapter.jsonOrNull
 import org.stuvvion.cx.shared.adapter.text
+import org.stuvvion.cx.shared.adapter.texts
 import org.stuvvion.cx.shared.adapter.toJson
 import org.stuvvion.cx.shared.adapter.utc
+import org.stuvvion.cx.shared.adapter.uuid
 import org.stuvvion.cx.shared.domain.Caller
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, WorkloadPolicy, ApprovalPolicy, AiPolicy {
+class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : SettingRepository, MemberPolicy, ScoringPolicy, RegionalPolicy, RecordingPolicy, WorkloadPolicy, ApprovalPolicy, SecondStepPolicy, RetentionPolicy, ModulePolicy, AiPolicy {
     override suspend fun current(tenantId: UUID): List<SettingVersion> = db.sql(
         "SELECT DISTINCT ON (key) * FROM setting_version WHERE tenant_id = :tenant ORDER BY key, version DESC",
     ).bind("tenant", tenantId).map { r -> r.toVersion() }.flow().toList()
@@ -65,6 +71,12 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
 
     override suspend fun leadScoring(): Map<String, Int> = texts(SettingKey.LEAD_SCORING).associate { it.substringBefore('=') to it.substringAfter('=').toInt() }
 
+    override suspend fun disabledModules(): Set<String> = texts(SettingKey.DISABLED_MODULES).toSet()
+
+    override suspend fun locale(): String = value(SettingKey.LOCALE) as String
+
+    override suspend fun retentionDays(): Map<String, Int> = texts(SettingKey.RETENTION_DAYS).associate { it.substringBefore('=') to it.substringAfter('=').toInt() }
+
     override suspend fun timezone(): String = value(SettingKey.TIMEZONE) as String
 
     override suspend fun recordingDays(): Int = value(SettingKey.RECORDING_DAYS) as Int
@@ -72,6 +84,14 @@ class R2dbcSettingRepository(private val db: DatabaseClient, private val mapper:
     override suspend fun secondPersonRequired(): Boolean = value(SettingKey.APPROVAL_REQUIRED) == true
 
     override suspend fun conversationsPerAgent(): Int = value(SettingKey.CONVERSATIONS_PER_AGENT) as Int
+
+    /** Se consulta en cada petición: las dos claves van en una sola lectura. */
+    override suspend fun secondStep(): SecondStepRequirement {
+        val found = db.sql("SELECT DISTINCT ON (key) * FROM setting_version WHERE key = ANY(:keys) ORDER BY key, version DESC")
+            .bind("keys", arrayOf(SettingKey.SECOND_STEP.key, SettingKey.SECOND_STEP_HOURS.key)).map { r -> r.toVersion() }.flow().toList().associate { it.key to it.value }
+        fun of(key: SettingKey) = found[key.key] ?: key.defaultValue
+        return SecondStepRequirement(SecondStepRequirement.Scope.valueOf((of(SettingKey.SECOND_STEP) as String).uppercase()), of(SettingKey.SECOND_STEP_HOURS) as Int)
+    }
 
     override suspend fun aiAllowed(): Boolean = value(SettingKey.AI) == true
 

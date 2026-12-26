@@ -2,9 +2,12 @@ package org.stuvvion.cx.customer.application
 
 import java.time.Instant
 import java.util.UUID
+import org.stuvvion.cx.customer.api.Audience
+import org.stuvvion.cx.customer.api.ContactChannel
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.Reach
 import org.stuvvion.cx.customer.api.SimilarCustomer
+import org.stuvvion.cx.customer.api.Writable
 import org.stuvvion.cx.customer.domain.Consent
 import org.stuvvion.cx.customer.domain.ContactPoint
 import org.stuvvion.cx.customer.domain.Customer
@@ -30,6 +33,8 @@ interface CustomerRepository {
     suspend fun reach(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, purpose: Purpose, after: UUID?, limit: Int): List<Reach>
     suspend fun insert(tenantId: UUID, customer: Customer)
     suspend fun update(tenantId: UUID, customer: Customer): Boolean
+    suspend fun audience(tenantId: UUID, scope: InstitutionScope, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose): Audience
+    suspend fun writable(tenantId: UUID, criteria: SegmentCriteria, institutionId: UUID?, channel: ContactChannel, purpose: Purpose, after: UUID?, limit: Int): List<Writable>
     suspend fun family(tenantId: UUID, id: UUID): Set<UUID>
 
     suspend fun contacts(tenantId: UUID, family: Set<UUID>): List<ContactPoint>

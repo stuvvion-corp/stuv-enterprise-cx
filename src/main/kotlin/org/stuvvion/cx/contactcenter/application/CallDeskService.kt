@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.contactcenter.domain.AgentState
 import org.stuvvion.cx.contactcenter.domain.Campaign
@@ -48,8 +49,12 @@ class ContactPicker(private val desk: DeskRepository, private val customers: Cus
 /** Une lo que pasa en la central con el reparto: llamadas que entran, que contestan y que terminan, y el marcador automático. */
 class CallDeskService(
     private val desk: DeskRepository, private val campaigns: ContactCampaignRepository, private val picker: ContactPicker, private val customers: Customers, private val region: RegionalPolicy,
-    private val institutions: Institutions, private val telephony: Telephony, private val clock: Clock,
+    private val institutions: Institutions, private val telephony: Telephony, private val team: Teamwork, private val clock: Clock,
 ) : CallDesk {
+    override suspend fun institutionOf(tenantId: UUID, campaignId: UUID): UUID? = campaigns.find(tenantId, campaignId)?.institutionId
+
+    override suspend fun lineLost(tenantId: UUID, memberId: UUID) { team.part(tenantId, memberId, clock.instant()) }
+
     override suspend fun whyNotInbound(tenantId: UUID, campaignId: UUID): String? = when (campaigns.find(tenantId, campaignId)?.plan?.direction) {
         null -> "No existe esa campaña."
         Direction.OUTBOUND -> "Un número solo se conecta a una campaña de entrada."
@@ -88,13 +93,15 @@ class CallDeskService(
         val seen = desk.find(tenantId, interactionId)?.interaction ?: return
         val now = clock.instant()
         val agent = seen.agentId?.let { desk.lockAgent(tenantId, it, now) }
+        if (agent != null) team.freeHelper(tenantId, agent.memberId, now)
         val work = desk.lock(tenantId, interactionId)!!
         // Cambió de manos entre las dos lecturas: la central repite el aviso.
         check(work.agentId == seen.agentId) { "interaction changed hands" }
         when (work.status) {
             InteractionStatus.DIALING -> {
-                val status = if (spoke) InteractionStatus.ABANDONED else InteractionStatus.CANCELLED
-                desk.update(tenantId, work.copy(status = status, closedAt = now, endReason = if (spoke) "Contestó y no había nadie disponible" else outcome.reason()))
+                val abandoned = spoke && outcome != CallOutcome.MACHINE
+                val status = if (abandoned) InteractionStatus.ABANDONED else InteractionStatus.CANCELLED
+                desk.update(tenantId, work.copy(status = status, closedAt = now, endReason = if (abandoned) "Contestó y no había nadie disponible" else outcome.reason()))
                 work.contactId?.let { desk.lockContact(tenantId, it) }?.let { desk.update(tenantId, afterDialing(tenantId, it, outcome, now)) }
             }
             InteractionStatus.WAITING -> desk.update(tenantId, work.copy(status = InteractionStatus.ABANDONED, closedAt = now, endReason = HUNG_UP))
@@ -137,7 +144,7 @@ class CallDeskService(
             if (free.isEmpty()) continue
             val inFlight = desk.dialing(tenantId, campaign.id)
             var launched = 0
-            val wanted = campaign.plan.linesToDial(free.size, inFlight, desk.dialStats(tenantId, campaign.id, now - RECENT))
+            val wanted = campaign.plan.linesToDial(free.size, inFlight, desk.dialStats(tenantId, campaign.id, now - RECENT), if (campaign.plan.hourlyLimit == null) 0 else desk.dialedSince(tenantId, campaign.id, now - RECENT))
             while (launched < wanted && launch(tenantId, campaign, free.entries.elementAt(launched % free.size).toPair(), now)) launched++
             // Una persona cuenta para una sola campaña: la que de verdad le está buscando cliente.
             if (launched + inFlight > 0) taken += free.keys
@@ -150,7 +157,7 @@ class CallDeskService(
             val contact = desk.nextContact(tenantId, campaign.id, now) ?: return false
             val target = picker.target(tenantId, campaign, contact) ?: return@repeat
             val id = UUID.randomUUID()
-            val node = telephony.dial(tenantId, DialRequest(id, campaign.id, target.phone, campaign.plan.recorded, near.first, null)) ?: return false
+            val node = telephony.dial(tenantId, DialRequest(id, campaign.id, target.phone, campaign.plan.recorded, near.first, null, campaign.plan.detectMachines)) ?: return false
             desk.update(tenantId, contact.copy(status = ContactStatus.TAKEN, attempts = contact.attempts + 1))
             desk.insert(
                 tenantId,
@@ -176,6 +183,7 @@ class CallDeskService(
         CallOutcome.NO_ANSWER -> "No contestó"
         CallOutcome.INVALID_NUMBER -> "El número no existe"
         CallOutcome.REJECTED -> "Rechazó la llamada"
+        CallOutcome.MACHINE -> "Contestó un contestador automático"
         CallOutcome.NO_LINES -> "No se pudo llamar: falló la telefonía"
         else -> "Terminó antes de contestar"
     }

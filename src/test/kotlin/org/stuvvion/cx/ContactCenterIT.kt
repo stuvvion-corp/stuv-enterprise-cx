@@ -11,11 +11,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
 import org.stuvvion.cx.support.TestDatabase
+import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
 
 /** Fase 4: Contact Center. */
@@ -126,13 +128,49 @@ class ContactCenterIT : HttpIT() {
         assertEquals("Plan", detail["form"]["fields"][0].text("label"))
         assertEquals(2, c.admin.get("$base/versions/FORM/${form.text("id")}").ok().size())
         repeat(100) {
-            if (c.admin.get("/api/v1/customers/$ana/timeline").ok().toList().any { it.text("type") == "InteractionClosed" }) return
+            if (c.admin.get("/api/v1/customers/$ana/timeline").ok().toList().any { it.text("type") == "InteractionClosed" }) {
+                // Ejerce su derecho a la eliminación: la llamada sigue contando, sin decir de quién fue ni qué dijo.
+                forget(c.admin, ana, "991234567", "Quiere entrega")
+                assertTrue(c.admin.get("$base/interactions/$id").ok()["view"]["interaction"]["answers"].let { it == null || it.isNull || it.isEmpty })
+                assertEquals("(eliminado)", c.admin.get("$base/interactions/$id").ok()["view"]["interaction"].text("phone"))
+                assertEquals("EXCLUDED", c.contact(campaign).text("status"))
+                return
+            }
             Thread.sleep(100)
         }
         error("El historial del cliente no recibió la llamada")
     }
 
     // ---- reparto ----
+    @Test fun `dispositions have several levels and their own reason, and goals are measured`() {
+        val c = Center()
+        fun disposition(name: String, parent: String?, vararg extra: Pair<String, Any?>) = c.admin.post("$base/dispositions", mapOf("name" to name, "parentId" to parent, "result" to "SUCCESS") + extra)
+        val root = c.dispositions.getValue("Consulta resuelta")
+        val second = disposition("Tarjeta", root).ok(201).text("id")
+        val third = disposition("Bloqueo", second).ok(201).text("id")
+        val last = disposition("Robo", third, "asksReason" to true).ok(201).text("id")
+        disposition("Demasiado", last).ok(400)
+        c.admin.post("$base/campaigns", mapOf("code" to "META", "plan" to c.plan("goalTotal" to 5, "goalDaily" to 9))).ok(400)
+        val campaign = c.campaign("TAR", null, "goalTotal" to 100, "goalDaily" to 10)
+        val ana = c.customer("Ana")
+        c.load(campaign)
+        c.agent.available()
+        val id = c.talk(c.agent)
+        assertTrue(c.agent.get("$base/desk/work").ok()["history"].isArray)
+        fun close(disposition: String, vararg extra: Pair<String, Any?>) = c.agent.post("$base/desk/calls/$id/close", mapOf("dispositionId" to disposition) + extra)
+        close(third).ok(400) // tiene otra dentro
+        close(last).ok(400) // falta el motivo
+        close(last, "reason" to "Le robaron la cartera").ok()
+        assertEquals("Le robaron la cartera", c.admin.get("$base/interactions/$id").ok()["view"]["interaction"].text("closeReason"))
+        val entry = eventually("el historial") { c.admin.get("/api/v1/customers/$ana/timeline").ok().toList().find { it.text("type") == "InteractionClosed" } }
+        assertTrue("Consulta resuelta · Tarjeta · Bloqueo · Robo. Le robaron la cartera" in entry.text("text"), entry.text("text"))
+        val view = c.admin.get("$base/campaigns").ok().toList().single()
+        assertEquals(listOf(100, 10, 1, 1), listOf(view["campaign"]["plan"]["goalTotal"], view["campaign"]["plan"]["goalDaily"], view["successes"], view["successesToday"]).map { it.intValue() })
+        // La siguiente llamada llega con lo que ya pasó.
+        c.agent.post("$base/desk/calls", mapOf("campaignId" to c.campaign("OTRA"), "phone" to "0991234567", "customerId" to ana)).ok()
+        assertTrue(c.agent.get("$base/desk/work").ok()["history"].toList().any { "Robo" in it.text("text") })
+    }
+
     @Test fun `each contact is given to one person even when all ask at once`() {
         val c = Center(agents = 6)
         repeat(6) { c.customer("Cliente $it", "099000000$it") }

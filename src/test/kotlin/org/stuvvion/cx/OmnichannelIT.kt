@@ -16,16 +16,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.cx.contactcenter.domain.path
 import org.stuvvion.cx.omnichannel.application.Keeper
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -143,6 +146,24 @@ class OmnichannelIT : HttpIT() {
         assertEquals(listOf(2L, 1L, 1L, 3L, 0L), listOf("started", "closed", "inTime", "received", "failed").map { total[it].longValue() })
         assertEquals(1, c.admin.get("$base/report").ok()["agents"].single()["messages"].intValue())
         assertEquals(1, c.admin.get("$base/live").ok().single()["awaiting"].intValue())
+    }
+
+    @Test fun `a conversation closes with the reason and the form of its disposition`() {
+        val c = Center()
+        val form = c.admin.post("$cc/forms", mapOf("name" to "Encuesta", "fields" to listOf(mapOf("key" to "nota", "label" to "Nota", "type" to "NUMBER", "required" to true)))).ok(201).text("id")
+        val sale = mapOf("name" to "Venta", "result" to "SUCCESS", "formId" to form, "asksReason" to true)
+        c.admin.put("$cc/dispositions/${c.dispositions.getValue("Venta")}", mapOf("plan" to sale, "version" to 1)).ok()
+        val id = c.arrives(c.channel("WHATSAPP", null, "dispositionIds" to c.roots))
+        c.agent.available(); c.agent.inbox()
+        val seen = c.agent.open(id)
+        assertEquals("Nota", seen["forms"].single()["fields"][0].text("label"))
+        fun close(vararg extra: Pair<String, Any?>) = c.agent.post("$base/conversations/$id/close", mapOf("dispositionId" to c.dispositions.getValue("Venta")) + extra)
+        close("reason" to "Oferta").ok(400)
+        close("answers" to mapOf("nota" to "9")).ok(400)
+        close("reason" to "Oferta", "answers" to mapOf("nota" to "nueve")).ok(400)
+        close("reason" to "Oferta", "answers" to mapOf("nota" to "9")).ok(204)
+        val closed = c.admin.open(id).conversation()
+        assertEquals("Oferta" to "9", closed.text("closeReason") to closed["answers"].text("nota"))
     }
 
     @Test fun `only a signed notice of an active channel gets in`() {
@@ -381,7 +402,7 @@ class OmnichannelIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun omnichannel(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.omnichannel.simulator") { "true" }
             registry.add("cx.omnichannel.attachments-dir") { attachments.toString() }
             registry.add("cx.omnichannel.delivery-interval") { "200ms" }

@@ -79,10 +79,11 @@ FROM="ssh nube docker exec -i cx-postgres psql -U postgres -d stuvcx" TO="docker
 ```
 El espacio se cierra en el origen mientras se copia, y ahí se queda cerrado. Aparte hay que:
 1. Copiar sus grabaciones, que están en la carpeta `recordings/UUID_DEL_ESPACIO`, y sus adjuntos: los nombres salen de `SELECT file FROM message_attachment WHERE tenant_id = …`.
-2. Volver a escribir las contraseñas de carriers, canales y buzones: se cifraron con la clave de la otra instalación, que no se debe copiar.
+2. Abrir lo que se cifró con la clave de la otra instalación (archivos, grabaciones y contraseñas): pon su `CX_TELEPHONY_KEY` en `CX_PREVIOUS_KEYS` de `cx.env` antes de reiniciar. CX lo pasa a la clave de aquí. Quítala cuando el registro del proceso `worker` diga «the previous key can be retired». Esa clave abre también los datos de los demás espacios del origen: hazlo solo si la misma organización opera las dos instalaciones. Para entregar la instalación a un tercero todavía no hay un paso seguro.
 3. Cambiar la dirección en los proveedores que envían avisos (WhatsApp, correo, pagos).
 
 ## Límites
 - Un solo servidor: si se cae, CX se para hasta que vuelva o se restaure en otro. No hay alta disponibilidad.
 - Las actualizaciones paran CX unos minutos.
+- El proxy del paquete atiende una sola dirección: los dominios propios de las páginas de captación necesitan su bloque y su certificado.
 - El disco del servidor debe estar cifrado (LUKS o el de tu proveedor): `cx.sh` cifra las copias, no los datos en uso.

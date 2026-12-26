@@ -2,6 +2,7 @@ package org.stuvvion.cx.contactcenter.application
 
 import java.time.Clock
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
 import org.stuvvion.cx.contactcenter.domain.ConfigKind
@@ -10,9 +11,11 @@ import org.stuvvion.cx.contactcenter.domain.Configured
 import org.stuvvion.cx.contactcenter.domain.DispositionPlan
 import org.stuvvion.cx.contactcenter.domain.DispositionResult
 import org.stuvvion.cx.contactcenter.domain.FormPlan
+import org.stuvvion.cx.contactcenter.domain.MAX_LEVELS
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.QueuePlan
 import org.stuvvion.cx.contactcenter.domain.normalizedSkills
+import org.stuvvion.cx.contactcenter.domain.path
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
@@ -96,7 +99,7 @@ class CatalogService(
     private suspend fun disposition(caller: Caller, plan: DispositionPlan): DispositionPlan {
         plan.parentId?.let { id ->
             val parent = catalog.dispositions(caller.tenantId).find { it.id == id } ?: throw InvalidInputException("No existe la tipificación principal.")
-            if (parent.plan.parentId != null) throw InvalidInputException("Una subtipificación no puede tener otras dentro.")
+            if (catalog.dispositions(caller.tenantId).path(parent.id).size >= MAX_LEVELS) throw InvalidInputException("Las tipificaciones admiten hasta $MAX_LEVELS niveles.")
         }
         if (plan.active && plan.formId != null && catalog.forms(caller.tenantId).none { it.id == plan.formId && it.plan.active }) throw InvalidInputException("El formulario no existe o está inactivo.")
         return plan.checked()

@@ -5,11 +5,15 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.configuration.api.WorkloadPolicy
 import org.stuvvion.cx.contactcenter.api.ContactDesk
 import org.stuvvion.cx.contactcenter.api.DispositionRef
+import org.stuvvion.cx.contactcenter.api.FormRef
 import org.stuvvion.cx.customer.api.Customers
+import org.stuvvion.cx.customer.api.PastContact
 import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.customer.api.SimilarCustomer
 import org.stuvvion.cx.identity.api.AccessGate
@@ -26,7 +30,6 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.Configured
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.Message
 import org.stuvvion.cx.omnichannel.domain.MessageDirection
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
@@ -34,8 +37,10 @@ import org.stuvvion.cx.omnichannel.domain.Origin
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.omnichannel.domain.message
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
+import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.NotFoundException
 import org.stuvvion.cx.shared.domain.optionalText
@@ -47,7 +52,7 @@ data class Inbox(val now: Instant, val receiving: Boolean, val limit: Int, val m
 /** [freeText] false = solo se puede escribir con una plantilla aprobada. [mine] = quien consulta la atiende. */
 data class ConversationDetail(
     val now: Instant, val view: ConversationView, val messages: List<MessageView>, val events: List<ConversationEvent>, val mine: Boolean, val freeText: Boolean, val attachments: Boolean,
-    val templates: List<Configured<TemplatePlan>>, val dispositions: List<DispositionRef>, val possibleCustomers: List<SimilarCustomer>, val optedOut: Boolean,
+    val templates: List<Configured<TemplatePlan>>, val dispositions: List<DispositionRef>, val possibleCustomers: List<SimilarCustomer>, val optedOut: Boolean, val forms: List<FormRef>, val history: List<PastContact>,
 )
 
 /** Texto libre o plantilla con sus datos, nunca los dos. */
@@ -65,11 +70,14 @@ data class InboxOptions(val queues: List<QueueOption>, val people: List<PersonOp
 class ConversationService(
     private val channels: ChannelRepository, private val conversations: ConversationRepository, private val adapters: ChannelAdapters, private val desk: ContactDesk, private val customers: Customers,
     private val people: Directory, private val region: RegionalPolicy, private val workload: WorkloadPolicy, private val institutions: Institutions, private val closer: ConversationCloser,
-    private val store: AttachmentStore, private val gate: AccessGate, private val journal: ChannelJournal, private val clock: Clock,
+    private val store: AttachmentStore, private val gate: AccessGate, private val journal: ChannelJournal, private val guard: FileGuard, private val clock: Clock,
 ) : WrittenConversations {
     // ---- bandeja ----
     /** Renueva la presencia y, si la persona está disponible y tiene hueco, le entrega lo que espera. */
-    suspend fun sync(caller: Caller): Inbox = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
+    suspend fun sync(caller: Caller): Inbox = follow(caller).first
+
+    /** Lo mismo, con a quién hay que escuchar para saber que cambió: a la persona y a sus colas. */
+    suspend fun follow(caller: Caller): Pair<Inbox, Set<UUID>> = gate.allow(caller, Permission.CONTACT_AGENT) { actor ->
         val now = clock.instant()
         val receiving = desk.checkIn(caller.tenantId, actor.memberId, now)
         val limit = workload.conversationsPerAgent()
@@ -79,7 +87,7 @@ class ConversationService(
             var free = limit - conversations.mine(caller.tenantId, actor.memberId).size
             while (free-- > 0) assign(caller.tenantId, conversations.nextQueued(caller.tenantId, queues, scope) ?: break, actor.memberId, actor.displayName, SYSTEM)
         }
-        Inbox(now, receiving, limit, conversations.mine(caller.tenantId, actor.memberId), conversations.queued(caller.tenantId, queues, scope, 50), conversations.notices(caller.tenantId, actor.memberId, 20))
+        Inbox(now, receiving, limit, conversations.mine(caller.tenantId, actor.memberId), conversations.queued(caller.tenantId, queues, scope, 50), conversations.notices(caller.tenantId, actor.memberId, 20)) to queues + actor.memberId
     }
 
     suspend fun options(caller: Caller): InboxOptions = gate.allowAny(caller, ATTENDERS) { actor ->
@@ -120,7 +128,7 @@ class ConversationService(
     suspend fun file(caller: Caller, id: UUID, attachmentId: UUID): Pair<Attachment, ByteArray> = gate.allowAny(caller, ATTENDERS) { actor ->
         visible(caller, actor, id)
         val attachment = conversations.attachments(caller.tenantId, id, setOf(attachmentId)).singleOrNull() ?: throw NotFoundException("No existe ese adjunto.")
-        attachment to (store.read(attachment.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
+        attachment to (store.read(caller.tenantId, attachment.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
     }
 
     override suspend fun written(caller: Caller, actor: Actor, id: UUID): WrittenConversation? {
@@ -176,7 +184,8 @@ class ConversationService(
         if (!store.ready) throw ConflictException("El servidor no tiene configurado dónde guardar adjuntos.")
         val type = FileType.of(contentType, bytes)
         val clean = FileType.name(name)
-        Attachment(UUID.randomUUID(), id, null, store.save(bytes), clean, type.contentType, bytes.size.toLong()).also { conversations.insert(caller.tenantId, it, actor.memberId, clock.instant()) }
+        guard.check(bytes)
+        Attachment(UUID.randomUUID(), id, null, store.save(caller.tenantId, bytes), clean, type.contentType, bytes.size.toLong()).also { conversations.insert(caller.tenantId, it, actor.memberId, clock.instant()) }
     }
 
     /** Abre una sala y envía su enlace por la misma conversación. Devuelve el enlace para quien atiende. */
@@ -227,17 +236,19 @@ class ConversationService(
         journal.record(caller, actor, "conversation.transferred", "conversation", id, mapOf("queueId" to c.queueId, "agentId" to c.agentId), mapOf("queueId" to queueId, "agentId" to memberId, "reason" to why))
     }
 
-    suspend fun close(caller: Caller, id: UUID, dispositionId: UUID?, notes: String?) = gate.allowAny(caller, ATTENDERS) { actor ->
+    suspend fun close(caller: Caller, id: UUID, dispositionId: UUID?, notes: String?, reason: String? = null, answers: Map<String, String> = emptyMap()) = gate.allowAny(caller, ATTENDERS) { actor ->
         val c = changeable(caller, actor, id)
         val channel = channel(caller, c)
         val usable = desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today())
         val chosen = dispositionId?.let { d -> usable.find { it.id == d } ?: throw InvalidInputException("Esa tipificación no está vigente en este canal.") }
         if (chosen == null && usable.isNotEmpty()) throw InvalidInputException("Elige cómo terminó la conversación.")
         if (chosen != null && usable.any { it.parentId == chosen.id }) throw InvalidInputException("Elige una subtipificación de «${chosen.name}».")
+        if (chosen == null && (reason != null || answers.isNotEmpty())) throw InvalidInputException("Este canal no usa tipificaciones.")
+        val closing = chosen?.let { desk.closing(caller.tenantId, it.id, reason, answers) }
         if (chosen?.optOut == true) optOut(caller, actor, channel, c)
-        val name = chosen?.let { d -> listOfNotNull(usable.find { it.id == d.parentId }?.name, d.name).joinToString(" · ") }
+        val name = chosen?.let { d -> generateSequence(d) { c -> usable.find { it.id == c.parentId } }.map { it.name }.toList().asReversed().joinToString(" · ") }
         closer.close(
-            caller.tenantId, c.copy(dispositionId = chosen?.id, dispositionVersion = chosen?.version, result = chosen?.result, notes = message(notes, "Notas", 2000)), name, actor.email, caller.correlationId,
+            caller.tenantId, c.copy(dispositionId = chosen?.id, dispositionVersion = chosen?.version, result = chosen?.result, notes = message(notes, "Notas", 2000), closeReason = closing?.reason, formId = closing?.formId, formVersion = closing?.formVersion, answers = closing?.answers), name, actor.email, caller.correlationId,
         )
         journal.record(caller, actor, "conversation.closed", "conversation", id, after = mapOf("dispositionId" to chosen?.id))
     }
@@ -254,7 +265,7 @@ class ConversationService(
         if (target.addresses.isEmpty()) throw ConflictException("La ficha del cliente no tiene ${if (channel.kind == ChannelKind.EMAIL) "correo" else "teléfono"}.")
         val address = new.address?.let { channel.kind.address(it) } ?: target.addresses.first()
         if (address !in target.addresses) throw InvalidInputException("Esa dirección no es de este cliente.")
-        val contact = conversations.lockContact(caller.tenantId, channel.id, address, null, now)
+        val contact = conversations.lockContact(caller.tenantId, channel.id, address, null, null, now)
         if (contact.optedOutAt != null && new.purpose != Purpose.SERVICE) throw ConflictException("Desde esa dirección pidieron no recibir más ofertas.")
         if (contact.customerId != null && customers.find(caller.tenantId, contact.customerId)?.id != target.customer.id) throw ConflictException("Esa dirección ya se identificó como de otro cliente.")
         if (conversations.lockOpenOf(caller.tenantId, contact.id) != null) throw ConflictException("Ya hay una conversación abierta con esa dirección.")
@@ -350,13 +361,15 @@ class ConversationService(
         val channel = channel(caller, c)
         val contact = conversations.contact(caller.tenantId, c.contactId)!!
         val possible = if (c.customerId != null) emptyList() else when (channel.kind) {
-            ChannelKind.WHATSAPP, ChannelKind.SMS -> customers.similar(caller.tenantId, c.institutionId, null, contact.address)
+            ChannelKind.WHATSAPP, ChannelKind.SMS -> if (ChannelKind.BUSINESS_ID.matches(contact.address)) emptyList() else customers.similar(caller.tenantId, c.institutionId, null, contact.address)
             ChannelKind.EMAIL -> customers.similar(caller.tenantId, c.institutionId, contact.address, null)
             else -> contact.email?.let { customers.similar(caller.tenantId, c.institutionId, it, null) }.orEmpty()
         }
+        val dispositions = desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today())
         return ConversationDetail(
             now, view, conversations.messages(caller.tenantId, id, null, PAGE), conversations.events(caller.tenantId, id), c.agentId == actor.memberId && c.status == ConversationStatus.ASSIGNED, c.open(channel.kind, now),
-            channel.kind.attachments && store.ready, templates(caller, channel.kind), desk.dispositions(caller.tenantId, channel.plan.dispositionIds, today()), possible, contact.optedOutAt != null,
+            channel.kind.attachments && store.ready, templates(caller, channel.kind), dispositions, possible, contact.optedOutAt != null,
+            desk.forms(caller.tenantId, dispositions.mapNotNull { it.formId }.toSet()), c.customerId?.let { customers.history(caller.tenantId, it, HISTORY) }.orEmpty(),
         )
     }
 
@@ -368,6 +381,7 @@ class ConversationService(
 
     private companion object {
         const val PAGE = 50
+        const val HISTORY = 20
         const val READ_AT_ONCE = 200
         val ATTENDERS = setOf(Permission.CONTACT_AGENT, Permission.CONTACT_SUPERVISE)
         val OFFERS = setOf(Purpose.MARKETING, Purpose.SALES)

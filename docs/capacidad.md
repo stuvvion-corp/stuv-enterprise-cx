@@ -78,7 +78,7 @@ Por lectura del código, sin medir: el marcador lanza como mucho 20 llamadas por
 - **Audio:** la imagen de `telephony/` con el carrier del laboratorio y sin CX. El modo navegador usa Opus cifrado por SIP; no incluye WebRTC completo (ICE, DTLS) ni redes con pérdidas.
 
 ## Sin medir
-CX y el nodo real a la vez bajo carga, llamadas de entrada, varios espacios, réplicas en servidores distintos, bases dedicadas bajo carga, si separar procesos protege las llamadas durante una carga de archivos, varias horas seguidas, bases grandes, archivos, mensajería y carriers reales. No hay WebSocket en CX: el escritorio consulta por HTTP.
+CX y el nodo real a la vez bajo carga, llamadas de entrada, varios espacios, réplicas en servidores distintos, bases dedicadas bajo carga, si separar procesos protege las llamadas durante una carga de archivos, varias horas seguidas, bases grandes, archivos, mensajería y carriers reales. Tampoco el WebSocket: estas mediciones son del escritorio consultando por HTTP, que sigue siendo el respaldo.
 
 ## Repetirlo
 Requiere Linux y Docker. No toca servidores ni carriers.

@@ -3,11 +3,13 @@ package org.stuvvion.cx.shared.adapter
 import io.r2dbc.postgresql.codec.Json
 import io.r2dbc.spi.Readable
 import java.math.BigDecimal
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.awaitSingle
 import org.springframework.stereotype.Component
@@ -17,6 +19,7 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.shared.domain.WorkspaceUnavailableException
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 @Component
 class R2dbcTenantTransaction(private val db: DatabaseClient, private val operator: TransactionalOperator, private val databases: Databases) : TenantTransaction {
@@ -43,6 +46,7 @@ fun Readable.long(name: String): Long = get(name, Long::class.javaObjectType)!!
 fun Readable.int(name: String): Int = intOrNull(name)!!
 fun Readable.intOrNull(name: String): Int? = get(name, Int::class.javaObjectType)
 fun Readable.bool(name: String): Boolean = get(name, Boolean::class.javaObjectType)!!
+fun Readable.bytes(name: String): ByteArray? = get(name, ByteBuffer::class.java)?.let { b -> ByteArray(b.remaining()).also(b::get) }
 fun Readable.texts(name: String): List<String> = get(name, Array<String>::class.java)!!.toList()
 fun Readable.uuids(name: String): List<UUID> = get(name, Array<UUID>::class.java)!!.toList()
 fun Readable.jsonOrNull(name: String, mapper: JsonMapper): Any? = get(name, Json::class.java)?.let { mapper.readValue(it.asString(), Any::class.java) }

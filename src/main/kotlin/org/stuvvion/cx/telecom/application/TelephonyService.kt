@@ -1,11 +1,12 @@
 package org.stuvvion.cx.telecom.application
 
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlinx.coroutines.flow.toSet
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.api.CallOutcome
@@ -52,7 +53,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
         val now = clock.instant()
         val call = Call(
             UUID.randomUUID(), request.interactionId, false, request.phone, number.phone, route.id, node, UUID.randomUUID(), request.memberId, CallState.DIALING, held = false, recorded = request.recorded,
-            recordingPaused = false, createdAt = now,
+            recordingPaused = false, createdAt = now, detectMachines = request.detectMachines,
         )
         calls.insert(tenantId, call)
         attempt(tenantId, call, trunk, 1, now)
@@ -92,7 +93,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
 
     private suspend fun attempt(tenantId: UUID, call: Call, trunk: Configured<TrunkPlan>, position: Int, now: Instant) {
         calls.insert(tenantId, Attempt(call.channel, call.id, trunk.id, position, now))
-        switch.order(call.node, Order.Dial(call.channel, gatewayName(trunk), trunk.plan.dialed(call.phone), trunk.plan.written(call.ownNumber), RING_TIME))
+        switch.order(call.node, Order.Dial(call.channel, gatewayName(trunk), trunk.plan.dialed(call.phone), trunk.plan.written(call.ownNumber), RING_TIME, trunk.plan.secureAudio, call.detectMachines))
     }
 
     // ---- durante la llamada ----
@@ -121,6 +122,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
 
     override suspend fun hold(tenantId: UUID, interactionId: UUID, held: Boolean) {
         val call = talking(tenantId, interactionId)
+        if (call.helperId != null) throw ConflictException("Termina primero la conversación con tu compañero.")
         if (call.held == held) return
         calls.update(tenantId, call.copy(held = held))
         val line = channelOf(tenantId, call.memberId!!) ?: throw ConflictException("Tu teléfono no está conectado.")
@@ -141,15 +143,56 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
         switch.order(call.node, Order.PauseRecording(call.channel, fileOf(tenantId, interactionId, call), paused))
     }
 
-    override suspend fun transfer(tenantId: UUID, fromInteraction: UUID, toInteraction: UUID) {
+    override suspend fun transfer(tenantId: UUID, fromInteraction: UUID, toInteraction: UUID, memberId: UUID?, recorded: Boolean) {
         val call = talking(tenantId, fromInteraction)
         val now = clock.instant()
-        calls.update(tenantId, call.copy(state = CallState.ENDED, endedAt = now, outcome = CallOutcome.TRANSFERRED))
-        calls.insert(tenantId, call.copy(id = UUID.randomUUID(), interactionId = toInteraction, inbound = true, memberId = null, held = false, recorded = false, recordingPaused = false, createdAt = now, answeredAt = now))
+        calls.update(tenantId, call.copy(state = CallState.ENDED, endedAt = now, outcome = CallOutcome.TRANSFERRED, helperId = null, joined = false))
+        val next = call.copy(
+            id = UUID.randomUUID(), interactionId = toInteraction, inbound = true, memberId = memberId, held = false, recorded = recorded && memberId != null, recordingPaused = false, createdAt = now, answeredAt = now,
+            helperId = null, joined = false,
+        )
+        calls.insert(tenantId, next)
         // La espera no se graba, y quien atienda después empieza su propia grabación.
         if (call.recorded) switch.order(call.node, Order.StopRecording(call.channel, fileOf(tenantId, fromInteraction, call)))
-        switch.order(call.node, Order.Music(call.channel))
+        if (memberId == null) switch.order(call.node, Order.Music(call.channel))
+        else join(tenantId, next, channelOf(tenantId, memberId) ?: throw ConflictException("Tu compañero se quedó sin teléfono."))
     }
+
+    // ---- con un compañero ----
+    override suspend fun consult(tenantId: UUID, interactionId: UUID, memberId: UUID) {
+        val call = talking(tenantId, interactionId)
+        if (call.helperId != null) throw ConflictException("Ya estás hablando con un compañero.")
+        val (line, helper) = lineOf(tenantId, call, call.memberId!!) to lineOf(tenantId, call, memberId)
+        calls.update(tenantId, call.copy(held = true, helperId = memberId))
+        switch.order(call.node, Order.Consult(line, helper, call.channel))
+    }
+
+    override suspend fun conference(tenantId: UUID, interactionId: UUID) {
+        val call = talking(tenantId, interactionId)
+        val helper = call.helperId ?: throw ConflictException("Consulta primero a un compañero.")
+        if (call.joined) return
+        val lines = lineOf(tenantId, call, call.memberId!!) to lineOf(tenantId, call, helper)
+        calls.update(tenantId, call.copy(held = false, joined = true))
+        switch.order(call.node, Order.Join(lines.first, lines.second, call.channel))
+    }
+
+    override suspend fun dismiss(tenantId: UUID, interactionId: UUID, back: Boolean) {
+        val call = calls.lockOpen(tenantId, interactionId)?.takeIf { it.helperId != null } ?: return
+        calls.update(tenantId, call.copy(held = false, helperId = null, joined = false))
+        // De a tres, el cliente ya habla con quien lo atiende: basta con que el compañero se vaya.
+        if (back && !call.joined) channelOf(tenantId, call.memberId!!)?.let { switch.order(call.node, Order.Connect(it, call.channel)) }
+    }
+
+    override suspend fun talk(tenantId: UUID, memberId: UUID, other: UUID) {
+        val line = calls.line(tenantId, memberId) ?: throw ConflictException("Tu teléfono no está conectado.")
+        val partner = calls.line(tenantId, other)?.takeIf { it.node == line.node } ?: throw ConflictException("Tu compañero no tiene el teléfono conectado.")
+        switch.order(line.node, Order.Connect(line.channel, partner.channel))
+    }
+
+    override suspend fun rest(tenantId: UUID, memberId: UUID) { calls.line(tenantId, memberId)?.let { switch.order(it.node, Order.Rest(it.channel)) } }
+
+    private suspend fun lineOf(tenantId: UUID, call: Call, memberId: UUID): UUID =
+        calls.line(tenantId, memberId)?.takeIf { it.node == call.node }?.channel ?: throw ConflictException("Los dos necesitan tener el teléfono conectado.")
 
     override suspend fun monitor(tenantId: UUID, supervisorId: UUID, interactionId: UUID, mode: MonitorMode) {
         val call = talking(tenantId, interactionId)
@@ -164,7 +207,7 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
 
     // ---- consultas ----
     override suspend fun voice(tenantId: UUID, interactionId: UUID): VoiceView? = calls.latest(tenantId, interactionId)?.let { c ->
-        VoiceView(c.state, c.state == CallState.ANSWERED && c.memberId != null, c.held, c.recorded, c.recorded && !c.recordingPaused && c.state == CallState.ANSWERED, c.answeredAt, c.outcome)
+        VoiceView(c.state, c.state == CallState.ANSWERED && c.memberId != null, c.held, c.recorded, c.recorded && !c.recordingPaused && c.state == CallState.ANSWERED, c.answeredAt, c.outcome, c.machine, c.joined)
     }
 
     override suspend fun unattended(tenantId: UUID): List<UnattendedCall> =
@@ -173,8 +216,8 @@ class TelephonyService(private val calls: CallRepository, private val config: Te
     override suspend fun recordings(tenantId: UUID, interactionId: UUID): List<RecordingView> =
         calls.recordings(tenantId, interactionId).map { RecordingView(it.id, it.startedAt, it.seconds, it.seconds != null && !it.deleted) }
 
-    override suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): Path? =
-        calls.recordings(tenantId, interactionId).find { it.id == recordingId && it.seconds != null && !it.deleted }?.let { store.find(it.file) }
+    override suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): StoredContent? =
+        calls.recordings(tenantId, interactionId).find { it.id == recordingId && it.seconds != null && !it.deleted }?.let { store.recording(tenantId, it.file) }
 
     suspend fun channelOf(tenantId: UUID, memberId: UUID): UUID? = calls.line(tenantId, memberId)?.channel
 

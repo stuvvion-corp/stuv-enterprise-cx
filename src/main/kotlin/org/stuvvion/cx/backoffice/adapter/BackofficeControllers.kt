@@ -14,6 +14,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -38,11 +39,17 @@ import org.stuvvion.cx.backoffice.domain.StatusPlan
 import org.stuvvion.cx.operations.api.Priority
 import org.stuvvion.cx.shared.adapter.ProcessRole
 import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.attachment
 import org.stuvvion.cx.shared.domain.Caller
 
 data class SaveStatusRequest(val plan: StatusPlan, val version: Long)
 data class MapStatusRequest(val statusId: UUID, val version: Long)
 data class LinkSaleRequest(val saleId: UUID, val version: Long)
+data class SeparateSaleRequest(val reason: String, val version: Long)
+data class BulkTasksRequest(val operationIds: Set<UUID>, val queueId: UUID, val title: String, val detail: String? = null, val priority: Priority = Priority.NORMAL)
+data class BulkResolutionRequest(val exceptionIds: Set<UUID>, val accept: Boolean, val note: String)
+/** `queueId` = la cola que lo atiende esta vez. */
+data class ReopenCaseRequest(val reason: String, val queueId: UUID? = null)
 data class ResolveExceptionRequest(val accept: Boolean, val note: String)
 data class OperationTaskRequest(val queueId: UUID, val title: String, val detail: String? = null, val priority: Priority = Priority.NORMAL)
 /** `reason` hace falta si ya había una entrega programada. */
@@ -79,6 +86,9 @@ class BackofficeController(private val operations: OperationService, private val
     ) = operations.page(caller, OperationFilter(search, statusId, institutionId, null, waiting, exceptions), customerId, after, limit)
     @GetMapping("/operations/{id}") suspend fun detail(caller: Caller, @PathVariable id: UUID) = operations.detail(caller, id)
     @PostMapping("/operations/{id}/sale") suspend fun link(caller: Caller, @PathVariable id: UUID, @RequestBody b: LinkSaleRequest) = operations.linkSale(caller, id, b.saleId, b.version)
+    @PostMapping("/operations/{id}/sale/separation") suspend fun separate(caller: Caller, @PathVariable id: UUID, @RequestBody b: SeparateSaleRequest) = operations.separateSale(caller, id, b.reason, b.version)
+    @PostMapping("/operations/tasks") suspend fun tasks(caller: Caller, @RequestBody b: BulkTasksRequest) = operations.createTasks(caller, b.operationIds, b.queueId, b.title, b.detail, b.priority)
+    @PostMapping("/exceptions/resolution") suspend fun resolveAll(caller: Caller, @RequestBody b: BulkResolutionRequest) = operations.resolveAll(caller, b.exceptionIds, b.accept, b.note)
     @PostMapping("/operations/{id}/tasks") @ResponseStatus(HttpStatus.CREATED)
     suspend fun task(caller: Caller, @PathVariable id: UUID, @RequestBody b: OperationTaskRequest) = operations.createTask(caller, id, b.queueId, b.title, b.detail, b.priority)
     @GetMapping("/exceptions") suspend fun exceptions(caller: Caller) = operations.exceptions(caller)
@@ -108,6 +118,7 @@ class CaseController(private val cases: CaseService) {
     suspend fun open(caller: Caller, @RequestBody b: OpenCaseRequest) = cases.open(caller, CaseDraft(b.customerId, b.operationId, b.kind, b.title, b.detail, b.priority, b.queueId))
     @PostMapping("/{id}/notes") suspend fun note(caller: Caller, @PathVariable id: UUID, @RequestBody b: CaseTextRequest) = cases.note(caller, id, b.text)
     @PostMapping("/{id}/resolution") suspend fun resolve(caller: Caller, @PathVariable id: UUID, @RequestBody b: CaseTextRequest) = cases.resolve(caller, id, b.text)
+    @PostMapping("/{id}/reopening") suspend fun reopen(caller: Caller, @PathVariable id: UUID, @RequestBody b: ReopenCaseRequest) = cases.reopen(caller, id, b.reason, b.queueId)
 }
 
 @RestController
@@ -118,6 +129,7 @@ class ReconciliationController(private val reconciliations: ReconciliationServic
     @GetMapping("/{id}/items")
     suspend fun items(caller: Caller, @PathVariable id: UUID, @RequestParam(required = false) result: MatchResult?, @RequestParam(required = false) after: UUID?, @RequestParam(defaultValue = "100") limit: Int) =
         reconciliations.items(caller, id, result, after, limit)
+    @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun discard(caller: Caller, @PathVariable id: UUID) = reconciliations.discard(caller, id)
     @PostMapping("/{id}/calculation") suspend fun recalculate(caller: Caller, @PathVariable id: UUID) = reconciliations.recalculate(caller, id)
     @PutMapping("/{id}/items/{key}/explanation") suspend fun explain(caller: Caller, @PathVariable id: UUID, @PathVariable key: UUID, @RequestBody b: ExplainRequest) = reconciliations.explain(caller, id, key, b.text)
     @PostMapping("/{id}/closing") suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseReconciliationRequest) = reconciliations.close(caller, id, b.note, b.version)

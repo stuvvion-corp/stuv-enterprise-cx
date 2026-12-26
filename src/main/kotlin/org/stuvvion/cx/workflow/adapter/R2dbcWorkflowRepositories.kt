@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitRowsUpdated
@@ -46,11 +47,12 @@ import org.stuvvion.cx.workflow.domain.RunStatus
 import org.stuvvion.cx.workflow.domain.Workflow
 import org.stuvvion.cx.workflow.domain.WorkflowPlan
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 private fun Readable.plan(name: String, mapper: JsonMapper) = mapper.readValue(get(name, Json::class.java)!!.asString(), WorkflowPlan::class.java)
 
 @Repository
-class R2dbcWorkflowRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : WorkflowRepository {
+class R2dbcWorkflowRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : WorkflowRepository {
     override suspend fun all(tenantId: UUID, scope: InstitutionScope): List<Workflow> =
         db.sql("SELECT * FROM workflow WHERE tenant_id = :tenant AND ${inScope("institution_id")} ORDER BY active DESC, lower(name)").bind("tenant", tenantId).bindScope(scope).map { r -> r.toWorkflow() }.flow().toList()
 
@@ -85,6 +87,17 @@ class R2dbcWorkflowRepository(private val db: DatabaseClient, private val mapper
            WHERE w.tenant_id = :tenant AND w.active AND v.plan->>'trigger' = :trigger AND (w.institution_id IS NULL OR w.institution_id = :institution) ORDER BY lower(w.name)""",
     ).bind("tenant", tenantId).bind("trigger", trigger).bind("at", at.utc()).bindOrNull("institution", institutionId)
         .map { r -> LiveWorkflow(r.uuid("id"), r.uuidOrNull("institution_id"), r.text("name"), r.int("number"), r.plan("plan", mapper)) }.flow().toList()
+
+    override suspend fun setTimer(tenantId: UUID, id: UUID, at: Instant?) =
+        if (at == null) db.sql("DELETE FROM workflow_timer WHERE tenant_id = :tenant AND workflow_id = :id").bind("tenant", tenantId).bind("id", id).await()
+        else db.sql("INSERT INTO workflow_timer (tenant_id, workflow_id, next_at) VALUES (:tenant, :id, :at) ON CONFLICT (tenant_id, workflow_id) DO UPDATE SET next_at = EXCLUDED.next_at")
+            .bind("tenant", tenantId).bind("id", id).bind("at", at.utc()).await()
+
+    override suspend fun dueTimer(tenantId: UUID, now: Instant): UUID? =
+        db.sql("SELECT workflow_id FROM workflow_timer WHERE tenant_id = :tenant AND next_at <= :now ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED").bind("tenant", tenantId).bind("now", now.utc())
+            .map { r -> r.uuid("workflow_id") }.awaitSingleOrNull()
+
+    override suspend fun tenantsWithDueTimers(): List<UUID> = search.withWork("tenants_with_due_timers()")
 
     private fun Readable.toWorkflow() =
         Workflow(uuid("id"), uuidOrNull("institution_id"), text("name"), plan("draft", mapper), text("drafted_by"), intOrNull("published"), bool("active"), long("version"))

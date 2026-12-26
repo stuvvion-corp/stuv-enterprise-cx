@@ -3,6 +3,7 @@ package org.stuvvion.cx.identity.adapter
 import java.time.Instant
 import java.util.UUID
 import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -17,6 +18,7 @@ import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.identity.application.MemberFilter
 import org.stuvvion.cx.identity.application.MemberService
 import org.stuvvion.cx.identity.application.RoleService
+import org.stuvvion.cx.identity.application.Submitted
 import org.stuvvion.cx.identity.domain.Member
 import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
@@ -39,6 +41,8 @@ data class PermissionResponse(val code: String, val description: String)
 private fun Member.toResponse() = MemberResponse(id, email, displayName, status, roles.map { RoleReference(it.id, it.name) }, createdAt, activatedAt, version, permissions.map { it.code }.sorted())
 private fun Role.toResponse() = RoleResponse(id, name, description, system, permissions.map { it.code }.sorted(), version)
 
+private fun <T, R : Any> Submitted<T>.reply(body: (T) -> R): ResponseEntity<R> = ResponseEntity.status(if (pending) HttpStatus.ACCEPTED else HttpStatus.OK).body(body(value))
+
 @RestController
 @RequestMapping("/api/v1/members")
 class MemberController(private val members: MemberService) {
@@ -55,8 +59,13 @@ class MemberController(private val members: MemberService) {
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     suspend fun invite(caller: Caller, @RequestBody body: InviteMemberRequest) = members.invite(caller, body.email, body.displayName, body.roleIds).toResponse()
 
+    /** Cuerpo: correo;nombre;roles, una persona por línea. */
+    @PostMapping("/bulk", consumes = ["text/csv", "text/plain"])
+    suspend fun inviteMany(caller: Caller, @RequestBody text: String, @RequestParam(defaultValue = "false") dryRun: Boolean) = members.inviteMany(caller, text, dryRun)
+
+    /** 202 si espera a que otra persona lo apruebe. */
     @PutMapping("/{id}/roles")
-    suspend fun changeRoles(caller: Caller, @PathVariable id: UUID, @RequestBody body: ChangeRolesRequest) = members.changeRoles(caller, id, body.roleIds, body.version).toResponse()
+    suspend fun changeRoles(caller: Caller, @PathVariable id: UUID, @RequestBody body: ChangeRolesRequest) = members.changeRoles(caller, id, body.roleIds, body.version).reply { it.toResponse() }
 
     @PostMapping("/{id}/suspension")
     suspend fun suspendAccess(caller: Caller, @PathVariable id: UUID, @RequestBody body: VersionRequest) = members.suspendAccess(caller, id, body.version).toResponse()
@@ -66,6 +75,12 @@ class MemberController(private val members: MemberService) {
 
     @PostMapping("/{id}/invitation")
     suspend fun resendInvitation(caller: Caller, @PathVariable id: UUID) = members.resendInvitation(caller, id).toResponse()
+
+    @PostMapping("/{id}/second-step-reset") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun resetSecondStep(caller: Caller, @PathVariable id: UUID) = members.resetSecondStep(caller, id)
+
+    @PostMapping("/{id}/company-unlink") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun unlinkCompany(caller: Caller, @PathVariable id: UUID) = members.unlinkCompany(caller, id)
 
     /** Quien fue invitado entra por primera vez. */
     @PostMapping("/activation")
@@ -85,7 +100,7 @@ class RoleController(private val roles: RoleService) {
     suspend fun create(caller: Caller, @RequestBody body: CreateRoleRequest) = roles.create(caller, body.name, body.description, body.permissions).toResponse()
 
     @PutMapping("/roles/{id}")
-    suspend fun update(caller: Caller, @PathVariable id: UUID, @RequestBody body: UpdateRoleRequest) = roles.update(caller, id, body.name, body.description, body.permissions, body.version).toResponse()
+    suspend fun update(caller: Caller, @PathVariable id: UUID, @RequestBody body: UpdateRoleRequest) = roles.update(caller, id, body.name, body.description, body.permissions, body.version).reply { it.toResponse() }
 
     @DeleteMapping("/roles/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun delete(caller: Caller, @PathVariable id: UUID) = roles.delete(caller, id)

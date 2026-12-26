@@ -6,9 +6,10 @@ import java.util.UUID
 import org.stuvvion.cx.shared.domain.ConflictException
 
 enum class AgentState {
-    OFFLINE, AVAILABLE, RINGING, ON_CALL, WRAP_UP, PAUSED;
+    /** HELPING: habla con un compañero, dentro de la llamada de este o entre ellos dos. */
+    OFFLINE, AVAILABLE, RINGING, ON_CALL, WRAP_UP, PAUSED, HELPING;
 
-    /** Única definición de las transiciones válidas. RINGING, ON_CALL y WRAP_UP solo los fija el trabajo, nunca la persona. */
+    /** Única definición de las transiciones válidas. RINGING, ON_CALL, WRAP_UP y HELPING solo los fija el trabajo, nunca la persona. */
     fun canBecome(next: AgentState) = when (this) {
         OFFLINE -> next == AVAILABLE || next == PAUSED
         AVAILABLE -> next != AVAILABLE && next != WRAP_UP
@@ -16,16 +17,20 @@ enum class AgentState {
         ON_CALL -> next == WRAP_UP || next == OFFLINE
         WRAP_UP -> next == AVAILABLE || next == PAUSED || next == OFFLINE
         PAUSED -> next == AVAILABLE || next == PAUSED || next == ON_CALL || next == OFFLINE
+        HELPING -> next == AVAILABLE || next == ON_CALL || next == OFFLINE
     }
 
-    val working get() = this == RINGING || this == ON_CALL || this == WRAP_UP
+    val working get() = this == RINGING || this == ON_CALL || this == WRAP_UP || this == HELPING
 }
 
-data class Agent(val memberId: UUID, val skills: Set<String>, val state: AgentState, val pauseId: UUID?, val since: Instant, val seenAt: Instant) {
+/** [partnerId] = con quién habla mientras está HELPING. */
+data class Agent(val memberId: UUID, val skills: Set<String>, val state: AgentState, val pauseId: UUID?, val since: Instant, val seenAt: Instant, val partnerId: UUID? = null) {
     fun become(next: AgentState, pause: UUID?, at: Instant): Agent {
         if (!state.canBecome(next)) throw ConflictException("No puedes pasar a ese estado desde el actual.")
-        return copy(state = next, pauseId = pause, since = at)
+        return copy(state = next, pauseId = pause, since = at, partnerId = null)
     }
+
+    fun helping(partner: UUID, at: Instant): Agent = become(AgentState.HELPING, null, at).copy(partnerId = partner)
 }
 
 enum class ContactStatus { PENDING, TAKEN, DONE, EXHAUSTED, EXCLUDED }
@@ -49,16 +54,18 @@ data class DialStats(val dialed: Int, val answered: Int, val abandoned: Int)
 
 /**
  * Cuántas llamadas nuevas hacer ahora. POWER marca siempre [CampaignPlan.linesPerAgent] por persona libre. PREDICTIVE marca las que hacen falta para que conteste una,
- * según lo reciente, y vuelve a una por persona sin historia suficiente o si el abandono alcanza su máximo.
+ * según lo reciente, y vuelve a una por persona sin historia suficiente o si el abandono alcanza su máximo. [lastHour] = las que ya marcó en la última hora.
  */
-fun CampaignPlan.linesToDial(free: Int, inFlight: Int, recent: DialStats): Int {
+fun CampaignPlan.linesToDial(free: Int, inFlight: Int, recent: DialStats, lastHour: Int = 0): Int {
     val perAgent = when {
         strategy != DialStrategy.PREDICTIVE -> linesPerAgent.toDouble()
         recent.dialed < 20 || recent.answered == 0 || recent.abandoned * 100 >= maxAbandonPercent * recent.answered -> 1.0
         else -> (recent.dialed.toDouble() / recent.answered).coerceAtMost(linesPerAgent.toDouble())
     }
-    return ((free * perAgent).toInt() - inFlight).coerceIn(0, 20)
+    return minOf((free * perAgent).toInt() - inFlight, hourlyLimit?.minus(lastHour) ?: MAX_LAUNCH).coerceIn(0, MAX_LAUNCH)
 }
+
+private const val MAX_LAUNCH = 20
 
 /** Compromiso de volver a llamar. Sin [agentId], lo cumple cualquiera de la cola. */
 data class Promise(val at: Instant, val agentId: UUID?, val note: String?)
@@ -75,5 +82,5 @@ data class Interaction(
     val id: UUID, val institutionId: UUID?, val campaignId: UUID, val queueId: UUID, val direction: Direction, val contactId: UUID?, val customerId: UUID?, val phone: String,
     val status: InteractionStatus, val agentId: UUID?, val createdAt: Instant, val queued: Boolean, val offeredAt: Instant? = null, val startedAt: Instant? = null, val endedAt: Instant? = null,
     val closedAt: Instant? = null, val dispositionId: UUID? = null, val dispositionVersion: Long? = null, val result: DispositionResult? = null, val formId: UUID? = null, val formVersion: Long? = null,
-    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null, val node: String? = null,
+    val answers: Map<String, String>? = null, val notes: String? = null, val endReason: String? = null, val node: String? = null, val closeReason: String? = null,
 )
