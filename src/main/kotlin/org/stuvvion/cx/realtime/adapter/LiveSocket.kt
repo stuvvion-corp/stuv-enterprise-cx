@@ -10,10 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.asFlux
@@ -39,6 +42,7 @@ import org.springframework.web.reactive.socket.WebSocketSession
 import org.stuvvion.cx.realtime.application.LiveHub
 import org.stuvvion.cx.realtime.application.Subject
 import org.stuvvion.cx.shared.adapter.ApiExceptionHandler
+import org.stuvvion.cx.shared.adapter.ClientAddress
 import org.stuvvion.cx.shared.adapter.toCaller
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.CxException
@@ -71,7 +75,7 @@ class RealtimeConfig {
  * Seguir DESK o INBOX equivale a consultar `desk/sync` o la bandeja: mantiene la presencia y reparte trabajo.
  */
 @Component
-class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecoder, private val mapper: JsonMapper, private val clock: Clock, meters: MeterRegistry) : WebSocketHandler, SmartLifecycle {
+class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecoder, private val addresses: ClientAddress, private val mapper: JsonMapper, private val clock: Clock, meters: MeterRegistry) : WebSocketHandler, SmartLifecycle {
     private val sessions = ConcurrentHashMap.newKeySet<WebSocketSession>()
     private val perPerson = ConcurrentHashMap<UUID, AtomicInteger>()
     private val errors = ApiExceptionHandler()
@@ -139,7 +143,7 @@ class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecod
 
         private suspend fun signIn(token: String) {
             val jwt: Jwt = try { decoder.decode(token).awaitSingleOrNull() } catch (_: JwtException) { null } ?: return close(UNAUTHORIZED)
-            val next = jwt.toCaller(UUID.randomUUID().toString())
+            val next = jwt.toCaller(UUID.randomUUID().toString(), session.handshakeInfo.let { addresses.of(it.headers, it.remoteAddress) })
             val before = caller
             if (before == null) {
                 val open = perPerson.compute(next.subject) { _, n -> (n ?: AtomicInteger()).apply { incrementAndGet() } }!!.get()

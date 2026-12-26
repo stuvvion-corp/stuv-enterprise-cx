@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -15,6 +16,7 @@ import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
 import org.stuvvion.cx.operations.api.Priority
+import org.stuvvion.cx.operations.api.WorkCalendar
 import org.stuvvion.cx.operations.application.ItemFilter
 import org.stuvvion.cx.operations.application.PersonTotals
 import org.stuvvion.cx.operations.application.QueueTotals
@@ -52,7 +54,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.readValue
 
 @Repository
-class R2dbcWorkQueueRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : WorkQueueRepository {
+class R2dbcWorkQueueRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : WorkQueueRepository, WorkCalendar {
     override suspend fun all(tenantId: UUID): List<WorkQueue> = db.sql("SELECT * FROM work_queue WHERE tenant_id = :tenant ORDER BY active DESC, lower(name)").bind("tenant", tenantId)
         .map { r -> WorkQueue(r.uuid("id"), r.plan(), r.long("version")) }.flow().toList()
 
@@ -73,6 +75,8 @@ class R2dbcWorkQueueRepository(private val db: DatabaseClient, private val mappe
 
     override suspend fun holidays(tenantId: UUID): List<Holiday> = db.sql("SELECT * FROM work_holiday WHERE tenant_id = :tenant ORDER BY day").bind("tenant", tenantId)
         .map { r -> Holiday(r.dateOrNull("day")!!, r.text("name")) }.flow().toList()
+
+    override suspend fun closedDays(tenantId: UUID) = holidays(tenantId).map { it.day }.toSet()
 
     override suspend fun saveHoliday(tenantId: UUID, holiday: Holiday): Boolean =
         db.sql("INSERT INTO work_holiday (tenant_id, day, name) VALUES (:tenant, :day, :name) ON CONFLICT DO NOTHING").bind("tenant", tenantId).bind("day", holiday.day).bind("name", holiday.name)

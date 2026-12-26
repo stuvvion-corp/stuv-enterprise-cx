@@ -26,7 +26,7 @@ Completado: alta del espacio, invitaciones y activación sin SQL, roles y permis
 
 Completado después: documentos con versiones y base de conocimiento; integraciones por webhook, avisos por persona, activación por módulos y claves de API con permisos y caducidad; límite de peticiones por persona (en memoria, para una instancia) y correo de invitación con reenvío (sin probar con un proveedor real).
 
-Pendiente: MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de respaldo/restauración.
+Pendiente: despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
 
 ## Fase 2: completado y pendiente
 Completado: renombrar el espacio y a las personas; filtrar personas por estado y rol; mover unidades y asignarles responsable; aprobación opcional de cambios de configuración (quien propone no aprueba); auditoría filtrable y exportable.
@@ -207,8 +207,16 @@ Tampoco está probado con datos reales ni con volumen: los umbrales son un punto
 
 Pendiente:
 - Ayuda durante la llamada, mientras se habla: necesita transcripción en directo.
-- Incluir las transcripciones, los borradores de la IA y las probabilidades en la exportación y el borrado de datos de una persona (LOPDP).
 - La nota de las conversaciones escritas no suma todavía en el indicador «Calidad» del tablero, que es de llamadas.
 - Metas por indicador, tableros que cada persona arme y envío programado de reportes.
 - Feriados y campañas futuras en el pronóstico.
 - Medir el repaso diario con millones de llamadas.
+
+## Seguridad, bloqueos y protección de datos (secciones 20 y 21): completado y pendiente
+Completado: verificación en dos pasos, reglas de acceso, inicio de sesión con el proveedor de cada empresa (OpenID Connect), bloqueos, alertas e incidentes, solicitudes LOPDP con exportación y eliminación, plazos de conservación, cifrado de archivos y cambio de clave. Rutas y configuración en [`seguridad.md`](seguridad.md).
+
+Pendiente:
+- **Pantallas** de todo lo anterior en la aplicación.
+- **Un proveedor de identidad real.** Se probó con uno simulado. SAML no está incluido.
+- **Prueba de intrusión** por un tercero, con el alcance de `seguridad.md`.
+- **Revisión legal** de los plazos, de lo que se conserva al eliminar y de los contratos de encargo con cada banco.

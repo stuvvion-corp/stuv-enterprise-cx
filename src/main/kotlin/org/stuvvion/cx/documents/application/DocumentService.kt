@@ -6,6 +6,7 @@ import java.time.Instant
 import java.util.HexFormat
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.withContext
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditTrail
@@ -44,8 +45,8 @@ interface DocumentRepository {
 interface DocumentStore {
     /** false = el servidor no tiene dónde guardarlos. */
     val ready: Boolean
-    suspend fun save(bytes: ByteArray): String
-    suspend fun read(file: String): ByteArray?
+    suspend fun save(tenantId: UUID, bytes: ByteArray): String
+    suspend fun read(tenantId: UUID, file: String): ByteArray?
     suspend fun delete(file: String)
 }
 
@@ -76,7 +77,7 @@ class DocumentService(
         // Antes de analizar y guardar: quien no puede escribir aquí no ocupa el antivirus ni el disco.
         writing(caller, type) { actor, subject -> subject.open(caller, actor, id, true) }
         val scan = guard.check(bytes)
-        val file = store.save(bytes)
+        val file = store.save(caller.tenantId, bytes)
         try {
             return writing(caller, type) { actor, subject ->
                 val owner = subject.open(caller, actor, id, true)
@@ -100,7 +101,7 @@ class DocumentService(
         return reading(caller, stored.document.subject) { actor, subject ->
             subject.open(caller, actor, stored.document.subjectId, false)
             record(caller, actor, "document.downloaded", stored.document)
-            stored.document to (store.read(stored.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
+            stored.document to (store.read(caller.tenantId, stored.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
         }
     }
 

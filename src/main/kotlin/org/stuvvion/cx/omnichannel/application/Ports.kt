@@ -58,8 +58,8 @@ interface AttachmentStore {
     /** false = el servidor no tiene dónde guardar archivos. */
     val ready: Boolean
     /** Devuelve el nombre con que queda guardado. */
-    suspend fun save(bytes: ByteArray): String
-    suspend fun read(file: String): ByteArray?
+    suspend fun save(tenantId: UUID, bytes: ByteArray): String
+    suspend fun read(tenantId: UUID, file: String): ByteArray?
     suspend fun delete(file: String)
 }
 

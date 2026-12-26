@@ -19,6 +19,12 @@ import org.stuvvion.cx.identity.api.PortalRole
 import org.stuvvion.cx.identity.domain.Member
 import org.stuvvion.cx.identity.domain.MemberStatus
 import org.stuvvion.cx.identity.domain.Role
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -34,15 +40,16 @@ data class BulkProblem(val line: Int, val message: String)
 data class BulkInvitation(val invited: Int, val problems: List<BulkProblem>, val dryRun: Boolean)
 
 class MemberService(
-    private val members: MemberRepository, private val roles: RoleRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory, private val changes: AccessChangeDesk,
-    private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
-) : PortalPeople {
+    private val members: MemberRepository, private val roles: RoleRepository, private val security: AccessSecurityRepository, private val policy: MemberPolicy, private val profiles: ProfileDirectory, private val changes: AccessChangeDesk,
+    private val locks: Locks, private val gate: AccessGate, private val audit: AuditTrail, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
+) : PortalPeople, LockTarget {
     suspend fun page(caller: Caller, filter: MemberFilter, after: String?, limit: Int): List<Member> = gate.allow(caller, Permission.MEMBERS_READ) {
         members.page(caller.tenantId, filter.copy(search = filter.search?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }), after, limit.coerceIn(1, 200))
     }
 
     /** El nombre con el que se la ve en CX; el de su cuenta STUVVION no cambia. */
     suspend fun rename(caller: Caller, id: UUID, displayName: String, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        locks.requireFree(caller, actor, lockType, id)
         val before = manageable(caller, actor, id)
         val after = save(caller, before.copy(displayName = requiredText(displayName, "Nombre"), version = version))
         audit.record(actor.entry(caller, "member.renamed", "member", id, mapOf("displayName" to before.displayName), mapOf("displayName" to after.displayName)))
@@ -120,6 +127,7 @@ class MemberService(
 
     /** Dentro de una transacción ya autorizada. */
     internal suspend fun applyRoles(caller: Caller, actor: Actor, id: UUID, roleIds: Set<UUID>, version: Long): Member {
+        locks.requireFree(caller, actor, lockType, id)
         members.lockAdministration(caller.tenantId)
         val before = manageable(caller, actor, id)
         val granted = grantable(caller, actor, roleIds)
@@ -130,6 +138,7 @@ class MemberService(
         return after
     }
 
+    /** Quitar un acceso no espera a que nadie suelte un bloqueo. */
     suspend fun suspendAccess(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> suspendAccess(caller, actor, id, version) }
 
     private suspend fun suspendAccess(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
@@ -146,6 +155,7 @@ class MemberService(
     suspend fun reactivate(caller: Caller, id: UUID, version: Long): Member = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor -> reactivate(caller, actor, id, version) }
 
     private suspend fun reactivate(caller: Caller, actor: Actor, id: UUID, version: Long): Member {
+        locks.requireFree(caller, actor, lockType, id)
         val before = manageable(caller, actor, id)
         if (before.status != MemberStatus.SUSPENDED) throw ConflictException("El acceso no está suspendido.")
         requireAllowedDomain(before.email)
@@ -181,13 +191,45 @@ class MemberService(
         if (!profile.emailVerified) throw ForbiddenOperationException("Verifica tu correo en tu cuenta STUVVION antes de entrar.")
         val email = profile.email.trim().lowercase()
         return tx.inTenant(caller.tenantId) {
-            val invited = members.findByEmail(caller.tenantId, email)?.takeIf { it.status == MemberStatus.INVITED }
+            val invited = members.findByEmail(caller.tenantId, email)?.takeIf { it.joinable }
                 ?: throw ForbiddenOperationException("No hay una invitación pendiente para tu correo.")
             requireAllowedDomain(email)
-            val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = caller.subject, activatedAt = clock.instant()))
-            audit.record(after.toActor().entry(caller, "member.activated", "member", after.id, snapshot(invited), snapshot(after)))
+            val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = caller.subject, activatedAt = invited.activatedAt ?: clock.instant(), companySubject = false))
+            audit.record(after.toActor().entry(caller, if (invited.status == MemberStatus.INVITED) "member.activated" else "member.account_linked", "member", after.id, snapshot(invited), snapshot(after)))
             after
         }
+    }
+
+    /** Quien entra con el proveedor de su empresa, que ya respondió por su correo. Dentro de la transacción del tenant. */
+    suspend fun joinWithCompany(caller: Caller, invited: Member): Member {
+        requireAllowedDomain(invited.email)
+        val after = save(caller, invited.copy(status = MemberStatus.ACTIVE, subject = UUID.randomUUID(), activatedAt = clock.instant(), companySubject = true))
+        audit.record(after.toActor().entry(caller, "member.activated", "member", after.id, snapshot(invited), snapshot(after)))
+        return after
+    }
+
+    /** Quien perdió su teléfono y sus códigos de recuperación. Quien lo pide debe comprobar antes que es ella. */
+    suspend fun resetSecondStep(caller: Caller, id: UUID) = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        manageable(caller, actor, id)
+        if (id == actor.memberId) throw ConflictException("Desactiva el tuyo desde tu propia cuenta.")
+        if (!security.secondStepActive(caller.tenantId, id)) throw ConflictException("Esa persona no tiene activa la verificación en dos pasos.")
+        security.removeSecondStep(caller.tenantId, id)
+        audit.record(actor.entry(caller, "second_step.reset", "member", id))
+    }
+
+    /** Olvida quién es la persona para el proveedor de su empresa y cierra las sesiones abiertas con él. La próxima vez se vuelve a reconocer por su correo. */
+    suspend fun unlinkCompany(caller: Caller, id: UUID) = gate.allow(caller, Permission.MEMBERS_MANAGE) { actor ->
+        manageable(caller, actor, id)
+        security.unlink(caller.tenantId, id)
+        security.revokeSessions(caller.tenantId, id, clock.instant())
+        audit.record(actor.entry(caller, "member.company_unlinked", "member", id))
+    }
+
+    override val lockKind get() = LockKind.USER
+    override val lockType get() = "member"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.MEMBERS_MANAGE)
+        return manageable(caller, actor, lockId(id)).let { Lockable(it.id.toString(), it.displayName) }
     }
 
     private suspend fun save(caller: Caller, member: Member): Member {

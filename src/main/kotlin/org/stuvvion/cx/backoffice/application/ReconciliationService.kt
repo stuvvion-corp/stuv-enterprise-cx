@@ -18,6 +18,12 @@ import org.stuvvion.cx.growth.api.Sales
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -29,9 +35,9 @@ import org.stuvvion.cx.shared.domain.requiredText
 
 /** Ventas de un periodo frente a lo que reportó el banco. Nadie corrige aquí una venta ni una operación: se explica cada diferencia y se cierra. */
 class ReconciliationService(
-    private val repository: ReconciliationRepository, private val sales: Sales, private val institutions: Institutions, private val region: RegionalPolicy, private val gate: AccessGate, private val journal: BackofficeJournal,
+    private val repository: ReconciliationRepository, private val sales: Sales, private val institutions: Institutions, private val region: RegionalPolicy, private val locks: Locks, private val gate: AccessGate, private val journal: BackofficeJournal,
     private val tx: TenantTransaction, private val clock: Clock,
-) {
+) : LockTarget {
     /** El banco ve solo las cerradas. */
     suspend fun all(caller: Caller): List<ReconciliationView> = viewing(caller) { reach -> repository.all(caller.tenantId, reach, 200).map { it.shownTo(reach) } }
 
@@ -112,9 +118,17 @@ class ReconciliationService(
     }
 
     private suspend fun lockedOpen(caller: Caller, actor: Actor, id: UUID): Reconciliation {
+        locks.requireFree(caller, actor, TYPE, id)
         val reconciliation = repository.lock(caller.tenantId, id)?.takeIf { Reach.of(actor, institutions.scope(caller, actor)).sees(it.institutionId) } ?: throw notFound()
         if (reconciliation.closedAt != null) throw ConflictException("La conciliación ya está cerrada.")
         return reconciliation
+    }
+
+    override val lockKind get() = LockKind.RECONCILIATION
+    override val lockType get() = TYPE
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.BACKOFFICE_RECONCILE)
+        return visible(caller, Reach.of(actor, institutions.scope(caller, actor)), lockId(id)).reconciliation.let { Lockable(it.id.toString(), "Conciliación del ${it.firstDay} al ${it.lastDay}") }
     }
 
     private suspend fun visible(caller: Caller, reach: Reach, id: UUID): ReconciliationView =

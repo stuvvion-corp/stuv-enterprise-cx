@@ -4,6 +4,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.InstitutionScope
 import org.stuvvion.cx.telecom.api.CallOutcome
 import org.stuvvion.cx.telecom.api.MonitorMode
@@ -114,6 +115,10 @@ interface CallRepository {
     suspend fun recordings(tenantId: UUID, interactionId: UUID): List<Recording>
     suspend fun finishRecording(tenantId: UUID, file: String, seconds: Int)
     suspend fun recordingsBefore(tenantId: UUID, before: Instant, limit: Int): List<Recording>
+    /** Grabaciones terminadas que siguen sin cifrar. Una sin final conocido cuenta como terminada si empezó antes de [abandoned]. */
+    suspend fun unsealed(tenantId: UUID, abandoned: Instant, limit: Int): List<Recording>
+    /** false = se eliminó mientras tanto. */
+    suspend fun markSealed(tenantId: UUID, recordingId: UUID, at: Instant): Boolean
     suspend fun markDeleted(tenantId: UUID, recordingId: UUID, at: Instant)
 
     suspend fun insertChoice(tenantId: UUID, call: Call, key: String?, at: Instant)
@@ -129,6 +134,10 @@ interface CallRepository {
     /** false = ya lo atendió otra persona. */
     suspend fun attendVoicemail(tenantId: UUID, id: UUID, by: String, note: String?, at: Instant): Boolean
     suspend fun voicemailsBefore(tenantId: UUID, before: Instant, limit: Int): List<Voicemail>
+    /** Los que ya se pueden cifrar: terminados, o que quedaron sin terminar antes de [abandoned]. */
+    suspend fun unsealedVoicemails(tenantId: UUID, abandoned: Instant, limit: Int): List<Voicemail>
+    /** false = se eliminó mientras tanto. */
+    suspend fun markVoicemailSealed(tenantId: UUID, id: UUID, at: Instant): Boolean
     suspend fun markVoicemailDeleted(tenantId: UUID, id: UUID, at: Instant)
 
     suspend fun health(tenantId: UUID): List<TrunkHealth>
@@ -216,4 +225,8 @@ interface RecordingStore {
     /** null si el archivo ya no está. */
     fun find(file: String): Path?
     fun delete(file: String)
+    /** Una grabación, para leerla entera o por partes. */
+    suspend fun recording(tenantId: UUID, file: String): StoredContent?
+    /** Reemplaza la grabación por la cifrada. false = todavía no se puede. */
+    suspend fun seal(tenantId: UUID, file: String): Boolean
 }

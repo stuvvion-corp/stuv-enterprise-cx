@@ -4,6 +4,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.withTimeoutOrNull
 import org.stuvvion.cx.contactcenter.api.ContactDesk
 import org.stuvvion.cx.events.api.DomainEvent
@@ -70,7 +71,7 @@ class Courier(
                 val plan = channels.templates(tenantId).first { it.id == id }.plan
                 plan.externalName?.let { name -> OutgoingTemplate(name, plan.language, plan.variables.map { message.templateValues.orEmpty()[it].orEmpty() }) }
             }
-            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(it.file) ?: return@inTenant null) }
+            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(tenantId, it.file) ?: return@inTenant null) }
             val keys = channels.secrets(tenantId)[channel.id]?.takeIf { box.ready }?.let { ChannelKeys.unpack(box.open(it, channel.id)) } ?: ChannelKeys.NONE
             Job(Outgoing(message.id, channel.kind, channel.id, channel.plan.settings, keys, view.address, view.conversation.subject, message.body, template, files, replyTo = conversations.lastReceived(tenantId, message.conversationId)), adapter)
         } ?: return Delivery.Rejected("El canal está desactivado, su proveedor no está disponible o falta un adjunto", false)

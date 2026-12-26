@@ -1,6 +1,5 @@
 package org.stuvvion.cx.intelligence.application
 
-import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -14,6 +13,7 @@ import org.stuvvion.cx.intelligence.domain.Talk
 import org.stuvvion.cx.intelligence.domain.Topic
 import org.stuvvion.cx.intelligence.domain.TopicHit
 import org.stuvvion.cx.intelligence.domain.Turn
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.InstitutionScope
 
 // ---- proveedores ----
@@ -38,7 +38,7 @@ data class Heard(val turns: List<Turn>, val separated: Boolean)
 interface Transcriber {
     val ready: Boolean
     val name: String
-    suspend fun transcribe(recording: Path): Heard
+    suspend fun transcribe(recording: StoredContent): Heard
 }
 
 // ---- uso de la IA ----

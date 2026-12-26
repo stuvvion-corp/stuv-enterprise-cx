@@ -2,7 +2,6 @@ package org.stuvvion.cx
 
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Base64
 import java.util.HexFormat
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Mac
@@ -20,6 +19,7 @@ import org.stuvvion.cx.support.FakeApi
 import org.stuvvion.cx.support.FakeSmtp
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 
@@ -140,7 +140,7 @@ class PlatformActionsIT : HttpIT() {
     companion object {
         @JvmStatic @DynamicPropertySource
         fun platform(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.omnichannel.simulator") { "true" }
             registry.add("cx.public.url") { "https://cx.andino.ec" }
             registry.add("cx.outreach.interval") { "300ms" }

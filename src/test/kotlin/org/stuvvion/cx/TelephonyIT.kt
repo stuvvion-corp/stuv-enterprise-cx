@@ -11,6 +11,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
@@ -21,8 +23,10 @@ import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.FakeNode
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import tools.jackson.databind.JsonNode
 
 /** Fase 5: telefonía propia, con un nodo de mentira que habla el protocolo real. */
@@ -224,6 +228,14 @@ class TelephonyIT : HttpIT() {
         val attempt = c.attempts().single()
         assertEquals("Principal", attempt.text("trunkName"))
         assertFalse(attempt["attempt"]["answeredAt"].isNull)
+
+        // Al eliminar a la persona se borra también su voz del disco.
+        c.agent.post("$cc/desk/calls/$id/close", mapOf("dispositionId" to c.dispositions.getValue("No contesta"))).ok()
+        val person = c.admin.get("$cc/interactions/$id").ok()["view"]["interaction"]
+        assertTrue(Files.exists(recordings.resolve(file)))
+        forget(c.admin, person.text("customerId"), person.text("phone").removePrefix("+593"))
+        assertFalse(Files.exists(recordings.resolve(file)))
+        assertFalse(c.admin.get("$cc/interactions/$id").ok()["recordings"].single()["available"].booleanValue())
     }
 
     private fun recording(c: Center, id: String, channel: UUID, file: String) {
@@ -236,6 +248,10 @@ class TelephonyIT : HttpIT() {
         fun listen(who: Person) = http.get().uri(path).header("Authorization", "Bearer ${FakeManagement.token(who)}").exchange().expectBody(ByteArray::class.java).returnResult()
         assertEquals(listOf<Byte>(1, 2, 3), listen(c.admin).responseBody?.toList())
         assertEquals(403, listen(c.agent).status.value())
+        // Al terminar queda cifrada en el disco y se oye igual.
+        runBlocking { context.getBean(RecordingSealer::class.java).let { it.run(); it.run() } }
+        assertEquals("CXV1", Files.readAllBytes(recordings.resolve(file)).decodeToString(0, 4))
+        assertEquals(listOf<Byte>(1, 2, 3), listen(c.admin).responseBody?.toList())
         assertContains(actions(c.admin), "recording.listened")
     }
 
@@ -620,12 +636,22 @@ class TelephonyIT : HttpIT() {
         ended(c, caller, "VOICEMAIL")
         assertContains(c.admin.get("/api/v1/notices").ok().toString(), "buzón de voz")
         val path = "$phones/voicemails/${left.text("id")}"
-        assertEquals(listOf<Byte>(4, 5), http.get().uri("$path/content").header("Authorization", "Bearer ${FakeManagement.token(c.admin)}").exchange().expectBody(ByteArray::class.java).returnResult().responseBody?.toList())
+        fun listen() = http.get().uri("$path/content").header("Authorization", "Bearer ${FakeManagement.token(c.admin)}").exchange().expectBody(ByteArray::class.java).returnResult()
+        assertEquals(listOf<Byte>(4, 5), listen().responseBody?.toList())
+        // Al terminar queda cifrado en el disco y se oye igual.
+        runBlocking { context.getBean(RecordingSealer::class.java).let { it.run(); it.run() } }
+        assertEquals("CXV1", Files.readAllBytes(recordings.resolve(file)).decodeToString(0, 4))
+        assertEquals(listOf<Byte>(4, 5), listen().responseBody?.toList())
         assertEquals("Devolver mañana", c.admin.post("$path/attention", mapOf("note" to "Devolver mañana")).ok().text("note"))
         c.admin.post("$path/attention", mapOf("note" to null)).ok(409)
         assertTrue(c.admin.get("$phones/voicemails?pending=true").ok().isEmpty)
         c.agent.get("$phones/voicemails").ok(403)
         Center().admin.post("$path/attention", mapOf("note" to null)).ok(404)
+        // Quien llamó pide que se eliminen sus datos: solo se sabe que es suyo por el teléfono.
+        val person = c.admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to "Rosa Vera", "phone" to "0991112222")).ok(201)["customer"].text("id")
+        forget(c.admin, person, "991112222", "Devolver mañana")
+        assertFalse(Files.exists(recordings.resolve(file)))
+        assertEquals(404, listen().status.value())
     }
 
     @Test fun `an answering machine is hung up if nobody attends, and only pointed out if someone does`() {
@@ -738,7 +764,7 @@ class TelephonyIT : HttpIT() {
             registry.add("cx.telephony.nodes") { "voz-1|127.0.0.1|${FakeNode.port}|wss://voz.example/verto|voz.example:5080" }
             registry.add("cx.telephony.esl-password") { FakeNode.PASSWORD }
             registry.add("cx.telephony.node-key") { NODE_KEY }
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.telephony.recordings-dir") { recordings.toString() }
             registry.add("cx.telephony.dialer-interval") { "300ms" }
             registry.add("cx.telephony.turn-urls") { "turn:turn.example:3478?transport=udp" }

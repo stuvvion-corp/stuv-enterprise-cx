@@ -90,15 +90,15 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     }
 
     override suspend fun insert(tenantId: UUID, member: Member) = db.sql(
-        """INSERT INTO member (id, tenant_id, email, display_name, subject, status, created_at, activated_at, machine)
-           VALUES (:id, :tenant, :email, :name, :subject, :status, :created, :activated, :machine)""",
+        """INSERT INTO member (id, tenant_id, email, display_name, subject, status, created_at, activated_at, machine, company_subject)
+           VALUES (:id, :tenant, :email, :name, :subject, :status, :created, :activated, :machine, :company)""",
     ).bind("id", member.id).bind("tenant", tenantId).bind("email", member.email).bind("name", member.displayName).bindOrNull("subject", member.subject)
-        .bind("status", member.status.name).bind("created", member.createdAt.utc()).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).bind("machine", member.machine).await()
+        .bind("status", member.status.name).bind("created", member.createdAt.utc()).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).bind("machine", member.machine).bind("company", member.companySubject).await()
 
     override suspend fun update(tenantId: UUID, member: Member): Boolean = db.sql(
-        """UPDATE member SET display_name = :name, subject = :subject, status = :status, activated_at = :activated, version = version + 1
+        """UPDATE member SET display_name = :name, subject = :subject, status = :status, activated_at = :activated, company_subject = :company, version = version + 1
            WHERE tenant_id = :tenant AND id = :id AND version = :version""",
-    ).bind("name", member.displayName).bindOrNull("subject", member.subject).bind("status", member.status.name).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc())
+    ).bind("name", member.displayName).bindOrNull("subject", member.subject).bind("status", member.status.name).bindOrNull<OffsetDateTime>("activated", member.activatedAt?.utc()).bind("company", member.companySubject)
         .bind("tenant", tenantId).bind("id", member.id).bind("version", member.version).fetch().awaitRowsUpdated() == 1L
 
     override suspend fun replaceRoles(tenantId: UUID, memberId: UUID, roleIds: Set<UUID>) {
@@ -135,7 +135,7 @@ class R2dbcMemberRepository(private val db: DatabaseClient, private val roles: R
     private fun Readable.roleIds() = get("role_ids", Array<UUID>::class.java)!!.toSet()
     private fun Readable.toMember() = Member(
         uuid("id"), text("email"), text("display_name"), uuidOrNull("subject"), MemberStatus.valueOf(text("status")),
-        instant("created_at"), instantOrNull("activated_at"), long("version"), emptyList(), bool("machine"),
+        instant("created_at"), instantOrNull("activated_at"), long("version"), emptyList(), bool("machine"), bool("company_subject"),
     )
 
     private companion object {

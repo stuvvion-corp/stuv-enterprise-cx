@@ -16,16 +16,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.stuvvion.cx.contactcenter.domain.path
 import org.stuvvion.cx.omnichannel.application.Keeper
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -399,7 +402,7 @@ class OmnichannelIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun omnichannel(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.omnichannel.simulator") { "true" }
             registry.add("cx.omnichannel.attachments-dir") { attachments.toString() }
             registry.add("cx.omnichannel.delivery-interval") { "200ms" }

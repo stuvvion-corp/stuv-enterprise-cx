@@ -1,8 +1,8 @@
 package org.stuvvion.cx.telecom.api
 
-import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import org.stuvvion.cx.shared.application.StoredContent
 
 /**
  * Cómo terminó una llamada, sin depender del carrier. NO_LINES: falló la telefonía, no la persona llamada.
@@ -68,7 +68,7 @@ interface Telephony {
     suspend fun unattended(tenantId: UUID): List<UnattendedCall>
     suspend fun recordings(tenantId: UUID, interactionId: UUID): List<RecordingView>
     /** null si no existe, sigue grabándose o ya se borró. */
-    suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): Path?
+    suspend fun recordingFile(tenantId: UUID, interactionId: UUID, recordingId: UUID): StoredContent?
 }
 
 data class UnattendedCall(val interactionId: UUID, val node: String, val answeredAt: Instant)

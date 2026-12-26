@@ -70,6 +70,22 @@ GRANT UPDATE ON saved_report TO stuvcx_app;
 GRANT DELETE ON saved_report TO stuvcx_app;
 REVOKE INSERT ON tenant_access FROM stuvcx_app;
 GRANT EXECUTE ON FUNCTION api_key_identity(bytea), tenant_access_list(), tenant_access_set(uuid, text, text, boolean) TO stuvcx_app;
+-- Seguridad del acceso.
+GRANT UPDATE ON member_second_step, session_proof, access_rule, sso_provider, sso_login, sso_session TO stuvcx_app;
+GRANT DELETE ON member_second_step, member_recovery_code, session_proof, sso_identity, sso_login, sso_session TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION sso_tenant(text) TO stuvcx_app;
+-- Bloqueos, alertas e incidentes.
+GRANT USAGE ON SEQUENCE lock_fence TO stuvcx_app;
+GRANT UPDATE ON resource_lock, security_alert, security_incident TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_expired_locks(), frequent_denials(timestamptz, int) TO stuvcx_app;
+-- Protección de datos. Lo que hay en estos dos registros se ejecuta con el rol propietario: la aplicación solo los lee.
+REVOKE INSERT ON privacy_table, retention_table FROM stuvcx_app;
+GRANT UPDATE ON privacy_request TO stuvcx_app;
+GRANT DELETE ON erased_file TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION erase_person(uuid), purge_expired(text, int), tenants_with_retention() TO stuvcx_app;
+-- Cifrado de archivos.
+GRANT UPDATE ON content_key TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_secrets() TO stuvcx_app;
 -- Inteligencia. Las sumas diarias se rehacen; lo que decidió una persona, no.
 GRANT DELETE ON metric_day, lead_prediction TO stuvcx_app;
 GRANT UPDATE ON metric_refresh, finding, lead_prediction TO stuvcx_app;

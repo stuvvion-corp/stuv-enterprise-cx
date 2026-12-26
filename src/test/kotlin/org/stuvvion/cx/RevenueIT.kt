@@ -4,7 +4,6 @@ import java.math.RoundingMode
 import java.sql.SQLException
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -27,6 +26,7 @@ import org.stuvvion.cx.support.FakeApi
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -438,7 +438,7 @@ class RevenueIT : HttpIT() {
         fun revenue(registry: DynamicPropertyRegistry) {
             registry.add("cx.ingestion.workers") { "2" }
             registry.add("cx.ingestion.poll-interval") { "100ms" }
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.revenue.invoicing-url") { issuer.url }
             registry.add("cx.revenue.invoicing-interval") { "300ms" }
         }

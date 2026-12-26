@@ -9,7 +9,7 @@ Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8)
 | Contexto | Qué hace |
 |---|---|
 | `tenancy` | Espacio de cada organización de Management; alta por su propietaria. |
-| `identity` | Personas, invitaciones, roles y permisos comprobados en cada petición. |
+| `identity` | Personas, invitaciones, roles y permisos comprobados en cada petición; verificación en dos pasos, reglas de acceso e inicio de sesión con el proveedor de cada empresa. |
 | `organization` | Unidades de negocio, departamentos, equipos e instituciones. |
 | `configuration` | Ajustes versionados y reversibles, con aprobación de una segunda persona si el espacio la exige. |
 | `customer` | Ficha 360, consentimientos, historial, posibles duplicados y segmentos. |
@@ -28,6 +28,9 @@ Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8)
 | `revenue` | Contratos versionados, qué se cobra de cada operación y por qué no, lotes, factura electrónica, asientos, liquidación del banco, pagos, ajustes y objeciones. |
 | `intelligence` | Tableros por área, pronósticos, personal necesario, hallazgos con su evidencia, probabilidad de conversión de los leads, asistencia al agente, transcripción, temas y calidad ([detalle](docs/inteligencia.md)). |
 | `events` | Eventos de negocio: entrega al menos una vez, reintentos y fallidos. |
+| `locks` | Reservas de trabajo con caducidad, y procesos que corren en una sola réplica. |
+| `security` | Alertas e incidentes de seguridad con sus plazos de aviso. |
+| `privacy` | Solicitudes de las personas sobre sus datos, exportación, eliminación y plazos de conservación. |
 | `audit` | Auditoría de solo inserción, incluidos los accesos denegados; con filtros y exportación a CSV. |
 
 El aislamiento entre tenants lo impone PostgreSQL (Row-Level Security) además del código.
@@ -48,7 +51,9 @@ Cada canal usa un adaptador con proveedor y versión. Los de Meta, Twilio y corr
 | `simulated` 1 | WhatsApp, SMS, correo y redes | `CX_CHANNEL_SIMULATOR=true`. No envía nada: solo para desarrollo, pruebas y formación. |
 
 Para añadir un proveedor se implementa `MessagingAdapter` y se suma a `channelAdapters` en `WiringConfig`. Sus avisos llegan a `/webhooks/channels/{canal}` y el adaptador comprueba la firma con la clave guardada en el canal.
-Hacen falta `CX_ATTACHMENTS_DIR` para admitir adjuntos (una carpeta que compartan todas las réplicas y entre en la copia de seguridad) y `CX_TELEPHONY_KEY` para guardar claves de canales.
+Hacen falta `CX_ATTACHMENTS_DIR` para admitir adjuntos (una carpeta que compartan todas las réplicas y entre en la copia de seguridad) y `CX_TELEPHONY_KEY` para guardar claves de canales y cifrar los archivos.
+
+Lo que hay que decidir y configurar antes de cargar datos reales está en [`docs/seguridad.md`](docs/seguridad.md).
 
 ## Entrega de archivos por API
 Cada institución usa la clave de su canal, que se crea en Archivos → Canales y se muestra una sola vez.

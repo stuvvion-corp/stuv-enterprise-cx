@@ -1,6 +1,5 @@
 package org.stuvvion.cx.telecom.application
 
-import java.nio.file.Path
 import java.time.Clock
 import java.util.UUID
 import org.stuvvion.cx.audit.api.AuditEntry
@@ -9,6 +8,7 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.organization.api.Institutions
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.NotFoundException
@@ -23,9 +23,9 @@ class VoicemailService(
         calls.voicemails(caller.tenantId, institutions.scope(caller, actor), pending, limit.coerceIn(1, 200))
     }
 
-    suspend fun listen(caller: Caller, id: UUID): Path = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
+    suspend fun listen(caller: Caller, id: UUID): StoredContent = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val left = visible(caller, actor, id)
-        val file = left.takeIf { !it.deleted }?.let { store.find(it.file) } ?: throw NotFoundException("Ese mensaje ya no se conserva.")
+        val file = left.takeIf { !it.deleted }?.let { store.recording(caller.tenantId, it.file) } ?: throw NotFoundException("Ese mensaje ya no se conserva.")
         record(caller, actor, "voicemail.listened", id)
         file
     }

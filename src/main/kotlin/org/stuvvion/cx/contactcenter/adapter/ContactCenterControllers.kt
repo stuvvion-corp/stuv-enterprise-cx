@@ -2,9 +2,8 @@ package org.stuvvion.cx.contactcenter.adapter
 
 import java.time.LocalDateTime
 import java.util.UUID
-import org.springframework.core.io.FileSystemResource
-import org.springframework.core.io.Resource
-import org.springframework.http.CacheControl
+import org.springframework.core.io.buffer.DataBuffer
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
@@ -14,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
@@ -34,9 +34,11 @@ import org.stuvvion.cx.contactcenter.domain.FormPlan
 import org.stuvvion.cx.contactcenter.domain.InteractionStatus
 import org.stuvvion.cx.contactcenter.domain.PausePlan
 import org.stuvvion.cx.contactcenter.domain.QueuePlan
+import org.stuvvion.cx.shared.adapter.served
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.api.MonitorMode
+import reactor.core.publisher.Flux
 
 data class SaveQueueRequest(val plan: QueuePlan, val version: Long)
 data class SaveFormRequest(val plan: FormPlan, val version: Long)
@@ -165,7 +167,7 @@ class SupervisionController(private val supervision: SupervisionService) {
     @PostMapping("/interactions/{id}/monitor") @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun monitor(caller: Caller, @PathVariable id: UUID, @RequestBody b: MonitorRequest) = supervision.monitor(caller, id, b.mode)
     @DeleteMapping("/monitor") @ResponseStatus(HttpStatus.NO_CONTENT) suspend fun stopMonitoring(caller: Caller) = supervision.stopMonitoring(caller)
     @GetMapping("/interactions/{id}/recordings/{recordingId}")
-    suspend fun recording(caller: Caller, @PathVariable id: UUID, @PathVariable recordingId: UUID): ResponseEntity<Resource> =
-        ResponseEntity.ok().contentType(MediaType("audio", "wav")).cacheControl(CacheControl.noStore()).body(FileSystemResource(supervision.recording(caller, id, recordingId)))
+    suspend fun recording(caller: Caller, @PathVariable id: UUID, @PathVariable recordingId: UUID, @RequestHeader headers: HttpHeaders): ResponseEntity<Flux<DataBuffer>> =
+        supervision.recording(caller, id, recordingId).served(MediaType("audio", "wav"), headers)
     @PostMapping("/interactions/{id}/review") suspend fun review(caller: Caller, @PathVariable id: UUID, @RequestBody b: ReviewRequest) = supervision.review(caller, id, b.score, b.comment)
 }

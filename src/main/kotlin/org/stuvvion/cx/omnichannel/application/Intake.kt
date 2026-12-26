@@ -138,7 +138,7 @@ class Intake(
     private suspend fun saved(tenantId: UUID, message: Message, file: IncomingFile, now: Instant): Boolean {
         if (!store.ready) return false
         val (type, name) = try { (FileType.of(file.contentType, file.bytes) to FileType.name(file.name)).also { guard.check(file.bytes) } } catch (_: InvalidInputException) { return false }
-        conversations.insert(tenantId, Attachment(UUID.randomUUID(), message.conversationId, message.id, store.save(file.bytes), name, type.contentType, file.bytes.size.toLong()), null, now)
+        conversations.insert(tenantId, Attachment(UUID.randomUUID(), message.conversationId, message.id, store.save(tenantId, file.bytes), name, type.contentType, file.bytes.size.toLong()), null, now)
         return true
     }
 

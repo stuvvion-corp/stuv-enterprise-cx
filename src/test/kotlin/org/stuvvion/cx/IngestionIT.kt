@@ -15,7 +15,6 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.time.Duration
 import java.time.Instant
-import java.util.Base64
 import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,6 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.channel.ClientChannelEvent
@@ -46,6 +46,7 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -138,6 +139,12 @@ class IngestionIT : HttpIT() {
         viewer.download("$base/batches/$id/file", 403)
         assertFalse("0102030400" in viewer.download("$base/batches/$id/report"))
         viewer.post("$base/batches/$id/discard", mapOf("reason" to "x")).ok(403)
+
+        // Quien pide que lo eliminen desaparece también de los registros del lote; el resto del archivo sigue igual.
+        val luis = s.admin.get("/api/v1/customers?search=Luis").ok().toList().firstOrNull()?.text("id") ?: s.admin.get("/api/v1/customers?search=1710034065").ok().toList().single().text("id")
+        forget(s.admin, luis, "Luis", "0102030401", "1710034065", "991234568")
+        assertEquals("Ana Paz", s.rows(id)[0].cell("nombre").text("value"))
+        assertTrue(s.rows(id).first { it["number"].intValue() == 3 }.cell("nombre")["value"].isNull)
     }
 
     @Test fun `each bank sees only its own files`() {
@@ -486,7 +493,7 @@ class IngestionIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun ingestion(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.ingestion.workers") { "2" }
             registry.add("cx.ingestion.poll-interval") { "100ms" }
             registry.add("cx.ingestion.mail-interval") { "300ms" }

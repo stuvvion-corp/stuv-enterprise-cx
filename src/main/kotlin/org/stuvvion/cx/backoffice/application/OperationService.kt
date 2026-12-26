@@ -31,6 +31,12 @@ import org.stuvvion.cx.growth.api.Sales
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.operations.api.NewTask
 import org.stuvvion.cx.operations.api.Priority
 import org.stuvvion.cx.operations.api.Tasks
@@ -55,8 +61,8 @@ data class BulkFailure(val id: UUID, val message: String)
 /** Operaciones de los bancos: qué dicen los archivos, qué se acepta de ello y qué tiene que decidir una persona. */
 class OperationService(
     private val operations: OperationRepository, private val statuses: StatusRepository, private val deliveries: DeliveryRepository, private val sales: Sales, private val customers: Customers, private val tasks: Tasks,
-    private val institutions: Institutions, private val region: RegionalPolicy, private val gate: AccessGate, private val journal: BackofficeJournal, private val tx: TenantTransaction, private val clock: Clock,
-) : BankOperations, EventConsumer {
+    private val institutions: Institutions, private val region: RegionalPolicy, private val locks: Locks, private val gate: AccessGate, private val journal: BackofficeJournal, private val tx: TenantTransaction, private val clock: Clock,
+) : BankOperations, EventConsumer, LockTarget {
     // ---- consulta ----
     suspend fun page(caller: Caller, filter: OperationFilter, customerId: UUID?, after: UUID?, limit: Int): List<OperationView> = viewing(caller) { _, reach ->
         val full = filter.copy(search = optionalText(filter.search, "Búsqueda", 200), customers = customerId?.let { customers.family(caller.tenantId, it) })
@@ -343,10 +349,18 @@ class OperationService(
     /** Dentro de una transacción ya autorizada: bloquea la operación, aplica el cambio y devuelve cómo quedó. */
     internal suspend fun operating(caller: Caller, actor: Actor, id: UUID, change: suspend (BankOperation) -> BankOperation): OperationDetail {
         val reach = Reach.of(actor, institutions.scope(caller, actor))
+        locks.requireFree(caller, actor, lockType, id)
         val before = operations.lock(caller.tenantId, id)?.takeIf { reach.sees(it.institutionId) } ?: throw notFound()
         val after = change(before)
         if (after != before) operations.update(caller.tenantId, after, clock.instant())
         return detail(caller, reach, id)
+    }
+
+    override val lockKind get() = LockKind.OPERATION
+    override val lockType get() = "bank_operation"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.BACKOFFICE_OPERATE)
+        return (operations.find(caller.tenantId, lockId(id))?.operation?.takeIf { Reach.of(actor, institutions.scope(caller, actor)).sees(it.institutionId) } ?: throw notFound()).let { Lockable(it.id.toString(), it.reference) }
     }
 
     private suspend fun detail(caller: Caller, reach: Reach, id: UUID): OperationDetail {

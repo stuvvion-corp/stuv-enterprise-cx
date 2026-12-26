@@ -107,7 +107,7 @@ class WebChatService(
 
     suspend fun file(channelId: UUID, origin: String?, ip: String, token: String, attachmentId: UUID): Pair<Attachment, ByteArray> = on(channelId, origin, ip) { tenantId, channel ->
         val found = conversations.visitorMessages(tenantId, visitor(tenantId, channel, token), 0, 1000).flatMap { it.attachments }.find { it.id == attachmentId } ?: throw NotFoundException("No existe ese adjunto.")
-        found to (store.read(found.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
+        found to (store.read(tenantId, found.file) ?: throw NotFoundException("Ese archivo ya no está disponible."))
     }
 
     private suspend fun <T> on(channelId: UUID, origin: String?, ip: String, block: suspend (UUID, Channel) -> T): T {

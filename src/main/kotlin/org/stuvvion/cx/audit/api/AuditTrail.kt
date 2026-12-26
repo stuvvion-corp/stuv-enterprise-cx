@@ -15,3 +15,11 @@ data class AuditEntry(
 interface AuditTrail {
     suspend fun record(entry: AuditEntry)
 }
+
+data class Denials(val tenantId: UUID, val actorId: UUID, val actorEmail: String, val times: Int)
+
+/** Para vigilar todos los espacios. Fuera de una transacción de tenant. */
+interface AuditSignals {
+    /** Personas con [threshold] rechazos o más desde [since]. */
+    suspend fun frequentDenials(since: java.time.Instant, threshold: Int): List<Denials>
+}

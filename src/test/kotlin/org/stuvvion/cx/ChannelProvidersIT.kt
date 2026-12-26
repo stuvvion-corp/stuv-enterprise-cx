@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -31,6 +32,7 @@ import org.stuvvion.cx.omnichannel.application.Collector
 import org.stuvvion.cx.support.FakeApi
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -237,7 +239,7 @@ class ChannelProvidersIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun providers(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.omnichannel.attachments-dir") { Files.createTempDirectory("adjuntos").toString() }
             registry.add("cx.omnichannel.delivery-interval") { "200ms" }
             registry.add("cx.omnichannel.meta-url") { "${graph.url}/v26.0" }

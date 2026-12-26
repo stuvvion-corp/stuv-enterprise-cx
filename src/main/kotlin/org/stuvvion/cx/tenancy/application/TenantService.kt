@@ -11,6 +11,7 @@ import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Membership
 import org.stuvvion.cx.identity.api.Memberships
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.identity.api.SecondStepNeed
 import org.stuvvion.cx.identity.api.Standing
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.TenantTransaction
@@ -36,10 +37,14 @@ enum class AccessState { NOT_PROVISIONED, NOT_MEMBER, INVITED, SUSPENDED, ACTIVE
 /** Empresa que puede crear su espacio. [provisionedAt] null = todavía no lo ha hecho. */
 data class AuthorizedOrganization(val id: UUID, val name: String, val by: String, val at: Instant, val revokedAt: Instant?, val provisionedAt: Instant?)
 
-/** Lo primero que pide el cliente al entrar: decide qué pantalla mostrar. */
+/**
+ * Lo primero que pide el cliente al entrar: decide qué pantalla mostrar. [secondStep]: ENROLL = debe activar la verificación en dos pasos; VERIFY = debe escribir un código.
+ * [companyCode]: debe volver a entrar con el proveedor de su empresa, usando ese código de espacio. Mientras falte alguno de los dos, las demás peticiones se rechazan.
+ */
 data class Workspace(
     val state: AccessState, val canProvision: Boolean = false, val tenantName: String? = null,
     val memberId: UUID? = null, val email: String? = null, val displayName: String? = null, val permissions: List<String> = emptyList(),
+    val secondStep: SecondStepNeed = SecondStepNeed.NONE, val companyCode: String? = null,
     val locale: String? = null, val timezone: String? = null,
     /** Es la organización que opera CX: puede autorizar a otras empresas. */
     val operator: Boolean = false,
@@ -54,7 +59,7 @@ class TenantService(
             ?: return Workspace(AccessState.NOT_PROVISIONED, canProvision = caller.owner && allowed(caller.tenantId))
         val (tenant, standing, locale, timezone) = known
         standing.actor?.let { a ->
-            return Workspace(AccessState.ACTIVE, false, tenant.name, a.memberId, a.email, a.displayName, a.permissions.map(Permission::code).sorted(), locale, timezone, caller.tenantId == operator)
+            return Workspace(AccessState.ACTIVE, false, tenant.name, a.memberId, a.email, a.displayName, a.permissions.map(Permission::code).sorted(), standing.secondStep, standing.companyCode, locale, timezone, caller.tenantId == operator)
         }
         if (standing.membership == Membership.SUSPENDED) return Workspace(AccessState.SUSPENDED, tenantName = tenant.name)
         val email = profiles.profileOf(caller).email.trim().lowercase()

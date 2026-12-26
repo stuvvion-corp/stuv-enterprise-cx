@@ -6,6 +6,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import kotlin.math.max
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.toSet
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
@@ -13,9 +14,12 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.transaction.ReactiveTransactionManager
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.result.method.annotation.ArgumentResolverConfigurer
+import org.stuvvion.cx.audit.api.AuditSignals
 import org.stuvvion.cx.audit.application.AuditRecorder
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.audit.application.AuditService
@@ -88,12 +92,21 @@ import org.stuvvion.cx.growth.application.SalesRepository
 import org.stuvvion.cx.growth.application.SalesService
 import org.stuvvion.cx.growth.application.SummaryRepository
 import org.stuvvion.cx.growth.application.SummaryService
+import org.stuvvion.cx.identity.adapter.HmacCompanyTokens
 import org.stuvvion.cx.identity.application.AccessChangeDesk
+import org.stuvvion.cx.identity.application.AccessRuleService
+import org.stuvvion.cx.identity.application.AccessSecurityRepository
 import org.stuvvion.cx.identity.application.AccessService
+import org.stuvvion.cx.identity.application.CompanyTokens
 import org.stuvvion.cx.identity.application.MemberRepository
 import org.stuvvion.cx.identity.application.MemberService
+import org.stuvvion.cx.identity.application.OidcClient
 import org.stuvvion.cx.identity.application.RoleRepository
 import org.stuvvion.cx.identity.application.RoleService
+import org.stuvvion.cx.identity.application.SecondStepService
+import org.stuvvion.cx.identity.application.SpaceDirectory
+import org.stuvvion.cx.identity.application.SsoService
+import org.stuvvion.cx.identity.application.SsoSettings
 import org.stuvvion.cx.ingestion.adapter.ClamAvScanner
 import org.stuvvion.cx.ingestion.adapter.LocalFileTools
 import org.stuvvion.cx.ingestion.adapter.MailIntake
@@ -134,6 +147,10 @@ import org.stuvvion.cx.intelligence.application.QualityRepository
 import org.stuvvion.cx.intelligence.application.QualityService
 import org.stuvvion.cx.intelligence.application.SpeechService
 import org.stuvvion.cx.intelligence.application.Transcriber
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.application.LockGuard
+import org.stuvvion.cx.locks.application.LockRepository
+import org.stuvvion.cx.locks.application.LockService
 import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.notifications.application.InvitationNotifier
 import org.stuvvion.cx.notifications.application.Mailer
@@ -166,6 +183,7 @@ import org.stuvvion.cx.omnichannel.application.LiveInbox
 import org.stuvvion.cx.omnichannel.application.RateLimiter
 import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.operations.api.Tasks
+import org.stuvvion.cx.operations.api.WorkCalendar
 import org.stuvvion.cx.operations.application.QueueService
 import org.stuvvion.cx.operations.application.TaskService
 import org.stuvvion.cx.operations.application.WorkItemRepository
@@ -176,6 +194,10 @@ import org.stuvvion.cx.organization.api.AssignedCampaigns
 import org.stuvvion.cx.organization.application.OrganizationRepository
 import org.stuvvion.cx.organization.application.OrganizationService
 import org.stuvvion.cx.outreach.application.OutreachService
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.application.PrivacyRepository
+import org.stuvvion.cx.privacy.application.PrivacyService
+import org.stuvvion.cx.privacy.application.PrivacySweeper
 import org.stuvvion.cx.realtime.api.LiveSource
 import org.stuvvion.cx.realtime.application.LiveHub
 import org.stuvvion.cx.revenue.application.BillingRepository
@@ -188,9 +210,17 @@ import org.stuvvion.cx.revenue.application.LedgerService
 import org.stuvvion.cx.revenue.application.RatingService
 import org.stuvvion.cx.revenue.application.RevenueJournal
 import org.stuvvion.cx.revenue.application.SettlementService
+import org.stuvvion.cx.security.api.Alerts
+import org.stuvvion.cx.security.application.AlertRecorder
+import org.stuvvion.cx.security.application.SecurityDesk
+import org.stuvvion.cx.security.application.SecurityRepository
+import org.stuvvion.cx.security.application.SecurityWatch
+import org.stuvvion.cx.shared.adapter.AesContentVault
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
 import org.stuvvion.cx.shared.adapter.ProviderHttp
+import org.stuvvion.cx.shared.adapter.R2dbcContentKeys
+import org.stuvvion.cx.shared.application.ContentVault
 import org.stuvvion.cx.shared.application.FileGuard
 import org.stuvvion.cx.shared.application.ProfileDirectory
 import org.stuvvion.cx.shared.application.SecretBox
@@ -205,6 +235,7 @@ import org.stuvvion.cx.telecom.application.CallRepository
 import org.stuvvion.cx.telecom.application.CallerJourney
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import org.stuvvion.cx.telecom.application.RecordingStore
 import org.stuvvion.cx.telecom.application.SpeechMaker
 import org.stuvvion.cx.telecom.application.SwitchEvents
@@ -236,22 +267,45 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     @Bean fun clock(): Clock = Clock.systemUTC()
     @Bean fun auditRecorder(repository: AuditRepository, clock: Clock) = AuditRecorder(repository, clock)
-    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, settings: R2dbcSettingRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
-        AccessService(members, roles, settings, audit, tx, clock)
+    @Bean fun accessService(members: MemberRepository, roles: RoleRepository, security: AccessSecurityRepository, settings: R2dbcSettingRepository, audit: AuditRecorder, tx: TenantTransaction, clock: Clock) =
+        AccessService(members, roles, security, settings, settings, settings, audit, tx, clock)
+    @Bean fun secondStepService(access: AccessService, security: AccessSecurityRepository, box: SecretBox, audit: AuditRecorder, clock: Clock) = SecondStepService(access, security, box, audit, clock)
+    @Bean fun accessRuleService(security: AccessSecurityRepository, roles: RoleRepository, access: AccessService, audit: AuditRecorder, clock: Clock) = AccessRuleService(security, roles, access, audit, clock)
+    @Bean fun companyTokens(box: SecretBox, clock: Clock): CompanyTokens = HmacCompanyTokens(box, clock)
+    @Bean fun ssoService(
+        access: AccessService, members: MemberRepository, joining: MemberService, security: AccessSecurityRepository, spaces: SpaceDirectory, oidc: OidcClient, tokens: CompanyTokens, box: SecretBox, audit: AuditRecorder,
+        tx: TenantTransaction, clock: Clock, @Value("\${cx.public.url}") publicUrl: String, @Value("\${cx.cors.allowed-origins:}") origins: List<String>, @Value("\${cx.sso.insecure}") insecure: Boolean,
+    ) = SsoService(access, members, joining, security, spaces, oidc, tokens, box, SsoSettings(publicUrl, origins.map { it.trim() }.filter { it.isNotEmpty() }.toSet(), insecure), audit, tx, clock)
     @Bean fun auditService(repository: AuditRepository, access: AccessService, recorder: AuditRecorder) = AuditService(repository, access, recorder)
     @Bean fun memberService(
-        members: MemberRepository, roles: RoleRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory, changes: AccessChangeDesk,
-        access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
-    ) = MemberService(members, roles, policy, profiles, changes, access, audit, events, tx, clock)
+        members: MemberRepository, roles: RoleRepository, security: AccessSecurityRepository, policy: R2dbcSettingRepository, profiles: ProfileDirectory, changes: AccessChangeDesk,
+        locks: LockGuard, access: AccessService, audit: AuditRecorder, events: EventPublisher, tx: TenantTransaction, clock: Clock,
+    ) = MemberService(members, roles, security, policy, profiles, changes, locks, access, audit, events, tx, clock)
     @Bean fun invitationNotifier(access: AccessService, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = InvitationNotifier(access, mailer, appUrl)
     @Bean fun roleService(roles: RoleRepository, changes: AccessChangeDesk, access: AccessService, audit: AuditRecorder) = RoleService(roles, changes, access, audit)
-    @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
-        ConfigurationService(settings, changes, access, access, audit, clock)
+    @Bean fun configurationService(settings: R2dbcSettingRepository, changes: ConfigChangeRepository, locks: LockGuard, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        ConfigurationService(settings, changes, access, locks, access, audit, clock)
     @Bean fun organizationService(repository: OrganizationRepository, access: AccessService, audit: AuditRecorder) = OrganizationService(repository, access, access, audit)
     @Bean fun tenantService(
         tenants: TenantRepository, access: AccessService, profiles: ProfileDirectory, audit: AuditRecorder, tx: TenantTransaction, clock: Clock, settings: R2dbcSettingRepository,
         @Value("\${cx.provisioning.allowed-organizations:}") allowed: List<String>, @Value("\${cx.provisioning.operator}") operator: String,
     ) = TenantService(tenants, access, access, profiles, audit, tx, clock, settings, allowed.filter { it.isNotBlank() }.map { UUID.fromString(it.trim()) }.toSet(), operator.takeIf { it.isNotBlank() }?.let { UUID.fromString(it.trim()) })
+
+    // ---- alertas, incidentes y bloqueos ----
+    @Bean fun alertRecorder(repository: SecurityRepository, clock: Clock) = AlertRecorder(repository, clock)
+    @Bean fun securityWatch(signals: AuditSignals, alerts: Alerts, tx: TenantTransaction, clock: Clock) = SecurityWatch(signals, alerts, tx, clock)
+    @Bean fun securityDesk(repository: SecurityRepository, calendar: WorkCalendar, settings: R2dbcSettingRepository, access: AccessService, audit: AuditRecorder, clock: Clock) =
+        SecurityDesk(repository, access, calendar, settings, access, audit, clock)
+    @Bean fun lockGuard(repository: LockRepository, alerts: Alerts, tx: TenantTransaction, clock: Clock) = LockGuard(repository, alerts, tx, clock)
+    /** Lo que se puede bloquear es cada servicio que implementa [LockTarget]. */
+    @Bean fun lockService(guard: LockGuard, repository: LockRepository, targets: List<LockTarget>, access: AccessService, alerts: Alerts, audit: AuditRecorder, clock: Clock) = LockService(guard, repository, targets, access, alerts, audit, clock)
+
+    // ---- protección de datos ----
+    /** Cada almacén de archivos en disco implementa [FileEraser]. */
+    @Bean fun privacySweeper(repository: PrivacyRepository, erasers: List<FileEraser>, settings: R2dbcSettingRepository, locks: LockGuard, tx: TenantTransaction) = PrivacySweeper(repository, erasers, settings, locks, tx)
+    @Bean fun privacyService(
+        repository: PrivacyRepository, customers: Customers, institutions: OrganizationService, settings: R2dbcSettingRepository, locks: LockGuard, sweeper: PrivacySweeper, access: AccessService, audit: AuditRecorder, clock: Clock,
+    ) = PrivacyService(repository, customers, institutions, access, settings, locks, sweeper, access, audit, clock)
 
     // ---- eventos ----
     @Bean fun eventPublisher(repository: EventRepository, clock: Clock) = OutboxPublisher(repository, clock)
@@ -260,13 +314,13 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     // ---- clientes ----
     @Bean fun customerService(
-        customers: CustomerRepository, matches: MatchRepository, segments: SegmentRepository, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock,
-    ) = CustomerService(customers, matches, segments, institutions, access, audit, clock)
+        customers: CustomerRepository, matches: MatchRepository, segments: SegmentRepository, institutions: OrganizationService, locks: LockGuard, access: AccessService, audit: AuditRecorder, clock: Clock,
+    ) = CustomerService(customers, matches, segments, institutions, locks, access, audit, clock)
     @Bean fun timelineConsumer(customers: CustomerRepository) = TimelineConsumer(customers)
 
     // ---- growth ----
     @Bean fun growthJournal(audit: AuditRecorder, history: HistoryRepository, events: EventPublisher, clock: Clock) = GrowthJournal(audit, history, events, clock)
-    @Bean fun campaignService(campaigns: CampaignRepository, institutions: OrganizationService, access: AccessService, journal: GrowthJournal) = CampaignService(campaigns, institutions, access, journal)
+    @Bean fun campaignService(campaigns: CampaignRepository, institutions: OrganizationService, locks: LockGuard, access: AccessService, journal: GrowthJournal) = CampaignService(campaigns, institutions, locks, access, journal)
     @Bean fun salesService(sales: SalesRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: GrowthJournal, clock: Clock) =
         SalesService(sales, customers, institutions, access, journal, clock)
     @Bean fun leadService(
@@ -299,9 +353,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun contactJournal(audit: AuditRecorder, catalog: CatalogRepository, clock: Clock) = ContactJournal(audit, catalog, clock)
     @Bean fun catalogService(catalog: CatalogRepository, desk: DeskRepository, access: AccessService, journal: ContactJournal) = CatalogService(catalog, desk, access, access, journal)
     @Bean fun contactCampaignService(
-        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, access: AccessService, journal: ContactJournal,
+        campaigns: ContactCampaignRepository, catalog: CatalogRepository, desk: DeskRepository, customers: Customers, institutions: OrganizationService, locks: LockGuard, access: AccessService, journal: ContactJournal,
         telephony: Telephony, settings: R2dbcSettingRepository, clock: Clock,
-    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, access, journal, telephony, settings, clock)
+    ) = ContactCampaignService(campaigns, catalog, desk, customers, institutions, locks, access, journal, telephony, settings, clock)
     @Bean fun deskService(
         desk: DeskRepository, campaigns: ContactCampaignRepository, catalog: CatalogRepository, customers: Customers, settings: R2dbcSettingRepository, institutions: OrganizationService,
         access: AccessService, journal: ContactJournal, events: EventPublisher, picker: ContactPicker, telephony: Telephony, team: Teamwork, clock: Clock,
@@ -342,8 +396,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         StatusService(statuses, institutions, settings, access, journal, clock)
     @Bean fun operationService(
         operations: OperationRepository, statuses: StatusRepository, deliveries: DeliveryRepository, sales: Sales, customers: Customers, tasks: Tasks, institutions: OrganizationService, settings: R2dbcSettingRepository,
-        access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
-    ) = OperationService(operations, statuses, deliveries, sales, customers, tasks, institutions, settings, access, journal, tx, clock)
+        locks: LockGuard, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = OperationService(operations, statuses, deliveries, sales, customers, tasks, institutions, settings, locks, access, journal, tx, clock)
     @Bean fun deliveryService(
         deliveries: DeliveryRepository, operations: OperationRepository, statuses: StatusRepository, service: OperationService, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService,
         journal: BackofficeJournal, clock: Clock,
@@ -352,8 +406,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
         cases: CaseRepository, operations: OperationRepository, customers: Customers, tasks: Tasks, institutions: OrganizationService, access: AccessService, journal: BackofficeJournal, clock: Clock,
     ) = CaseService(cases, operations, customers, tasks, institutions, access, journal, clock)
     @Bean fun reconciliationService(
-        repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
-    ) = ReconciliationService(repository, sales, institutions, settings, access, journal, tx, clock)
+        repository: ReconciliationRepository, sales: Sales, institutions: OrganizationService, settings: R2dbcSettingRepository, locks: LockGuard, access: AccessService, journal: BackofficeJournal, tx: TenantTransaction, clock: Clock,
+    ) = ReconciliationService(repository, sales, institutions, settings, locks, access, journal, tx, clock)
 
     // ---- ingresos ----
     @Bean fun revenueJournal(audit: AuditRecorder, events: EventPublisher) = RevenueJournal(audit, events)
@@ -396,8 +450,9 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     ) = Analyst(metrics, observatory, findings, models, settings, events, tx, clock)
 
     // ---- telefonía ----
-    @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String): SecretBox = AesSecretBox(key)
-    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String): RecordingStore = DiskRecordingStore(directory)
+    @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String, @Value("\${cx.keys.previous}") previous: List<String>): SecretBox = AesSecretBox(key, previous)
+    @Bean fun contentVault(box: SecretBox, db: DatabaseClient, manager: ReactiveTransactionManager): ContentVault = AesContentVault(box.ready, R2dbcContentKeys(db, manager, box))
+    @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String, vault: ContentVault) = DiskRecordingStore(directory, vault)
     @Bean fun voiceSwitch(
         @Value("\${cx.telephony.nodes}") nodes: String, @Value("\${cx.telephony.esl-password}") password: String, @Value("\${cx.telephony.node-recordings-dir}") recordings: String,
         @Value("\${cx.telephony.music}") music: String, clock: Clock,
@@ -426,6 +481,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun recordingRetention(calls: CallRepository, store: RecordingStore, voices: VoiceDirectory, settings: R2dbcSettingRepository, tx: TenantTransaction, clock: Clock) =
         RecordingRetention(calls, store, voices, settings, tx, clock)
 
+    @Bean fun recordingSealer(calls: CallRepository, store: RecordingStore, vault: ContentVault, voices: VoiceDirectory, tx: TenantTransaction, clock: Clock) = RecordingSealer(calls, store, vault, voices, tx, clock)
+
     // ---- omnicanal ----
     @Bean fun contactDesk(catalog: CatalogRepository, desk: DeskRepository): ContactDesk = ContactDeskService(catalog, desk)
     /** Un proveedor nuevo es otro adaptador en esta lista. */
@@ -444,7 +501,7 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun collector(
         channels: ChannelRepository, adapters: ChannelAdapters, directory: ChannelDirectory, intake: Intake, box: SecretBox, tx: TenantTransaction, clock: Clock, @Value("\${cx.omnichannel.mail-interval}") interval: Duration,
     ) = Collector(channels, adapters, directory, intake, box, tx, clock, interval)
-    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String): AttachmentStore = DiskAttachmentStore(directory)
+    @Bean fun attachmentStore(@Value("\${cx.omnichannel.attachments-dir}") directory: String, vault: ContentVault) = DiskAttachmentStore(directory, vault)
     @Bean fun channelJournal(audit: AuditRecorder) = ChannelJournal(audit)
     @Bean fun channelConfigService(
         channels: ChannelRepository, adapters: ChannelAdapters, desk: ContactDesk, institutions: OrganizationService, box: SecretBox, access: AccessService, journal: ChannelJournal, clock: Clock,
@@ -490,8 +547,8 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     @Bean fun templateService(templates: TemplateRepository, files: FileTools, spool: Spool, institutions: OrganizationService, access: AccessService, audit: AuditRecorder, clock: Clock) =
         TemplateService(templates, files, spool, institutions, access, access, audit, clock)
     @Bean fun batchService(
-        batches: BatchRepository, templates: TemplateRepository, intake: IntakeService, spool: Spool, institutions: OrganizationService, access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
-    ) = BatchService(batches, templates, intake, spool, institutions, access, tx, audit, clock)
+        batches: BatchRepository, templates: TemplateRepository, intake: IntakeService, spool: Spool, institutions: OrganizationService, locks: LockGuard, access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,
+    ) = BatchService(batches, templates, intake, spool, institutions, locks, access, tx, audit, clock)
     @Bean fun channelService(
         channels: IntakeChannelRepository, batches: BatchRepository, templates: TemplateRepository, directory: IngestionDirectory, intake: IntakeService, spool: Spool, secrets: ChannelSecrets, institutions: OrganizationService,
         access: AccessService, tx: TenantTransaction, audit: AuditRecorder, clock: Clock,

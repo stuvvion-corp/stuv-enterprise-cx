@@ -1,6 +1,7 @@
 package org.stuvvion.cx.telecom.adapter
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -10,16 +11,16 @@ import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.fold
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
-import org.springframework.core.io.FileSystemResource
-import org.springframework.core.io.Resource
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
-import org.springframework.http.CacheControl
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -37,13 +38,19 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.api.FileStore
 import org.stuvvion.cx.shared.adapter.ProviderHttp
 import org.stuvvion.cx.shared.adapter.bytes
+import org.stuvvion.cx.shared.adapter.served
+import org.stuvvion.cx.shared.application.ContentVault
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.telecom.application.PhoneService
 import org.stuvvion.cx.telecom.application.RecordingRetention
+import org.stuvvion.cx.telecom.application.RecordingSealer
 import org.stuvvion.cx.telecom.application.RecordingStore
 import org.stuvvion.cx.telecom.application.SpeechMaker
 import org.stuvvion.cx.telecom.application.SwitchEvents
@@ -58,10 +65,12 @@ import org.stuvvion.cx.telecom.domain.RoutePlan
 import org.stuvvion.cx.telecom.domain.SchedulePlan
 import org.stuvvion.cx.telecom.domain.TrunkPlan
 import org.stuvvion.cx.telecom.domain.Voicemail
+import reactor.core.publisher.Flux
 import tools.jackson.databind.json.JsonMapper
 
 /** Carpeta compartida con el nodo de voz. Vacía = no hay grabaciones que leer. */
-class DiskRecordingStore(directory: String) : RecordingStore {
+class DiskRecordingStore(directory: String, private val vault: ContentVault) : RecordingStore, FileEraser {
+    override val fileStore = FileStore.RECORDING
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     override val ready = base != null
     /** Primero con otro nombre: el nodo nunca lee un archivo a medias. */
@@ -76,11 +85,24 @@ class DiskRecordingStore(directory: String) : RecordingStore {
     override fun prepare(file: String) { Files.createDirectories(checkNotNull(base).resolve(file).normalize().also { require(it.startsWith(base)) }.parent) }
     override fun find(file: String): Path? = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) && Files.isRegularFile(it) }
     override fun delete(file: String) { find(file)?.let(Files::deleteIfExists) }
+    override suspend fun recording(tenantId: UUID, file: String): StoredContent? = find(file)?.let { vault.content(tenantId, file, it) }
+    override suspend fun seal(tenantId: UUID, file: String): Boolean {
+        val target = find(file) ?: return true // el nodo no llegó a escribirla
+        return withContext(Dispatchers.IO) {
+            try {
+                val draft = Files.createTempFile(target.parent, "cifrada", ".tmp")
+                try { if (vault.sealFile(tenantId, file, target, draft)) Files.move(draft, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) } finally { Files.deleteIfExists(draft) }
+                true
+            } catch (e: IOException) { log.error("recording not sealed: {}", e.javaClass.name); false }
+        }
+    }
+    override suspend fun eraseFile(file: String) = ready && withContext(Dispatchers.IO) { try { delete(file); true } catch (e: IOException) { log.error("recording not erased: {}", e.javaClass.name); false } }
+    private val log = LoggerFactory.getLogger(javaClass)
 }
 
 /** Mantiene la conexión con la central y las tareas periódicas. */
 @Component
-class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEvents, private val retention: RecordingRetention) : SmartLifecycle {
+class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEvents, private val retention: RecordingRetention, private val sealer: RecordingSealer) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
     @Volatile private var running = false
     override fun start() { running = true; switch.start(events::handle) }
@@ -95,6 +117,9 @@ class VoiceRuntime(private val switch: EslSwitch, private val events: SwitchEven
 
     @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
     suspend fun purge() = quietly("recording retention") { retention.run() }
+
+    @Scheduled(fixedDelayString = "PT1M", initialDelayString = "PT1M")
+    suspend fun seal() = quietly("recording sealing") { sealer.run() }
 
     private suspend fun quietly(task: String, block: suspend () -> Unit) {
         try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { log.error("{} failed: {}", task, e.javaClass.name) }
@@ -174,8 +199,8 @@ class TelephonyConfigController(private val config: TelecomConfigService) {
 @RequestMapping("/api/v1/telephony/voicemails")
 class VoicemailController(private val voicemails: VoicemailService) {
     @GetMapping suspend fun all(caller: Caller, @RequestParam(defaultValue = "false") pending: Boolean, @RequestParam(defaultValue = "50") limit: Int) = voicemails.all(caller, pending, limit).map(::VoicemailView)
-    @GetMapping("/{id}/content", produces = ["audio/wav"]) suspend fun listen(caller: Caller, @PathVariable id: UUID): ResponseEntity<Resource> =
-        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(FileSystemResource(voicemails.listen(caller, id)))
+    @GetMapping("/{id}/content", produces = ["audio/wav"]) suspend fun listen(caller: Caller, @PathVariable id: UUID, @RequestHeader headers: HttpHeaders): ResponseEntity<Flux<DataBuffer>> =
+        voicemails.listen(caller, id).served(MediaType("audio", "wav"), headers)
     @PostMapping("/{id}/attention") suspend fun attend(caller: Caller, @PathVariable id: UUID, @RequestBody b: AttendVoicemailRequest) = VoicemailView(voicemails.attend(caller, id, b.note))
 }
 

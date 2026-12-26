@@ -11,11 +11,14 @@ import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
 import org.stuvvion.cx.audit.api.AuditEntry
 import org.stuvvion.cx.audit.api.AuditOutcome
+import org.stuvvion.cx.audit.api.AuditSignals
+import org.stuvvion.cx.audit.api.Denials
 import org.stuvvion.cx.audit.application.AuditEvent
 import org.stuvvion.cx.audit.application.AuditFilter
 import org.stuvvion.cx.audit.application.AuditRepository
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
+import org.stuvvion.cx.shared.adapter.int
 import org.stuvvion.cx.shared.adapter.jsonOrNull
 import org.stuvvion.cx.shared.adapter.long
 import org.stuvvion.cx.shared.adapter.text
@@ -25,7 +28,7 @@ import org.stuvvion.cx.shared.adapter.uuid
 import tools.jackson.databind.json.JsonMapper
 
 @Repository
-class R2dbcAuditRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : AuditRepository {
+class R2dbcAuditRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : AuditRepository, AuditSignals {
     override suspend fun append(entry: AuditEntry, at: Instant) = db.sql(
         """INSERT INTO audit_event (tenant_id, occurred_at, actor_id, actor_email, action, outcome, entity_type, entity_id, before, after, correlation_id)
            VALUES (:tenant, :at, :actor, :email, :action, :outcome, :type, :entity, :before, :after, :correlation)""",
@@ -33,6 +36,9 @@ class R2dbcAuditRepository(private val db: DatabaseClient, private val mapper: J
         .bind("action", entry.action).bind("outcome", entry.outcome.name).bind("type", entry.entityType).bind("entity", entry.entityId)
         .bindOrNull<Json>("before", entry.before?.let(mapper::toJson)).bindOrNull<Json>("after", entry.after?.let(mapper::toJson))
         .bind("correlation", entry.correlationId).await()
+
+    override suspend fun frequentDenials(since: Instant, threshold: Int): List<Denials> = db.sql("SELECT * FROM frequent_denials(:since, :threshold)").bind("since", since.utc()).bind("threshold", threshold)
+        .map { r -> Denials(r.uuid("tenant_id"), r.uuid("actor_id"), r.text("actor_email"), r.int("times")) }.flow().toList()
 
     override suspend fun page(tenantId: UUID, filter: AuditFilter, before: Long?, limit: Int): List<AuditEvent> = db.sql(
         """SELECT * FROM audit_event WHERE tenant_id = :tenant AND (:before::bigint IS NULL OR seq < :before)

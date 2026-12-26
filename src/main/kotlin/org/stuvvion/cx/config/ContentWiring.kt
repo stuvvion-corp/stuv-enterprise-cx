@@ -2,6 +2,7 @@ package org.stuvvion.cx.config
 
 import java.nio.file.Files
 import java.time.Clock
+import java.util.UUID
 import kotlinx.coroutines.withContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -50,8 +51,8 @@ class ContentWiring {
     /** La misma carpeta que los adjuntos de las conversaciones: un solo sitio que respaldar. */
     @Bean fun documentStore(attachments: AttachmentStore) = object : DocumentStore {
         override val ready get() = attachments.ready
-        override suspend fun save(bytes: ByteArray) = attachments.save(bytes)
-        override suspend fun read(file: String) = attachments.read(file)
+        override suspend fun save(tenantId: UUID, bytes: ByteArray) = attachments.save(tenantId, bytes)
+        override suspend fun read(tenantId: UUID, file: String) = attachments.read(tenantId, file)
         override suspend fun delete(file: String) = attachments.delete(file)
     }
     @Bean fun documentService(

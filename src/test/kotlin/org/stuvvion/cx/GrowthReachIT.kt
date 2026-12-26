@@ -1,6 +1,5 @@
 package org.stuvvion.cx
 
-import java.util.Base64
 import java.util.UUID
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -12,10 +11,12 @@ import org.springframework.http.MediaType
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.util.LinkedMultiValueMap
+import org.stuvvion.cx.contactcenter.domain.path
 import org.stuvvion.cx.support.FakeDns
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import tools.jackson.databind.JsonNode
 
@@ -237,7 +238,7 @@ class GrowthReachIT : HttpIT() {
     companion object {
         @JvmStatic @DynamicPropertySource
         fun growth(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.growth.dns-server") { FakeDns.address }
             registry.add("cx.growth.idle-interval") { "300ms" }
         }

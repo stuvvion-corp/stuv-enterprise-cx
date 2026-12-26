@@ -21,6 +21,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.stuvvion.cx.customer.api.Purpose
@@ -44,10 +45,12 @@ import org.stuvvion.cx.omnichannel.domain.RoutingRule
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
 import org.stuvvion.cx.omnichannel.domain.asksToStop
 import org.stuvvion.cx.omnichannel.domain.deadline
+import org.stuvvion.cx.shared.adapter.AesContentVault
 import org.stuvvion.cx.shared.domain.FileType
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.TooManyRequestsException
+import org.stuvvion.cx.workflow.domain.render
 import tools.jackson.module.kotlin.jacksonMapperBuilder
 
 class OmnichannelDomainTest {
@@ -127,15 +130,17 @@ class OmnichannelDomainTest {
     }
 
     @Test fun `attachments never leave their folder`() = runTest {
+        val vault = AesContentVault(true) { ByteArray(32) }
+        val tenant = UUID.randomUUID()
         val outside = Files.createTempFile("secreto", ".txt").also { Files.writeString(it, "no") }
-        val store = DiskAttachmentStore(Files.createTempDirectory("adjuntos").toString())
-        val file = store.save(byteArrayOf(1, 2))
-        assertContentEquals(byteArrayOf(1, 2), store.read(file))
-        assertNull(store.read("../${outside.fileName}"))
-        assertNull(store.read(outside.toString()))
+        val store = DiskAttachmentStore(Files.createTempDirectory("adjuntos").toString(), vault)
+        val file = store.save(tenant, byteArrayOf(1, 2))
+        assertContentEquals(byteArrayOf(1, 2), store.read(tenant, file))
+        assertNull(store.read(tenant, "../${outside.fileName}"))
+        assertNull(store.read(tenant, outside.toString()))
         store.delete(file)
-        assertNull(store.read(file))
-        assertFalse(DiskAttachmentStore("").ready)
+        assertNull(store.read(tenant, file))
+        assertFalse(DiskAttachmentStore("", vault).ready)
     }
 
     @Test fun `a provider notice must be signed and recent`() = runBlocking<Unit> {

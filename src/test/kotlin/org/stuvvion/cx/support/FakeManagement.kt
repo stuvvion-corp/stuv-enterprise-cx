@@ -14,7 +14,8 @@ import java.util.concurrent.ConcurrentHashMap
 import reactor.core.publisher.Mono
 import reactor.netty.http.server.HttpServer
 
-data class Person(val organization: UUID, val email: String, val role: String = "MEMBER", val verified: Boolean = true, val id: UUID = UUID.randomUUID())
+/** [session]: cada aparato donde entró. La misma persona con otra es otro aparato. */
+data class Person(val organization: UUID, val email: String, val role: String = "MEMBER", val verified: Boolean = true, val id: UUID = UUID.randomUUID(), val session: UUID = UUID.randomUUID())
 
 /**
  * Imita el contrato de Management: JWKS, tokens de cliente RS256 y GET /api/v1/tenant/me.
@@ -44,7 +45,7 @@ object FakeManagement {
 
     fun token(person: Person, issuer: String = "stuvvion-management-tenant", expires: Instant = Instant.now().plusSeconds(600)): String {
         val claims = JWTClaimsSet.Builder().issuer(issuer).subject(person.id.toString()).expirationTime(Date.from(expires))
-            .claim("org_id", person.organization.toString()).claim("role", person.role).build()
+            .claim("org_id", person.organization.toString()).claim("role", person.role).claim("sid", person.session.toString()).build()
         val jwt = SignedJWT(JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.keyID).build(), claims).apply { sign(RSASSASigner(key)) }.serialize()
         people[jwt] = person
         return jwt

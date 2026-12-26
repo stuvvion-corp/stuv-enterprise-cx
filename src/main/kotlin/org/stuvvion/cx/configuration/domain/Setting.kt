@@ -42,6 +42,23 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
     CONVERSATIONS_PER_AGENT("omnichannel.conversationsPerAgent", "Conversaciones escritas que una persona recibe a la vez", 5, { value ->
         (value as? Int)?.takeIf { it in 1..50 } ?: throw InvalidInputException("Escribe de 1 a 50 conversaciones.")
     }),
+    SECOND_STEP("security.secondStep", "A quién se exige la verificación en dos pasos: optional = a quien la active, privileged = a quien tiene permisos delicados, all = a todos", "optional", { value ->
+        (value as? String)?.takeIf { it in setOf("optional", "privileged", "all") } ?: throw InvalidInputException("Valores admitidos: optional, privileged, all.")
+    }),
+    SECOND_STEP_HOURS("security.secondStepHours", "Horas que vale la verificación en dos pasos en una sesión", 12, { value ->
+        (value as? Int)?.takeIf { it in 1..720 } ?: throw InvalidInputException("Escribe de 1 a 720 horas.")
+    }),
+    RETENTION_DAYS("privacy.retentionDays", "Días que se conserva cada clase de datos, por ejemplo conversations=730. La que no está se conserva sin límite", emptyList<String>(), { value ->
+        val list = value as? List<*> ?: throw InvalidInputException("Envía una lista, por ejemplo conversations=730.")
+        val days = list.map { item ->
+            val (name, number) = (item as? String)?.let { FACTOR.matchEntire(it.trim().lowercase()) }?.destructured ?: throw InvalidInputException("Escribe cada plazo como conversations=730.")
+            val minimum = RETENTION_MINIMUMS[name] ?: throw InvalidInputException("No existe la clase «$name». Clases: ${RETENTION_MINIMUMS.keys.joinToString()}.")
+            if (number.toInt() !in minimum..7300) throw InvalidInputException("El plazo de «$name» va de $minimum a 7300 días.")
+            name to number.toInt()
+        }
+        if (days.map { it.first }.toSet().size != days.size) throw InvalidInputException("Hay una clase repetida.")
+        days.sortedBy { it.first }.map { "${it.first}=${it.second}" }
+    }),
     AI("intelligence.ai", "El proveedor de IA del servidor puede leer las conversaciones, con los datos personales ocultos, para sugerir respuestas, resumir y valorar la calidad", false, { value ->
         value as? Boolean ?: throw InvalidInputException("Envía true o false.")
     }),
@@ -69,7 +86,9 @@ enum class SettingKey(val key: String, val description: String, val defaultValue
 
 private val DEFAULT_SCORING = listOf("calificado=20", "campana=10", "contactado=10", "correo=15", "empresa=10", "referido=20", "telefono=15")
 private val SCORING_FACTORS = DEFAULT_SCORING.map { it.substringBefore('=') }
-private val FACTOR = Regex("([a-z]+)\\s*=\\s*([0-9]{1,3})")
+/** Archivos importados, conversaciones, llamadas, leads descartados, flujos, eventos internos y auditoría. El mínimo también lo impone la base. */
+private val RETENTION_MINIMUMS = sortedMapOf("audit" to 365, "calls" to 30, "conversations" to 30, "events" to 30, "files" to 30, "leads" to 30, "workflows" to 30)
+private val FACTOR = Regex("([a-z]+)\\s*=\\s*([0-9]{1,4})")
 private val DOMAIN = Regex("([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}")
 
 data class SettingVersion(val key: String, val version: Int, val value: Any, val restoredFrom: Int?, val createdBy: String, val createdAt: Instant, val approvedBy: String? = null)

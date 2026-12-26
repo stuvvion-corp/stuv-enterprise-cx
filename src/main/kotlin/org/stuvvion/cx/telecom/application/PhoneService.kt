@@ -14,6 +14,7 @@ import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.shared.application.ContentVault
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.Caller
@@ -143,6 +144,22 @@ class RecordingRetention(
             for (v in calls.voicemailsBefore(tenant, now - Duration.ofDays(policy.recordingDays().toLong()), 500)) {
                 store.delete(v.file)
                 calls.markVoicemailDeleted(tenant, v.id, now)
+            }
+        }
+    }
+}
+
+/** Cifra cada grabación y cada mensaje del buzón cuando el nodo de voz termina de escribirla. */
+class RecordingSealer(private val calls: CallRepository, private val store: RecordingStore, private val vault: ContentVault, private val voices: VoiceDirectory, private val tx: TenantTransaction, private val clock: Clock) {
+    suspend fun run() {
+        if (!vault.ready || !store.ready) return
+        for (tenant in voices.tenantsWith(VoiceWork.RECORDINGS)) {
+            for (r in tx.inTenant(tenant) { calls.unsealed(tenant, clock.instant() - Duration.ofDays(1), 200) }) {
+                // Si se eliminó mientras se cifraba, el archivo cifrado no debe quedarse.
+                if (store.seal(tenant, r.file) && !tx.inTenant(tenant) { calls.markSealed(tenant, r.id, clock.instant()) }) store.delete(r.file)
+            }
+            for (v in tx.inTenant(tenant) { calls.unsealedVoicemails(tenant, clock.instant() - Duration.ofDays(1), 200) }) {
+                if (store.seal(tenant, v.file) && !tx.inTenant(tenant) { calls.markVoicemailSealed(tenant, v.id, clock.instant()) }) store.delete(v.file)
             }
         }
     }

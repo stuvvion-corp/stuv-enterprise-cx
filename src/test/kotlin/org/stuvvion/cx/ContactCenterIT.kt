@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.stuvvion.cx.support.HttpIT
@@ -127,7 +128,14 @@ class ContactCenterIT : HttpIT() {
         assertEquals("Plan", detail["form"]["fields"][0].text("label"))
         assertEquals(2, c.admin.get("$base/versions/FORM/${form.text("id")}").ok().size())
         repeat(100) {
-            if (c.admin.get("/api/v1/customers/$ana/timeline").ok().toList().any { it.text("type") == "InteractionClosed" }) return
+            if (c.admin.get("/api/v1/customers/$ana/timeline").ok().toList().any { it.text("type") == "InteractionClosed" }) {
+                // Ejerce su derecho a la eliminación: la llamada sigue contando, sin decir de quién fue ni qué dijo.
+                forget(c.admin, ana, "991234567", "Quiere entrega")
+                assertTrue(c.admin.get("$base/interactions/$id").ok()["view"]["interaction"]["answers"].let { it == null || it.isNull || it.isEmpty })
+                assertEquals("(eliminado)", c.admin.get("$base/interactions/$id").ok()["view"]["interaction"].text("phone"))
+                assertEquals("EXCLUDED", c.contact(campaign).text("status"))
+                return
+            }
             Thread.sleep(100)
         }
         error("El historial del cliente no recibió la llamada")

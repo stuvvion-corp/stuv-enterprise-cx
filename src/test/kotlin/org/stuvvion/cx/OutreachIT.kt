@@ -4,7 +4,6 @@ import com.icegreen.greenmail.util.GreenMail
 import com.icegreen.greenmail.util.GreenMailUtil
 import com.icegreen.greenmail.util.ServerSetup
 import java.time.Instant
-import java.util.Base64
 import java.util.UUID
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -17,6 +16,7 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
 
@@ -181,7 +181,7 @@ class OutreachIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun outreach(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 9 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.omnichannel.simulator") { "true" }
             registry.add("cx.omnichannel.insecure-mail") { "true" }
             registry.add("cx.public.url") { "https://cx.andino.ec" }
