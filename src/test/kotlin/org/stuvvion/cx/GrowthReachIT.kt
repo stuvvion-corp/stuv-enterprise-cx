@@ -235,6 +235,29 @@ class GrowthReachIT : HttpIT() {
         admin.post("/api/v1/segments", mapOf("name" to "Mal", "criteria" to mapOf("inactiveDays" to 0))).ok(400)
     }
 
+    @Test fun `a segment finds who has a product, who could buy it and who came from a campaign`() {
+        val admin = workspace()
+        fun customer(name: String) = admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to name)).ok(201)["customer"].text("id")
+        fun product(id: String) = admin.post("/api/v1/customers/$id/products", mapOf("kind" to "PRODUCT", "name" to "Tarjeta Oro")).let { assertTrue(it.status < 300, "${it.body}") }
+        product(customer("Ana"))
+        val buyer = customer("Luis")
+        admin.post("/api/v1/sales", mapOf("customerId" to buyer, "product" to "Tarjeta oro", "amount" to "50.00")).ok(201)
+        // Dos fichas unidas cuentan como una sola persona.
+        val kept = customer("Eva"); val merged = customer("Eva dos")
+        product(merged)
+        sql(admin, "UPDATE customer SET merged_into = '$kept' WHERE id = '$merged'")
+        val spring = campaign(admin, "PRIMAVERA")
+        val arrived = lead(admin, "Marta", "source" to "CAMPAIGN", "campaignId" to spring).text("id")
+        step(admin, arrived, "QUALIFIED", 1)
+        admin.post("/api/v1/leads/$arrived/conversion", mapOf("version" to 2)).ok()
+        fun segment(name: String, vararg criteria: Pair<String, Any?>) = admin.post("/api/v1/segments", mapOf("name" to name, "criteria" to criteria.toMap())).ok(201)
+        segment("Con tarjeta", "hasProduct" to " TARJETA ")
+        segment("Para ofrecer", "lacksProduct" to "tarjeta")
+        segment("Primavera", "campaignId" to spring)
+        segment("Primavera con tarjeta", "campaignId" to spring, "hasProduct" to "tarjeta")
+        assertEquals(mapOf("Con tarjeta" to 3, "Para ofrecer" to 1, "Primavera" to 1, "Primavera con tarjeta" to 0), admin.get("/api/v1/segments").ok().associate { it.text("name") to it["customers"].intValue() })
+    }
+
     companion object {
         @JvmStatic @DynamicPropertySource
         fun growth(registry: DynamicPropertyRegistry) {

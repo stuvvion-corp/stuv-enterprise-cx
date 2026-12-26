@@ -110,6 +110,7 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
 
     private fun DatabaseClient.GenericExecuteSpec.bindCriteria(scope: InstitutionScope, c: SegmentCriteria) = bindScope(scope)
         .bindOrNull("kind", c.kind?.name).bindOrNull("institution", c.institutionId).bindOrNull("channel", c.consentChannel?.name).bindOrNull("purpose", c.consentPurpose?.name).bindOrNull("from", c.createdFrom).bindOrNull("batch", c.batchId).bindOrNull("inactive", c.inactiveDays)
+        .bindOrNull("has", c.hasProduct?.lowercase()).bindOrNull("lacks", c.lacksProduct?.lowercase()).bindOrNull("campaign", c.campaignId)
 
     private fun contactTerm(search: String): String {
         val digits = search.filterNot { it in " -()" }
@@ -228,6 +229,11 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
             FROM customer c"""
 
         /** El consentimiento que cuenta es el último, sumando las fichas unidas. */
+        /** Quién tiene un producto vigente, o una venta sin anular, cuyo nombre contiene [name]. */
+        private fun owners(name: String) = """SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM (
+                   SELECT customer_id FROM customer_product WHERE tenant_id = :tenant AND active AND position($name in lower(name)) > 0
+                   UNION SELECT customer_id FROM sale WHERE tenant_id = :tenant AND status <> 'CANCELLED' AND position($name in lower(product)) > 0) o
+               JOIN customer f ON f.tenant_id = :tenant AND f.id = o.customer_id"""
         val FILTER = """c.tenant_id = :tenant AND c.merged_into IS NULL AND ${inScope("c.institution_id")}
            AND (:kind::text IS NULL OR c.kind = :kind) AND (:institution::uuid IS NULL OR c.institution_id = :institution) AND (:from::date IS NULL OR c.created_at >= :from::date)
            AND (:channel::text IS NULL OR coalesce((SELECT e.granted FROM consent_event e JOIN customer f ON f.tenant_id = e.tenant_id AND f.id = e.customer_id
@@ -235,7 +241,10 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
            AND (:batch::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM import_row r JOIN customer f ON f.tenant_id = r.tenant_id AND f.id = r.customer_id
                WHERE r.tenant_id = :tenant AND r.batch_id = :batch AND r.status IN ('APPLIED','EXISTING')))
            AND (:inactive::int IS NULL OR (c.created_at < now() - make_interval(days => :inactive) AND NOT EXISTS (SELECT 1 FROM customer_timeline h JOIN customer f ON f.tenant_id = h.tenant_id AND f.id = h.customer_id
-               WHERE h.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND h.occurred_at >= now() - make_interval(days => :inactive))))"""
+               WHERE h.tenant_id = c.tenant_id AND (f.id = c.id OR f.merged_into = c.id) AND h.occurred_at >= now() - make_interval(days => :inactive))))
+           AND (:has::text IS NULL OR c.id IN (${owners(":has")})) AND (:lacks::text IS NULL OR c.id NOT IN (${owners(":lacks")}))
+           AND (:campaign::uuid IS NULL OR c.id IN (SELECT CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END FROM lead l JOIN customer f ON f.tenant_id = l.tenant_id AND f.id = l.customer_id
+               WHERE l.tenant_id = :tenant AND l.campaign_id = :campaign))"""
     }
 }
 
