@@ -17,6 +17,7 @@ import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.stuvvion.cx.support.FakeManagement
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
@@ -48,18 +49,20 @@ fun pin(container: GenericContainer<*>, cores: String) { if (cores.isNotBlank())
 
 /**
  * CX tal como se despliega (el jar, en su propio proceso) con PostgreSQL 17, los dos roles y sus límites de producción (db/init), y Management simulado.
+ * [processes] = los papeles de cada proceso; todos arrancan a la vez y comparten los núcleos de CX. Las personas se reparten entre los que atienden la web.
  * A diferencia de las pruebas de integración, PostgreSQL escribe a disco de verdad en cada transacción.
  */
-class Lab(jar: String, private val cores: Cores, pool: Int, organization: UUID, telephonyNode: String?) : AutoCloseable {
+class Lab(jar: String, private val cores: Cores, pool: Int, organization: UUID, telephonyNode: String?, processes: List<String>) : AutoCloseable {
     private val database = GenericContainer(DockerImageName.parse("postgres:17-alpine")).withExposedPorts(5432)
         .withEnv(mapOf("POSTGRES_PASSWORD" to PASSWORD, "DB_PASSWORD" to PASSWORD, "DB_MIGRATOR_PASSWORD" to PASSWORD))
         .withCopyFileToContainer(MountableFile.forHostPath("db/init/01-roles.sh", 0b111_101_101), "/docker-entrypoint-initdb.d/01-roles.sh")
         .withCommand("postgres", "-c", "shared_preload_libraries=pg_stat_statements").withSharedMemorySize(256L * 1_048_576)
         .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*", 2))
-    private val port = ServerSocket(0).use { it.localPort }
-    private val app: Process
-    val url = "http://127.0.0.1:$port"
-    val log: Path = Files.createTempFile("cx-carga", ".log")
+    private class App(val process: Process, val port: Int, val web: Boolean, val log: Path)
+    private val apps: List<App>
+    private val next = AtomicInteger()
+    /** Cada lectura da el siguiente proceso: quien la guarda se queda con él, como con un proxy que reparte por persona. */
+    val url: String get() = apps.filter { it.web }.let { "http://127.0.0.1:${it[next.getAndIncrement() % it.size].port}" }
 
     init {
         pin(database, cores.database)
@@ -68,26 +71,32 @@ class Lab(jar: String, private val cores: Cores, pool: Int, organization: UUID, 
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         // Las mismas opciones que el Dockerfile, con memoria fija para que el resultado no dependa de la máquina.
         val command = listOf(java, "-Xmx1536m", "-XX:+ExitOnOutOfMemoryError", "-XX:+UseG1GC", "-jar", jar)
-        app = ProcessBuilder(if (cores.app.isBlank()) command else listOf("taskset", "-c", cores.app) + command).redirectErrorStream(true).redirectOutput(log.toFile()).apply {
-            environment() += mapOf(
-                "DB_HOST" to database.host, "DB_PORT" to "${database.firstMappedPort}", "DB_PASSWORD" to PASSWORD, "DB_MIGRATOR_PASSWORD" to PASSWORD, "DB_POOL_MAX" to "$pool",
-                "MANAGEMENT_API_URL" to FakeManagement.url, "MANAGEMENT_JWKS_URI" to "${FakeManagement.url}/.well-known/jwks.json", "PORT" to "$port", "CX_ALLOWED_ORGANIZATIONS" to "$organization",
-                "CX_TELEPHONY_NODES" to telephonyNode.orEmpty(), "CX_TELEPHONY_ESL_PASSWORD" to PASSWORD, "CX_TELEPHONY_KEY" to Base64.getEncoder().encodeToString(ByteArray(32) { 7 }),
-            )
-        }.start()
-        Runtime.getRuntime().addShutdownHook(Thread { app.destroyForcibly() })
-        waitUntilReady()
+        apps = processes.map { roles ->
+            val port = ServerSocket(0).use { it.localPort }
+            val log = Files.createTempFile("cx-carga", ".log")
+            val process = ProcessBuilder(if (cores.app.isBlank()) command else listOf("taskset", "-c", cores.app) + command).redirectErrorStream(true).redirectOutput(log.toFile()).apply {
+                environment() += mapOf(
+                    "CX_ROLES" to roles,
+                    "DB_HOST" to database.host, "DB_PORT" to "${database.firstMappedPort}", "DB_PASSWORD" to PASSWORD, "DB_MIGRATOR_PASSWORD" to PASSWORD, "DB_POOL_MAX" to "$pool",
+                    "MANAGEMENT_API_URL" to FakeManagement.url, "MANAGEMENT_JWKS_URI" to "${FakeManagement.url}/.well-known/jwks.json", "PORT" to "$port", "CX_ALLOWED_ORGANIZATIONS" to "$organization",
+                    "CX_TELEPHONY_NODES" to telephonyNode.orEmpty(), "CX_TELEPHONY_ESL_PASSWORD" to PASSWORD, "CX_TELEPHONY_KEY" to Base64.getEncoder().encodeToString(ByteArray(32) { 7 }),
+                )
+            }.start()
+            App(process, port, "web" in roles, log)
+        }
+        Runtime.getRuntime().addShutdownHook(Thread { apps.forEach { it.process.destroyForcibly() } })
+        apps.forEach(::waitUntilReady)
     }
 
-    private fun waitUntilReady() {
+    private fun waitUntilReady(app: App) {
         val http = HttpClient.newHttpClient()
-        val request = HttpRequest.newBuilder(URI("$url/actuator/health/readiness")).timeout(Duration.ofSeconds(2)).build()
+        val request = HttpRequest.newBuilder(URI("http://127.0.0.1:${app.port}/actuator/health/readiness")).timeout(Duration.ofSeconds(2)).build()
         repeat(120) {
-            check(app.isAlive) { "CX no arrancó. Registro: $log" }
+            check(app.process.isAlive) { "CX no arrancó. Registro: ${app.log}" }
             if (runCatching { http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() }.getOrNull() == 200) return
             Thread.sleep(500)
         }
-        error("CX no respondió a tiempo. Registro: $log")
+        error("CX no respondió a tiempo. Registro: ${app.log}")
     }
 
     fun <T> sql(user: String = "stuvcx_app", action: (Connection) -> T): T =
@@ -99,7 +108,7 @@ class Lab(jar: String, private val cores: Cores, pool: Int, organization: UUID, 
     }
 
     fun usage() = Usage(
-        System.nanoTime(), app.toHandle().info().totalCpuDuration().get(), cpuNanos(database), ProcessHandle.current().info().totalCpuDuration().get(),
+        System.nanoTime(), apps.map { it.process.toHandle().info().totalCpuDuration().get() }.reduce(Duration::plus), cpuNanos(database), ProcessHandle.current().info().totalCpuDuration().get(),
         number("SELECT xact_commit FROM pg_stat_database WHERE datname = 'stuvcx'"), number("SELECT wal_bytes FROM pg_stat_wal"), number("SELECT wal_sync FROM pg_stat_wal"),
     )
 
@@ -114,12 +123,12 @@ class Lab(jar: String, private val cores: Cores, pool: Int, organization: UUID, 
     }
 
     /** Memoria residente de CX, en MB (solo Linux). */
-    fun appMemory(): Long = File("/proc/${app.pid()}/status").useLines { lines -> lines.first { it.startsWith("VmRSS") }.filter(Char::isDigit).toLong() / 1024 }
+    fun appMemory(): Long = apps.sumOf { app -> File("/proc/${app.process.pid()}/status").useLines { lines -> lines.first { it.startsWith("VmRSS") }.filter(Char::isDigit).toLong() / 1024 } }
     fun databaseMemory(): Long = memoryMegabytes(database)
 
     override fun close() {
-        app.destroy()
-        if (!app.waitFor(20, TimeUnit.SECONDS)) app.destroyForcibly()
+        apps.forEach { it.process.destroy() }
+        apps.forEach { if (!it.process.waitFor(20, TimeUnit.SECONDS)) it.process.destroyForcibly() }
         database.stop()
     }
 

@@ -19,6 +19,7 @@ import org.springframework.r2dbc.core.DatabaseClient
 import org.stuvvion.cx.privacy.application.PrivacySweeper
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.KeyRotation
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.Person
@@ -34,6 +35,7 @@ class PrivacyIT : SecureIT() {
     @Autowired lateinit var sweeper: PrivacySweeper
     @Autowired lateinit var db: DatabaseClient
     @Autowired lateinit var tx: TenantTransaction
+    @Autowired lateinit var search: TenantSearch
     private val base = "/api/v1/privacy-requests"
     private val today get() = LocalDate.now(ZoneId.of("America/Guayaquil"))
 
@@ -254,11 +256,11 @@ class PrivacyIT : SecureIT() {
         val newKey = "bnVldmEtY2xhdmUtbnVldmEtY2xhdmUtbnVldmEtMzI="
         val rotating = AesSecretBox(newKey, listOf(SERVER_KEY))
         try {
-            assertTrue(runBlocking { KeyRotation(db, tx, rotating).rotate() }.let { it.renewed >= 2 && it.unreadable == 0 })
-            assertEquals(KeyRotation.Outcome(0, 0), runBlocking { KeyRotation(db, tx, AesSecretBox(newKey)).rotate() }, "la anterior ya no hace falta")
+            assertTrue(runBlocking { KeyRotation(db, search, tx, rotating).rotate() }.let { it.renewed >= 2 && it.unreadable == 0 })
+            assertEquals(KeyRotation.Outcome(0, 0), runBlocking { KeyRotation(db, search, tx, AesSecretBox(newKey)).rotate() }, "la anterior ya no hace falta")
         } finally {
             // Las demás pruebas de este proceso siguen con la clave de siempre.
-            runBlocking { KeyRotation(db, tx, AesSecretBox(SERVER_KEY, listOf(newKey))).rotate() }
+            runBlocking { KeyRotation(db, search, tx, AesSecretBox(SERVER_KEY, listOf(newKey))).rotate() }
         }
         assertEquals("%PDF-datos", file())
     }

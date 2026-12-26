@@ -174,9 +174,9 @@ class AesContentVault(override val ready: Boolean, private val keys: ContentKeys
 }
 
 /** La clave de cada espacio. Se crea la primera vez que hace falta. */
-class R2dbcContentKeys(private val db: DatabaseClient, manager: ReactiveTransactionManager, private val box: SecretBox) : ContentKeys {
+class R2dbcContentKeys(private val db: DatabaseClient, databases: Databases, manager: ReactiveTransactionManager, private val box: SecretBox) : ContentKeys {
     /** En su propia transacción: si la de quien cifra se deshace, el archivo ya escrito no puede quedar con una clave que no existe. */
-    private val alone = R2dbcTenantTransaction(db, TransactionalOperator.create(manager, DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW)))
+    private val alone = R2dbcTenantTransaction(db, TransactionalOperator.create(manager, DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW)), databases)
     private val random = SecureRandom()
     private val known = ConcurrentHashMap<UUID, ByteArray>()
 

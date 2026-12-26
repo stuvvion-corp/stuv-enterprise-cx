@@ -15,7 +15,7 @@ import reactor.core.publisher.Mono
 
 /**
  * Cubo de fichas por clave: admite ráfagas de hasta [perMinute] y repone ese número cada minuto.
- * En memoria, porque hay una sola instancia; con varias habría que compartirlo.
+ * En memoria. Con varias réplicas el tope sigue siendo exacto si el proxy envía a cada persona siempre a la misma (docs/escala.md).
  */
 class TokenBuckets(private val perMinute: Int, private val clock: Clock, private val maxKeys: Int = 10_000) {
     private class Bucket(val tokens: Double, val at: Long)

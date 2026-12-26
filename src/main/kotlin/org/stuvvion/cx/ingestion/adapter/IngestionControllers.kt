@@ -56,6 +56,8 @@ import org.stuvvion.cx.ingestion.domain.RowCounts
 import org.stuvvion.cx.ingestion.domain.RowStatus
 import org.stuvvion.cx.ingestion.domain.TemplatePlan
 import org.stuvvion.cx.shared.adapter.ErrorResponse
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.adapter.TokenBuckets
 import org.stuvvion.cx.shared.adapter.attachment
 import org.stuvvion.cx.shared.adapter.instant
@@ -171,6 +173,7 @@ class IntakeApiController(private val channels: ChannelService, @Value("\${cx.in
 
 /** Trabajo en segundo plano: lotes, buzones y servidor SFTP. Se puede apagar en los nodos que solo atienden peticiones. */
 @Component
+@RunsIn(ProcessRole.INGESTION)
 class IngestionRuntime(
     private val worker: BatchWorker, private val mail: MailIntake, private val pull: SftpPull, private val sftp: SftpIntake, private val clock: Clock,
     @Value("\${cx.ingestion.workers}") private val workers: Int, @Value("\${cx.ingestion.poll-interval}") private val poll: Duration,

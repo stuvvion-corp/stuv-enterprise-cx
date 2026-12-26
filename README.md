@@ -82,8 +82,13 @@ set -a; . ./.env; set +a
 ```
 
 Pruebas: `./gradlew test integrationTest` (las de integración levantan su propio PostgreSQL).
+Instalación propia: `onpremise/test/run.sh IMAGEN_DE_CX` recorre la instalación, las copias y las actualizaciones.
 Carga: `./gradlew loadTest`, con resultados y límites en [`docs/capacidad.md`](docs/capacidad.md).
 Con `API_DOCS_ENABLED=true`, la API se explora en `/swagger-ui.html`.
+
+## Escalar, aislar e instalar en un servidor propio
+[`docs/escala.md`](docs/escala.md): repartir CX en varios procesos, subir réplicas y dar base de datos propia a un espacio.
+[`onpremise/`](onpremise/LEEME.md): instalación completa en el servidor de un cliente. El paquete se arma con `onpremise/package.sh`.
 
 ## Producción
 Una etiqueta `vX.Y.Z` prueba, construye la imagen y la publica. El servidor se prepara una vez con `servidor-app/STUVCX-DESPLIEGUE.md` de `stuvvion-infra`; ahí están también el respaldo y la recuperación.

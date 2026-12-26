@@ -35,6 +35,9 @@ import org.stuvvion.cx.locks.domain.LockEvent
 import org.stuvvion.cx.locks.domain.LockResource
 import org.stuvvion.cx.locks.domain.LockStatus
 import org.stuvvion.cx.locks.domain.ResourceLock
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull
@@ -48,7 +51,7 @@ import org.stuvvion.cx.shared.adapter.uuidOrNull
 import org.stuvvion.cx.shared.domain.Caller
 
 @Repository
-class R2dbcLockRepository(private val db: DatabaseClient) : LockRepository {
+class R2dbcLockRepository(private val db: DatabaseClient, private val search: TenantSearch) : LockRepository {
     override suspend fun arrange(tenantId: UUID, resources: List<LockResource>) { for (r in resources) advisory("pg_advisory_xact_lock", tenantId, r) }
     override suspend fun arrangeChange(tenantId: UUID, resource: LockResource) = advisory("pg_advisory_xact_lock_shared", tenantId, resource)
     private suspend fun advisory(function: String, tenantId: UUID, r: LockResource) { db.sql("SELECT $function(hashtextextended(:key, 0))").bind("key", "lock:$tenantId:${r.type}:${r.id}").fetch().awaitRowsUpdated() }
@@ -95,7 +98,7 @@ class R2dbcLockRepository(private val db: DatabaseClient) : LockRepository {
     override suspend fun history(tenantId: UUID, lockId: UUID): List<LockEvent> = db.sql("SELECT * FROM lock_event WHERE tenant_id = :tenant AND lock_id = :lock ORDER BY id")
         .bind("tenant", tenantId).bind("lock", lockId).map { r -> LockEvent(LockAction.valueOf(r.text("action")), r.instant("at"), r.text("by"), r.textOrNull("detail")) }.flow().toList()
 
-    override suspend fun tenantsWithExpired(): List<UUID> = db.sql("SELECT * FROM tenants_with_expired_locks() AS id").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithExpired(): List<UUID> = search.withWork("tenants_with_expired_locks()")
 
     private fun Readable.toLock() = ResourceLock(
         uuid("id"), LockKind.valueOf(text("kind")), LockResource(text("type"), text("resource_id")), text("label"), text("service"), text("process"), uuidOrNull("member_id"), text("requester"), text("reason"), long("fence"),
@@ -124,6 +127,7 @@ class LockController(private val locks: LockService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class LockSweep(private val guard: LockGuard) {
     private val log = LoggerFactory.getLogger(javaClass)
 

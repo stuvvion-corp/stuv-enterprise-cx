@@ -54,6 +54,9 @@ import org.stuvvion.cx.integrations.domain.Delivery
 import org.stuvvion.cx.integrations.domain.DeliveryStatus
 import org.stuvvion.cx.integrations.domain.Integration
 import org.stuvvion.cx.integrations.domain.IntegrationPlan
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -75,7 +78,7 @@ import org.stuvvion.cx.shared.domain.InstitutionScope
 import reactor.netty.http.client.HttpClient
 
 @Repository
-class R2dbcIntegrationRepository(private val db: DatabaseClient) : IntegrationRepository {
+class R2dbcIntegrationRepository(private val db: DatabaseClient, private val search: TenantSearch) : IntegrationRepository {
     override suspend fun all(tenantId: UUID, scope: InstitutionScope): List<Integration> =
         db.sql("SELECT * FROM integration i WHERE i.tenant_id = :tenant AND (:scope_all OR i.institution_id = ANY(:scope_ids)) ORDER BY lower(i.name)").bind("tenant", tenantId).bindScope(scope).map { r -> r.toIntegration() }.flow().toList()
 
@@ -125,7 +128,7 @@ class R2dbcIntegrationRepository(private val db: DatabaseClient) : IntegrationRe
     ).bind("status", delivery.status.name).bind("attempts", delivery.attempts).bindOrNull<OffsetDateTime>("next", delivery.nextAttemptAt?.utc()).bindOrNull("response", delivery.response).bindOrNull("error", delivery.error)
         .bindOrNull<OffsetDateTime>("finished", delivery.finishedAt?.utc()).bind("tenant", tenantId).bind("id", delivery.id).await()
 
-    override suspend fun tenantsWithDueDeliveries(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_due_deliveries() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithDueDeliveries(): List<UUID> = search.withWork("tenants_with_due_deliveries()")
 
     private fun DatabaseClient.GenericExecuteSpec.bindPlan(tenantId: UUID, i: Integration) = bind("id", i.id).bind("tenant", tenantId).bindOrNull("institution", i.plan.institutionId).bind("name", i.plan.name)
         .bind("url", i.plan.url).bind("events", i.plan.events.sorted().toTypedArray()).bind("active", i.plan.active)
@@ -193,6 +196,7 @@ class IntegrationController(private val integrations: IntegrationService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class IntegrationSchedule(private val courier: WebhookCourier) {
     private val log = LoggerFactory.getLogger(javaClass)
 

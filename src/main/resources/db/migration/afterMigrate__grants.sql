@@ -99,3 +99,6 @@ GRANT UPDATE (position, alt), DELETE ON landing_image TO stuvcx_app;
 GRANT UPDATE, DELETE ON landing_domain TO stuvcx_app;
 GRANT UPDATE ON automation_mark TO stuvcx_app;
 GRANT EXECUTE ON FUNCTION landing_domain_tenant(text), tenants_with_idle_rules() TO stuvcx_app;
+-- Dónde vive cada espacio lo decide quien administra el servidor, no la aplicación.
+REVOKE INSERT ON tenant_closure FROM stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenant_open(uuid) TO stuvcx_app;

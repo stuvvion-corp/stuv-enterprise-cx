@@ -23,6 +23,7 @@ import org.stuvvion.cx.identity.domain.SsoLogin
 import org.stuvvion.cx.identity.domain.SsoPlan
 import org.stuvvion.cx.identity.domain.SsoProvider
 import org.stuvvion.cx.identity.domain.SsoSession
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bool
 import org.stuvvion.cx.shared.adapter.instant
@@ -38,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.readValue
 
 @Repository
-class R2dbcSecurityRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : AccessSecurityRepository, SpaceDirectory {
+class R2dbcSecurityRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : AccessSecurityRepository, SpaceDirectory {
     override suspend fun facts(tenantId: UUID, memberId: UUID, sessionKey: String, companySession: UUID?): AccessFacts {
         class Row(val enrolled: Boolean, val proven: Instant?, val rules: Boolean, val provider: Boolean)
         val row = db.sql(
@@ -121,7 +122,7 @@ class R2dbcSecurityRepository(private val db: DatabaseClient, private val mapper
         .bind("tenant", tenantId).bind("id", id).map { r -> ConfigVersion(r.long("version"), mapper.readValue(r.get("plan", Json::class.java)!!.asString(), Any::class.java), r.text("created_by"), r.instant("created_at")) }.flow().toList()
 
     // ---- proveedor de la empresa ----
-    override suspend fun tenantOf(code: String): UUID? = db.sql("SELECT sso_tenant(:code) AS id").bind("code", code).fetch().awaitSingleOrNull()?.get("id") as UUID?
+    override suspend fun tenantOf(code: String): UUID? = search.owner("sso_tenant(:key)", code)
 
     override suspend fun provider(tenantId: UUID): SsoProvider? = db.sql("SELECT * FROM sso_provider WHERE tenant_id = :tenant").bind("tenant", tenantId)
         .map { r -> SsoProvider(r.text("code"), mapper.readValue(r.get("plan", Json::class.java)!!.asString(), SsoPlan::class.java), r.get("secret", ByteArray::class.java)!!, r.bool("active"), r.long("version")) }.awaitSingleOrNull()

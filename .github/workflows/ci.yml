@@ -29,6 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --build-arg JAVA_VERSION=${{ env.JAVA_VERSION }} -t stuv-enterprise-cx:ci .
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "${{ env.JAVA_VERSION }}" }
+      - uses: gradle/actions/setup-gradle@v4
+      # La instalación en un servidor propio: MVP, copias, restauración y actualizaciones.
+      - run: onpremise/test/run.sh stuv-enterprise-cx:ci
 
   # El nodo tiene que arrancar con su configuración, aunque no haya CX.
   voice:

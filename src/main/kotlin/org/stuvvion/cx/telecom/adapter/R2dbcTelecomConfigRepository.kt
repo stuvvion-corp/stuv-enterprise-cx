@@ -11,6 +11,7 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.awaitSingleOrNull
 import org.springframework.r2dbc.core.flow
 import org.springframework.stereotype.Repository
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bool
 import org.stuvvion.cx.shared.adapter.instant
@@ -180,13 +181,10 @@ class R2dbcTelecomConfigRepository(private val db: DatabaseClient, private val m
 }
 
 @Repository
-class R2dbcVoiceDirectory(private val db: DatabaseClient) : VoiceDirectory {
-    override suspend fun ofChannel(channel: UUID) = tenant("SELECT voice_channel_tenant(:key) AS t", channel)
-    override suspend fun ofNumber(phone: String) = tenant("SELECT voice_number_tenant(:key) AS t", phone)
-    override suspend fun ofTrunk(trunkId: UUID) = tenant("SELECT voice_trunk_tenant(:key) AS t", trunkId)
-    override suspend fun ofDevice(username: String) = tenant("SELECT voice_device_tenant(:key) AS t", username)
-    override suspend fun tenantsWith(work: VoiceWork): List<UUID> = db.sql("SELECT v.id FROM voice_tenants(:work) AS v(id)").bind("work", work.name).map { r -> r.uuid("id") }.flow().toList()
-
-    /** La función devuelve siempre una fila, vacía si no lo conoce nadie. */
-    private suspend fun tenant(sql: String, key: Any): UUID? = db.sql(sql).bind("key", key).map { r -> listOfNotNull(r.uuidOrNull("t")) }.awaitSingleOrNull()?.firstOrNull()
+class R2dbcVoiceDirectory(private val search: TenantSearch) : VoiceDirectory {
+    override suspend fun ofChannel(channel: UUID) = search.owner("voice_channel_tenant(:key)", channel)
+    override suspend fun ofNumber(phone: String) = search.owner("voice_number_tenant(:key)", phone)
+    override suspend fun ofTrunk(trunkId: UUID) = search.owner("voice_trunk_tenant(:key)", trunkId)
+    override suspend fun ofDevice(username: String) = search.owner("voice_device_tenant(:key)", username)
+    override suspend fun tenantsWith(work: VoiceWork): List<UUID> = search.withWork("voice_tenants(:key)", work.name)
 }

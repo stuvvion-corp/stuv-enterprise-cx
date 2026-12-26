@@ -39,6 +39,7 @@ import org.stuvvion.cx.growth.domain.RuleMessage
 import org.stuvvion.cx.growth.domain.RulePlan
 import org.stuvvion.cx.growth.domain.RuleTask
 import org.stuvvion.cx.growth.domain.RuleTrigger
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -57,8 +58,8 @@ import org.stuvvion.cx.shared.adapter.uuids
 import org.stuvvion.cx.shared.domain.InstitutionScope
 
 @Repository
-class R2dbcLandingRepository(private val db: DatabaseClient) : LandingRepository {
-    override suspend fun tenantOf(slug: String): UUID? = db.sql("SELECT t.id FROM landing_page_tenant(:slug) AS t(id) WHERE t.id IS NOT NULL").bind("slug", slug).map { r -> r.uuid("id") }.awaitSingleOrNull()
+class R2dbcLandingRepository(private val db: DatabaseClient, private val search: TenantSearch) : LandingRepository {
+    override suspend fun tenantOf(slug: String): UUID? = search.owner("landing_page_tenant(:key)", slug)
 
     override suspend fun published(tenantId: UUID, slug: String): PublicPage? = publicPage(tenantId, slug, "AND p.status = 'PUBLISHED' AND (k.id IS NULL OR k.status = 'ACTIVE')")
     override suspend fun draft(tenantId: UUID, slug: String): PublicPage? = publicPage(tenantId, slug, "")
@@ -141,8 +142,8 @@ class R2dbcLandingRepository(private val db: DatabaseClient) : LandingRepository
 }
 
 @Repository
-class R2dbcDomainRepository(private val db: DatabaseClient) : DomainRepository {
-    override suspend fun tenantOf(host: String): UUID? = db.sql("SELECT t.id FROM landing_domain_tenant(:host) AS t(id) WHERE t.id IS NOT NULL").bind("host", host).map { r -> r.uuid("id") }.awaitSingleOrNull()
+class R2dbcDomainRepository(private val db: DatabaseClient, private val search: TenantSearch) : DomainRepository {
+    override suspend fun tenantOf(host: String): UUID? = search.owner("landing_domain_tenant(:key)", host, complete = false)
 
     override suspend fun homeOf(tenantId: UUID, host: String): String? =
         db.sql("SELECT p.slug FROM landing_domain d JOIN landing_page p ON p.tenant_id = d.tenant_id AND p.id = d.home_page_id WHERE d.tenant_id = :tenant AND d.host = :host")
@@ -183,7 +184,7 @@ class R2dbcDomainRepository(private val db: DatabaseClient) : DomainRepository {
 }
 
 @Repository
-class R2dbcAutomationRepository(private val db: DatabaseClient) : AutomationRepository {
+class R2dbcAutomationRepository(private val db: DatabaseClient, private val search: TenantSearch) : AutomationRepository {
     override suspend fun all(tenantId: UUID, scope: InstitutionScope): List<RuleView> = db.sql(
         """SELECT r.*, k.name AS campaign_name, ARRAY(SELECT m.display_name FROM unnest(r.assignees) WITH ORDINALITY AS a(id, n) JOIN member m ON m.tenant_id = r.tenant_id AND m.id = a.id ORDER BY a.n) AS names
            FROM automation_rule r LEFT JOIN campaign k ON k.tenant_id = r.tenant_id AND k.id = r.campaign_id
@@ -211,7 +212,7 @@ class R2dbcAutomationRepository(private val db: DatabaseClient) : AutomationRepo
     override suspend fun nextTurn(tenantId: UUID, id: UUID): Long =
         db.sql("UPDATE automation_rule SET turn = turn + 1, runs = runs + 1 WHERE tenant_id = :tenant AND id = :id RETURNING turn - 1 AS turn").bind("tenant", tenantId).bind("id", id).map { r -> r.long("turn") }.awaitOne()
 
-    override suspend fun tenantsWithIdleRules(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_idle_rules() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithIdleRules(): List<UUID> = search.withWork("tenants_with_idle_rules()")
 
     override suspend fun idleRules(tenantId: UUID): List<AutomationRule> =
         db.sql("SELECT * FROM automation_rule WHERE tenant_id = :tenant AND trigger = 'LEAD_IDLE' AND active ORDER BY created_at, id").bind("tenant", tenantId).map { r -> r.toRule() }.flow().toList()

@@ -41,6 +41,9 @@ import org.stuvvion.cx.privacy.domain.RequestEntry
 import org.stuvvion.cx.privacy.domain.RequestKind
 import org.stuvvion.cx.privacy.domain.RequestStatus
 import org.stuvvion.cx.privacy.domain.SubjectType
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.dateOrNull
 import org.stuvvion.cx.shared.adapter.instant
@@ -59,7 +62,7 @@ import tools.jackson.databind.json.JsonMapper
 
 /** Es el único contexto que mira tablas de otros, y lo hace a través del registro de la base (V33): cada tabla con datos personales declara ahí cómo se exporta y cómo se elimina. */
 @Repository
-class R2dbcPrivacyRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : PrivacyRepository {
+class R2dbcPrivacyRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : PrivacyRepository {
     override suspend fun subject(tenantId: UUID, type: SubjectType, id: UUID): Subject? = db.sql(
         when (type) {
             SubjectType.CUSTOMER -> "SELECT name, institution_id, NULL::uuid AS customer_id FROM customer WHERE tenant_id = :tenant AND id = :id"
@@ -112,7 +115,7 @@ class R2dbcPrivacyRepository(private val db: DatabaseClient, private val mapper:
 
     override suspend fun forget(tenantId: UUID, file: ErasedFile) = db.sql("DELETE FROM erased_file WHERE tenant_id = :tenant AND id = :id").bind("tenant", tenantId).bind("id", file.id).await()
 
-    override suspend fun tenantsWithWork(): List<UUID> = db.sql("SELECT * FROM tenants_with_retention() AS id").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithWork(): List<UUID> = search.withWork("tenants_with_retention()")
 
     private fun Readable.date(name: String): LocalDate = dateOrNull(name)!!
     private fun Readable.toRequest() = PrivacyRequest(
@@ -145,6 +148,7 @@ class PrivacyController(private val privacy: PrivacyService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class PrivacySchedule(private val sweeper: PrivacySweeper) {
     private val log = LoggerFactory.getLogger(javaClass)
 

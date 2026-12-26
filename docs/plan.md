@@ -16,8 +16,8 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 9 | Operaciones y workflow | 8 | Fusionada; lo ligado al back office, en revisión con la 8 |
 | 10 | Revenue | 8, 9 | En revisión (sin contratos reales; la factura electrónica espera la clave de STUVVION Facturación) |
 | 11 | Inteligencia e IA | datos de 3–10 | En revisión |
-| 12 | Escala empresarial | métricas reales | Pendiente |
-| 13 | Nube privada / on-premise | 12 | Pendiente |
+| 12 | Escala empresarial | métricas reales | En revisión (medida solo en local; sin infraestructura nueva) |
+| 13 | Nube privada / on-premise | 12 | En revisión (probada en un equipo de ensayo; sin cliente ni servidor real) |
 
 Gestiones que conviene iniciar ya por su plazo externo: carrier SIP, WhatsApp Business y formatos de archivo de los bancos.
 
@@ -220,3 +220,32 @@ Pendiente:
 - **Un proveedor de identidad real.** Se probó con uno simulado. SAML no está incluido.
 - **Prueba de intrusión** por un tercero, con el alcance de `seguridad.md`.
 - **Revisión legal** de los plazos, de lo que se conserva al eliminar y de los contratos de encargo con cada banco.
+
+## Fase 12: completado y pendiente
+Completado (guía en `escala.md`):
+- **Procesos separados** para atender, llamar, trabajo de segundo plano y archivos, con varias réplicas de cada uno.
+- **Base de datos propia para un espacio**, y su mudanza con comprobación de cada tabla y cada relación. Si cae, los demás siguen.
+- **Proceso de segundo plano propio** para un espacio.
+- **Consultas** que recorrían todos los clientes en Customer 360, Growth, conversaciones y back office, y la pantalla de supervisión.
+- **Medición** con varios procesos (`capacidad.md`).
+
+Pendiente:
+- **Demostrar los 10.000 agentes.** Hace falta un entorno parecido al real, con el generador de carga en otras máquinas. Aquí no se ha medido ni se promete.
+- **Infraestructura:** nada se ha creado ni cambiado. Más servidores, PostgreSQL gestionado o varias zonas son una decisión con costo.
+- Alta disponibilidad de PostgreSQL y lecturas en réplicas.
+- Volver de una base propia a la compartida, y borrar los datos antiguos tras mudar.
+- Topes por página de captación y por canal de chat compartidos entre réplicas.
+
+## Fase 13: completado y pendiente
+Completado (guía en `onpremise/LEEME.md`):
+- **Paquete** con todas las imágenes, que se instala sin descargar nada, para AMD64 o ARM64.
+- **Instalación, actualización con vuelta atrás automática, copia cifrada, prueba de la copia, restauración, cambio de contraseñas, estado y diagnóstico** con una sola orden, `cx.sh`.
+- **Seguridad:** HTTPS, claves generadas en el servidor, base sin salida a internet, contenedores sin privilegios.
+- **Prueba automática** de todo el recorrido (`onpremise/test/run.sh`), con el MVP y dos réplicas.
+
+Pendiente:
+- **Management en el servidor del cliente.** CX lo necesita para que las personas entren. Sin conexión a internet hay que instalarlo también, y eso es de su propio repositorio.
+- Probar en un servidor real, con ARM64, con el nodo de voz y con la aplicación web definitiva.
+- Publicar los paquetes al sacar una versión: hoy se arman a mano con `onpremise/package.sh`.
+- Firmar los paquetes: la huella detecta daños, no demuestra quién lo hizo.
+- Más de un servidor.

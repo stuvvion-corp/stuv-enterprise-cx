@@ -41,6 +41,8 @@ import org.stuvvion.cx.ingestion.domain.Template
 import org.stuvvion.cx.ingestion.domain.TemplatePlan
 import org.stuvvion.cx.ingestion.domain.TemplateStatus
 import org.stuvvion.cx.ingestion.domain.TemplateVersion
+import org.stuvvion.cx.shared.adapter.Databases
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -300,8 +302,10 @@ class R2dbcIntakeChannelRepository(private val db: DatabaseClient, private val m
 }
 
 @Repository
-class R2dbcIngestionDirectory(private val db: DatabaseClient) : IngestionDirectory {
-    override suspend fun tenantsWith(work: IngestionWork): List<UUID> = db.sql("SELECT t.id FROM ingestion_tenants(:work) AS t(id)").bind("work", work.name).map { r -> r.uuid("id") }.flow().toList()
+class R2dbcIngestionDirectory(private val db: DatabaseClient, private val databases: Databases, private val search: TenantSearch) : IngestionDirectory {
+    override suspend fun tenantsWith(work: IngestionWork): List<UUID> = search.withWork("ingestion_tenants(:key)", work.name)
     override suspend fun channel(kind: Channel, handle: String): Pair<UUID, UUID>? =
-        db.sql("SELECT tenant_id, id FROM ingestion_channel(:kind, :handle)").bind("kind", kind.name).bind("handle", handle).map { r -> r.uuid("tenant_id") to r.uuid("id") }.awaitSingleOrNull()
+        databases.everywhere({ it.first }, complete = true) {
+            db.sql("SELECT tenant_id, id FROM ingestion_channel(:kind, :handle) WHERE tenant_open(tenant_id)").bind("kind", kind.name).bind("handle", handle).map { r -> r.uuid("tenant_id") to r.uuid("id") }.flow().toList()
+        }.firstOrNull()
 }

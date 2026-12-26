@@ -21,7 +21,8 @@ private data class SecretColumn(val table: String, val column: String, val owner
  * Una columna cifrada nueva se agrega a [COLUMNS]; una prueba comprueba que no falte ninguna.
  */
 @Component
-class KeyRotation(private val db: DatabaseClient, private val tx: TenantTransaction, private val box: SecretBox) {
+@RunsIn(ProcessRole.JOBS)
+class KeyRotation(private val db: DatabaseClient, private val search: TenantSearch, private val tx: TenantTransaction, private val box: SecretBox) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** Cuántas pasó y cuántas no se pudieron abrir con ninguna clave. */
@@ -39,7 +40,7 @@ class KeyRotation(private val db: DatabaseClient, private val tx: TenantTransact
 
     suspend fun rotate(): Outcome {
         var renewed = 0; var unreadable = 0
-        for (tenantId in db.sql("SELECT * FROM tenants_with_secrets() AS id").map { r -> r.uuid("id") }.flow().toList()) for (c in COLUMNS) tx.inTenant(tenantId) {
+        for (tenantId in search.withWork("tenants_with_secrets()")) for (c in COLUMNS) tx.inTenant(tenantId) {
             val rows = db.sql("SELECT ${c.owner} AS owner, ${c.column} AS secret FROM ${c.table} WHERE tenant_id = :tenant AND ${c.column} IS NOT NULL").bind("tenant", tenantId)
                 .map { r -> r.uuid("owner") to r.get("secret", ByteArray::class.java)!! }.flow().toList()
             for ((owner, old) in rows) {

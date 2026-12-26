@@ -39,6 +39,18 @@ CPU en núcleos. Sin errores en ningún escalón. CX usó entre 490 y 570 MB y P
 | 600 | 314 | 179 | 528 | 1,22 | 0,89 |
 | 800 | 220 | 867 | 3.227 | 1,19 | 0,96 |
 
+## Un proceso o varios
+Medido el 25 de diciembre de 2026 con las correcciones de la Fase 12 y los mismos 2 núcleos para CX en total. Una medida de 20 segundos por fila.
+
+| Escenario | Procesos de CX | p95 ms | De contestar a conectar, p95 ms | CPU CX | CPU PostgreSQL | RAM CX |
+|---|---|---|---|---|---|---|
+| Escritorio, 1.000 agentes | 1 | 47 | — | 0,91 | 0,63 | 540 MB |
+| Escritorio, 1.000 agentes | 3: dos `web` y el resto | 42 | — | 1,07 | 0,62 | 1.508 MB |
+| Marcador, 400 agentes, unas 306 llamadas | 1 | 29 | 116 | 0,73 | 0,46 | 557 MB |
+| Marcador, 400 agentes, unas 306 llamadas | 4: dos `web`, `voice` y el resto | 45 | 158 | 1,11 | 0,55 | 1.948 MB |
+
+Sin errores. **En un mismo servidor, más procesos no dan más capacidad:** gastan más CPU y memoria. Sirven para que un trabajo pesado no frene las llamadas, para que la caída de uno no pare a los demás y para repartir CX entre servidores. Cuánto se gana con varios servidores no se ha medido; el límite sería PostgreSQL. No se repitieron los escalones de más de 1.000 agentes.
+
 ## Audio
 | Teléfono | Llamadas | Fallidas | Audio recibido, nodo / extremos | CPU nodo | RAM nodo |
 |---|---|---|---|---|---|
@@ -52,10 +64,10 @@ CPU en núcleos. Sin errores en ningún escalón. CX usó entre 490 y 570 MB y P
 El audio se estropea antes de llegar al 100 % de CPU: para dimensionar, no pasar del 60 %. Cada llamada grabada ocupa 16 KB/s, unos 57 MB por hora. Los topes por defecto del nodo (500 sesiones, dos por llamada) permiten 250 llamadas, más de lo que aguantó un núcleo: hay que ajustarlos al servidor real.
 
 ## Cuellos de botella
-1. **Corregido: leer la llamada en curso recorría todos los clientes.** Era el 77 % del tiempo de PostgreSQL y crecía con la base: 63 ms por lectura con 200.000 clientes, 0,3 ms ahora. Con RLS, `id = coalesce(…)` no usa el índice. El mismo patrón sigue en `R2dbcCustomerRepositories` y `R2dbcGrowthRepositories`; allí no se ha medido.
+1. **Corregido: leer la llamada en curso recorría todos los clientes.** Era el 77 % del tiempo de PostgreSQL y crecía con la base: 63 ms por lectura con 200.000 clientes, 0,3 ms ahora. Con RLS, `id = coalesce(…)` no usa el índice. El mismo patrón se corrigió después en el resto de módulos: leer una ficha entre 200.000 pasa de 25 a 0,09 ms (una sola lectura con `EXPLAIN ANALYZE`).
 2. **Corregido: cada consulta del escritorio leía las líneas de todo el espacio** para quedarse con una. Ahora lee solo la suya.
 3. **Corregido: el reparto de llamadas contestadas.** Por cada una se comprobaban los permisos de todas las personas libres, de una en una, y las llamadas simultáneas hacían cola por la misma persona. Ahora se comprueban juntas y se salta a quien ya está tomado. Además, conectar a quien contestó no espera a que se marquen las siguientes.
-4. **Pendiente: la pantalla de supervisión** (`/live`) crece más que en proporción: 13 ms con 800 agentes, 39 ms con 1.000 y 49 ms con 1.200. Es el siguiente límite, también con el marcador.
+4. **Mejorado: la pantalla de supervisión** (`/live`) tardaba 39 ms en PostgreSQL con 1.000 agentes; ahora 15 ms. Sigue siendo la consulta más cara del escritorio (un tercio del tiempo de PostgreSQL) y el siguiente límite.
 
 Por lectura del código, sin medir: el marcador lanza como mucho 20 llamadas por segundo y campaña, y los eventos de un espacio se entregan en tandas de 100 cada 2 segundos.
 
@@ -66,7 +78,7 @@ Por lectura del código, sin medir: el marcador lanza como mucho 20 llamadas por
 - **Audio:** la imagen de `telephony/` con el carrier del laboratorio y sin CX. El modo navegador usa Opus cifrado por SIP; no incluye WebRTC completo (ICE, DTLS) ni redes con pérdidas.
 
 ## Sin medir
-CX y el nodo real a la vez bajo carga, llamadas de entrada, varios espacios o réplicas, varias horas seguidas, bases grandes, archivos, mensajería y carriers reales. Tampoco el WebSocket: estas mediciones son del escritorio consultando por HTTP, que sigue siendo el respaldo.
+CX y el nodo real a la vez bajo carga, llamadas de entrada, varios espacios, réplicas en servidores distintos, bases dedicadas bajo carga, si separar procesos protege las llamadas durante una carga de archivos, varias horas seguidas, bases grandes, archivos, mensajería y carriers reales. Tampoco el WebSocket: estas mediciones son del escritorio consultando por HTTP, que sigue siendo el respaldo.
 
 ## Repetirlo
 Requiere Linux y Docker. No toca servidores ni carriers.
@@ -77,5 +89,6 @@ docker build -t stuv-cx-voice telephony
 ./gradlew loadTest -Pscenario=media -Psteps=50,150,200 -Phold=20 -Pcores=0/1,2/3
 ./gradlew loadTest -Pscenario=media -Pphone=web -Psteps=25,50,75 -Phold=20 -Pcores=0/1,2/3
 ```
+Con `-Pprocesses=web/web/voice,jobs,ingestion` se arranca un proceso de CX por cada grupo.
 `cores` reparte los núcleos: CX/PostgreSQL/generador, o nodo/carrier/generador en `media`. También se admiten `hold` (segundos de medida), `pool` (conexiones), `customers` e `image`. Se detiene al pasar el umbral y deja un CSV en `build/reports/load`. No ejecutar nada más a la vez.
 Antes de producción hay que repetirlo en el servidor elegido, con el generador en otra máquina.

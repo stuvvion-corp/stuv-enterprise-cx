@@ -35,6 +35,8 @@ import org.stuvvion.cx.security.domain.IncidentPlan
 import org.stuvvion.cx.security.domain.IncidentSeverity
 import org.stuvvion.cx.security.domain.IncidentStatus
 import org.stuvvion.cx.security.domain.SecurityAlert
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bool
 import org.stuvvion.cx.shared.adapter.instant
@@ -129,6 +131,7 @@ class SecurityDeskController(private val desk: SecurityDesk) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class SecurityWatchSchedule(private val watch: SecurityWatch) {
     private val log = LoggerFactory.getLogger(javaClass)
 

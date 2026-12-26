@@ -15,6 +15,7 @@ import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomize
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.transaction.ReactiveTransactionManager
 import org.springframework.web.reactive.config.WebFluxConfigurer
 import org.springframework.web.reactive.function.client.WebClient
@@ -218,6 +219,7 @@ import org.stuvvion.cx.security.application.SecurityWatch
 import org.stuvvion.cx.shared.adapter.AesContentVault
 import org.stuvvion.cx.shared.adapter.AesSecretBox
 import org.stuvvion.cx.shared.adapter.CallerArgumentResolver
+import org.stuvvion.cx.shared.adapter.Databases
 import org.stuvvion.cx.shared.adapter.ProviderHttp
 import org.stuvvion.cx.shared.adapter.R2dbcContentKeys
 import org.stuvvion.cx.shared.application.ContentVault
@@ -259,6 +261,7 @@ import tools.jackson.databind.ser.std.ToStringSerializer
 
 /** La aplicación no conoce Spring: aquí se arma. */
 @Configuration
+@EnableScheduling
 class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigurer {
     override fun configureArgumentResolvers(configurer: ArgumentResolverConfigurer) = configurer.addCustomResolver(callers)
 
@@ -451,7 +454,7 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
 
     // ---- telefonía ----
     @Bean fun secretBox(@Value("\${cx.telephony.key}") key: String, @Value("\${cx.keys.previous}") previous: List<String>): SecretBox = AesSecretBox(key, previous)
-    @Bean fun contentVault(box: SecretBox, db: DatabaseClient, manager: ReactiveTransactionManager): ContentVault = AesContentVault(box.ready, R2dbcContentKeys(db, manager, box))
+    @Bean fun contentVault(box: SecretBox, db: DatabaseClient, databases: Databases, manager: ReactiveTransactionManager): ContentVault = AesContentVault(box.ready, R2dbcContentKeys(db, databases, manager, box))
     @Bean fun recordingStore(@Value("\${cx.telephony.recordings-dir}") directory: String, vault: ContentVault) = DiskRecordingStore(directory, vault)
     @Bean fun voiceSwitch(
         @Value("\${cx.telephony.nodes}") nodes: String, @Value("\${cx.telephony.esl-password}") password: String, @Value("\${cx.telephony.node-recordings-dir}") recordings: String,

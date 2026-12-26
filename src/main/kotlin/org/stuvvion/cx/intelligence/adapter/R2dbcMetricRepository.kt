@@ -22,6 +22,7 @@ import org.stuvvion.cx.intelligence.domain.DailySeries
 import org.stuvvion.cx.intelligence.domain.Dimension
 import org.stuvvion.cx.intelligence.domain.Metric
 import org.stuvvion.cx.intelligence.domain.Period
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -140,8 +141,8 @@ private val LABELS = mapOf(
 
 /** Lee las tablas de los demás módulos, siempre sin escribir en ellas (docs/arquitectura.md, decisión 41). */
 @Repository
-class R2dbcMetricRepository(private val db: DatabaseClient) : MetricRepository {
-    override suspend fun tenants(): List<UUID> = db.sql("SELECT t.id FROM intelligence_tenants() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+class R2dbcMetricRepository(private val db: DatabaseClient, private val search: TenantSearch) : MetricRepository {
+    override suspend fun tenants(): List<UUID> = search.withWork("intelligence_tenants()")
 
     override suspend fun tryLock(tenantId: UUID): Boolean =
         db.sql("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0)) AS locked").bind("key", "intelligence:$tenantId").map { r -> r.bool("locked") }.awaitOne()

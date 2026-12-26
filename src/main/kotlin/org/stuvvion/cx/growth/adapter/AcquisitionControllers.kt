@@ -35,6 +35,8 @@ import org.stuvvion.cx.growth.domain.PageContent
 import org.stuvvion.cx.growth.domain.PageImage
 import org.stuvvion.cx.growth.domain.PageStatus
 import org.stuvvion.cx.growth.domain.RulePlan
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.adapter.joined
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.FileType
@@ -113,6 +115,7 @@ class JourneyController(private val journeys: JourneyService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class IdleLeadSchedule(private val idle: IdleLeads) {
     private val log = LoggerFactory.getLogger(javaClass)
 

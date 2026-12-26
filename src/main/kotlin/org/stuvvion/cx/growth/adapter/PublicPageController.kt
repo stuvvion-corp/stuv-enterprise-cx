@@ -29,6 +29,7 @@ import org.stuvvion.cx.growth.domain.PageImage
 import org.stuvvion.cx.growth.domain.PageStatus
 import org.stuvvion.cx.shared.adapter.ClientAddress
 import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.WorkspaceUnavailableException
 
 /** Tope de peticiones por clave y ventana. Vive en memoria: cada réplica cuenta las suyas. */
 class RequestLimiter(private val clock: Clock, private val windowMillis: Long, private val capacity: Int = 20_000) {
@@ -134,6 +135,8 @@ class PublicPageController(private val pages: PublicLandingService, clock: Clock
         action()
     } catch (e: CancellationException) {
         throw e
+    } catch (_: WorkspaceUnavailableException) {
+        message(HttpStatus.SERVICE_UNAVAILABLE, "Volvemos enseguida", "Vuelve a intentarlo en unos minutos.")
     } catch (e: Exception) {
         log.error("public page failed: {}", e.javaClass.name)
         message(HttpStatus.INTERNAL_SERVER_ERROR, "Algo salió mal", "Vuelve a intentarlo en unos minutos.")

@@ -34,6 +34,7 @@ import org.stuvvion.cx.identity.application.AccessContent
 import org.stuvvion.cx.identity.application.ApiKey
 import org.stuvvion.cx.identity.application.ApiKeyRepository
 import org.stuvvion.cx.identity.application.ApiKeyService
+import org.stuvvion.cx.shared.adapter.Databases
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.instant
 import org.stuvvion.cx.shared.adapter.instantOrNull
@@ -51,7 +52,7 @@ import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.readValue
 
 @Repository
-class R2dbcApiKeyRepository(private val db: DatabaseClient) : ApiKeyRepository {
+class R2dbcApiKeyRepository(private val db: DatabaseClient, private val databases: Databases) : ApiKeyRepository {
     override suspend fun all(tenantId: UUID): List<ApiKey> = db.sql(
         """SELECT k.*, ARRAY(SELECT r.id FROM member_role mr JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id WHERE mr.tenant_id = k.tenant_id AND mr.member_id = k.member_id ORDER BY r.id) AS role_ids,
            ARRAY(SELECT r.name FROM member_role mr JOIN role r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id WHERE mr.tenant_id = k.tenant_id AND mr.member_id = k.member_id ORDER BY r.id) AS role_names
@@ -73,7 +74,9 @@ class R2dbcApiKeyRepository(private val db: DatabaseClient) : ApiKeyRepository {
 
     override suspend fun revoke(tenantId: UUID, id: UUID, at: Instant) = db.sql("UPDATE api_key SET revoked_at = :at WHERE tenant_id = :tenant AND id = :id").bind("at", at.utc()).bind("tenant", tenantId).bind("id", id).await()
 
-    override suspend fun identify(hash: ByteArray): Pair<UUID, UUID>? = db.sql("SELECT * FROM api_key_identity(:hash)").bind("hash", hash).map { r -> r.uuid("tenant") to r.uuid("subject") }.awaitSingleOrNull()
+    override suspend fun identify(hash: ByteArray): Pair<UUID, UUID>? = databases.everywhere({ it.first }, complete = true) {
+        db.sql("SELECT * FROM api_key_identity(:hash)").bind("hash", hash).map { r -> r.uuid("tenant") to r.uuid("subject") }.flow().toList()
+    }.firstOrNull()
 }
 
 @Repository

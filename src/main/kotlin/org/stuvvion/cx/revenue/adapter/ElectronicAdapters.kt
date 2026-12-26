@@ -53,8 +53,11 @@ import org.stuvvion.cx.revenue.domain.LedgerAccounts
 import org.stuvvion.cx.revenue.domain.Payment
 import org.stuvvion.cx.revenue.domain.PaymentKind
 import org.stuvvion.cx.revenue.domain.SettledRow
+import org.stuvvion.cx.shared.adapter.ProcessRole
 import org.stuvvion.cx.shared.adapter.ProviderHttp
 import org.stuvvion.cx.shared.adapter.ProviderReply
+import org.stuvvion.cx.shared.adapter.RunsIn
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.attachment
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
@@ -152,7 +155,7 @@ class StuvvionInvoicing(private val http: ProviderHttp, private val mapper: Json
 }
 
 @Repository
-class R2dbcElectronicRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : ElectronicRepository {
+class R2dbcElectronicRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : ElectronicRepository {
     override suspend fun account(tenantId: UUID): InvoicingAccount? = db.sql("SELECT * FROM invoicing_account WHERE tenant_id = :tenant").bind("tenant", tenantId)
         .map { r -> InvoicingAccount(r.uuid("id"), r.uuidOrNull("emission_point_id"), r.bytes("secret"), r.json<LedgerAccounts>("accounts"), r.long("version")) }.awaitSingleOrNull()
 
@@ -197,7 +200,7 @@ class R2dbcElectronicRepository(private val db: DatabaseClient, private val mapp
                WHERE tenant_id = :tenant AND status IN ('PENDING','SENT') AND next_attempt_at <= :now ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *""",
     ).bind("lease", lease.utc()).bind("tenant", tenantId).bind("now", now.utc()).map { r -> r.toDocument() }.awaitSingleOrNull()
 
-    override suspend fun tenantsWithDocuments(): List<UUID> = db.sql("SELECT t FROM tenants_with_electronic_documents() t").map { r -> r.uuid("t") }.flow().toList()
+    override suspend fun tenantsWithDocuments(): List<UUID> = search.withWork("tenants_with_electronic_documents()")
 
     // ---- liquidación ----
     override suspend fun settlement(tenantId: UUID, batchId: UUID): StoredSettlement? = db.sql("SELECT * FROM billing_settlement WHERE tenant_id = :tenant AND batch_id = :batch").bind("tenant", tenantId).bind("batch", batchId)
@@ -229,7 +232,7 @@ class R2dbcElectronicRepository(private val db: DatabaseClient, private val mapp
     }.flow().toList()
 
     // ---- vencidas ----
-    override suspend fun tenantsWithOverdue(): List<UUID> = db.sql("SELECT t FROM tenants_with_overdue_batches() t").map { r -> r.uuid("t") }.flow().toList()
+    override suspend fun tenantsWithOverdue(): List<UUID> = search.withWork("tenants_with_overdue_batches()")
     override suspend fun takeOverdue(tenantId: UUID, today: LocalDate): List<UUID> =
         db.sql("UPDATE billing_batch SET overdue_told = true WHERE tenant_id = :tenant AND status = 'INVOICED' AND NOT overdue_told AND due_on < :today RETURNING id, invoice_total").bind("tenant", tenantId).bind("today", today)
             .map { r -> r.uuid("id").takeIf { _ -> r.decimal("invoice_total").signum() > 0 } ?: NONE }.flow().toList().filter { it != NONE }
@@ -278,6 +281,7 @@ class ElectronicController(private val invoicing: ElectronicInvoicingService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class ElectronicSchedule(private val courier: ElectronicCourier) {
     private val log = LoggerFactory.getLogger(javaClass)
 

@@ -173,8 +173,8 @@ class R2dbcCustomerRepository(private val db: DatabaseClient) : CustomerReposito
     // ---- relaciones ----
     override suspend fun relations(tenantId: UUID, family: Set<UUID>): List<Relation> = db.sql(
         """SELECT DISTINCT ON (lower(p.name), p.id, c.id) c.id AS company_id, c.name AS company_name, p.id AS person_id, p.name AS person_name, r.title FROM customer_relation r
-           JOIN customer rc ON rc.tenant_id = r.tenant_id AND rc.id = r.company_id JOIN customer c ON c.tenant_id = rc.tenant_id AND c.id = coalesce(rc.merged_into, rc.id)
-           JOIN customer rp ON rp.tenant_id = r.tenant_id AND rp.id = r.person_id JOIN customer p ON p.tenant_id = rp.tenant_id AND p.id = coalesce(rp.merged_into, rp.id)
+           JOIN customer rc ON rc.tenant_id = r.tenant_id AND rc.id = r.company_id JOIN customer c ON c.tenant_id = rc.tenant_id AND c.id = CASE WHEN rc.merged_into IS NULL THEN rc.id ELSE rc.merged_into END
+           JOIN customer rp ON rp.tenant_id = r.tenant_id AND rp.id = r.person_id JOIN customer p ON p.tenant_id = rp.tenant_id AND p.id = CASE WHEN rp.merged_into IS NULL THEN rp.id ELSE rp.merged_into END
            WHERE r.tenant_id = :tenant AND (r.company_id = ANY(:family) OR r.person_id = ANY(:family)) ORDER BY lower(p.name), p.id, c.id""",
     ).bind("tenant", tenantId).bind("family", family.toTypedArray())
         .map { r -> Relation(r.uuid("company_id"), r.text("company_name"), r.uuid("person_id"), r.text("person_name"), r.text("title")) }.flow().toList()
@@ -255,7 +255,7 @@ class R2dbcMatchRepository(private val db: DatabaseClient) : MatchRepository {
                SELECT p.customer_id AS id, CASE p.type WHEN 'EMAIL' THEN 'correo' ELSE 'teléfono' END AS reason FROM customer_contact p
                    WHERE p.tenant_id = :tenant AND p.active AND ((p.type = 'EMAIL' AND p.value = :email) OR (p.type = 'PHONE' AND p.value = :phone))
                UNION ALL SELECT d.id, 'documento' FROM customer d WHERE d.tenant_id = :tenant AND d.document_type IN ('CEDULA','RUC') AND left(d.document_number, 10) = :cedula
-           ) m JOIN customer f ON f.tenant_id = :tenant AND f.id = m.id JOIN customer c ON c.tenant_id = :tenant AND c.id = coalesce(f.merged_into, f.id)
+           ) m JOIN customer f ON f.tenant_id = :tenant AND f.id = m.id JOIN customer c ON c.tenant_id = :tenant AND c.id = CASE WHEN f.merged_into IS NULL THEN f.id ELSE f.merged_into END
            WHERE c.institution_id IS NOT DISTINCT FROM :institution::uuid AND c.id IS DISTINCT FROM :except::uuid GROUP BY c.id, c.name ORDER BY lower(c.name), c.id LIMIT 20""",
     ).bind("tenant", tenantId).bindOrNull("email", email).bindOrNull("phone", phone).bindOrNull("cedula", cedula).bindOrNull("institution", institutionId).bindOrNull("except", except)
         .map { r -> SimilarCustomer(r.uuid("id"), r.text("name"), r.texts("reasons")) }.flow().toList()

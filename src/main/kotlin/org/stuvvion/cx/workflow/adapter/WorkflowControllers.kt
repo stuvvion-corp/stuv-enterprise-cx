@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.workflow.application.RunService
 import org.stuvvion.cx.workflow.application.WorkflowRunner
@@ -74,6 +76,7 @@ class WorkflowRunController(private val runs: RunService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class WorkflowSchedule(private val runner: WorkflowRunner) {
     private val log = LoggerFactory.getLogger(javaClass)
 

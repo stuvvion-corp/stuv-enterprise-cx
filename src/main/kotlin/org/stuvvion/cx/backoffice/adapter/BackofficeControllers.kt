@@ -37,6 +37,8 @@ import org.stuvvion.cx.backoffice.domain.DeliveryPlan
 import org.stuvvion.cx.backoffice.domain.MatchResult
 import org.stuvvion.cx.backoffice.domain.StatusPlan
 import org.stuvvion.cx.operations.api.Priority
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.adapter.attachment
 import org.stuvvion.cx.shared.domain.Caller
 
@@ -139,6 +141,7 @@ class ReconciliationController(private val reconciliations: ReconciliationServic
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class BackofficeSchedule(private val operations: OperationService) {
     private val log = LoggerFactory.getLogger(javaClass)
 

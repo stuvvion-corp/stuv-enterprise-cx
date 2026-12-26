@@ -1,0 +1,29 @@
+# Nodo de voz en el mismo servidor (telephony/README.md). Se activa con CX_VOICE=true en config/server.env.
+services:
+  voice:
+    image: stuv-cx-voice:${CX_VERSION:?}
+    pull_policy: never
+    restart: unless-stopped
+    # Miles de puertos UDP de audio: publicarlos uno a uno no funciona bien.
+    network_mode: host
+    tty: true
+    environment:
+      FS_ESL_PASSWORD: ${CX_TELEPHONY_ESL_PASSWORD:?}
+      FS_BIND_IP: ${CX_PRIVATE_IP:?}
+      FS_PUBLIC_IP: ${CX_PUBLIC_IP:?}
+      FS_MAX_SESSIONS: ${CX_VOICE_MAX_SESSIONS:-500}
+      CX_URL: http://${CX_PRIVATE_IP:?}:8090
+      CX_NODE_KEY: ${CX_TELEPHONY_NODE_KEY:?}
+    # De los archivos de CX, el nodo solo ve las grabaciones.
+    volumes:
+      - { type: volume, source: files, target: /recordings, volume: { subpath: recordings } }
+      - voice:/var/lib/voice
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+    cpu_shares: 4096
+    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+  # El nodo pregunta aquí por usuarios y troncales. Solo en la red privada.
+  calls:
+    ports: ["${CX_PRIVATE_IP:?}:8090:8080"]
+volumes:
+  voice:

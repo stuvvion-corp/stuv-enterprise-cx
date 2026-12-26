@@ -32,6 +32,7 @@ import org.stuvvion.cx.shared.domain.SecondStepRequiredException
 import org.stuvvion.cx.shared.domain.Session
 import org.stuvvion.cx.shared.domain.SessionEndedException
 import org.stuvvion.cx.shared.domain.TooManyRequestsException
+import org.stuvvion.cx.shared.domain.WorkspaceUnavailableException
 import org.stuvvion.cx.shared.domain.fingerprint
 import reactor.core.publisher.Mono
 
@@ -51,6 +52,7 @@ class ApiExceptionHandler {
         is InvalidInputException -> reply(HttpStatus.BAD_REQUEST, "invalid_input", e.message!!)
         is ForbiddenOperationException -> reply(HttpStatus.FORBIDDEN, "forbidden", e.message!!)
         is TooManyRequestsException -> reply(HttpStatus.TOO_MANY_REQUESTS, "too_many_requests", e.message!!)
+        is WorkspaceUnavailableException -> reply(HttpStatus.SERVICE_UNAVAILABLE, "workspace_unavailable", e.message!!)
         is SecondStepRequiredException -> reply(HttpStatus.FORBIDDEN, if (e.enrolled) "mfa_required" else "mfa_enrollment_required", e.message!!)
         is SessionEndedException -> reply(HttpStatus.UNAUTHORIZED, "session_ended", e.message!!)
         is IdentityUnavailableException -> reply(HttpStatus.BAD_GATEWAY, "identity_unavailable", e.message!!)

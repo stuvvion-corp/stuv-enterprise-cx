@@ -58,6 +58,7 @@ import org.stuvvion.cx.backoffice.domain.Reconciliation
 import org.stuvvion.cx.backoffice.domain.ServiceCase
 import org.stuvvion.cx.backoffice.domain.StatusPlan
 import org.stuvvion.cx.operations.api.Priority
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -92,7 +93,7 @@ private fun reached(column: String) = "(($column IS NULL AND :staff) OR ($column
 private fun Query.bindReach(reach: Reach) = bindScope(reach.scope).bind("staff", reach.staff)
 
 /** El nombre es el de la ficha vigente si la del cliente se unió a otra. */
-private fun customer(column: String, tenant: String) = "LEFT JOIN customer cf ON cf.tenant_id = $tenant AND cf.id = $column LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = coalesce(cf.merged_into, cf.id)"
+private fun customer(column: String, tenant: String) = "LEFT JOIN customer cf ON cf.tenant_id = $tenant AND cf.id = $column LEFT JOIN customer c ON c.tenant_id = cf.tenant_id AND c.id = CASE WHEN cf.merged_into IS NULL THEN cf.id ELSE cf.merged_into END"
 
 @Repository
 class R2dbcStatusRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : StatusRepository {
@@ -140,7 +141,7 @@ private fun Readable.toBankStatus() = BankStatus(
 )
 
 @Repository
-class R2dbcOperationRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : OperationRepository {
+class R2dbcOperationRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : OperationRepository {
     override suspend fun page(tenantId: UUID, reach: Reach, filter: OperationFilter, after: UUID?, limit: Int): List<OperationView> = db.sql(
         """$VIEW WHERE t.tenant_id = :tenant AND ${reached("t.institution_id")} AND (:search::text IS NULL OR t.reference LIKE :search OR c.name ILIKE '%' || :search)
            AND (:status::uuid IS NULL OR t.status_id = :status) AND (:institution::uuid IS NULL OR t.institution_id = :institution) AND (:customers::uuid[] IS NULL OR t.customer_id = ANY(:customers))
@@ -200,7 +201,7 @@ class R2dbcOperationRepository(private val db: DatabaseClient, private val mappe
         return waiting.map { it to decided.getValue(it.waitingId!!) }
     }
 
-    override suspend fun tenantsWithDecided(): List<UUID> = db.sql("SELECT t.id FROM tenants_with_decided_statuses() AS t(id)").map { r -> r.uuid("id") }.flow().toList()
+    override suspend fun tenantsWithDecided(): List<UUID> = search.withWork("tenants_with_decided_statuses()")
 
     // ---- excepciones ----
     override suspend fun exceptions(tenantId: UUID, scope: InstitutionScope, limit: Int): List<ExceptionView> = db.sql(

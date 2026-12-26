@@ -33,6 +33,8 @@ import org.stuvvion.cx.intelligence.domain.Finding
 import org.stuvvion.cx.intelligence.domain.FindingStatus
 import org.stuvvion.cx.intelligence.domain.Kpi
 import org.stuvvion.cx.intelligence.domain.Severity
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.InvalidInputException
 
@@ -94,6 +96,7 @@ class IntelligenceController(private val dashboards: DashboardService, private v
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 @ConditionalOnProperty("cx.intelligence.enabled")
 class IntelligenceSchedule(private val analyst: Analyst) {
     private val log = LoggerFactory.getLogger(javaClass)

@@ -30,6 +30,7 @@ import org.stuvvion.cx.outreach.domain.MessageState
 import org.stuvvion.cx.outreach.domain.Notice
 import org.stuvvion.cx.outreach.domain.NoticeEvent
 import org.stuvvion.cx.outreach.domain.OutreachItem
+import org.stuvvion.cx.shared.adapter.TenantSearch
 import org.stuvvion.cx.shared.adapter.bindOrNull
 import org.stuvvion.cx.shared.adapter.bindScope
 import org.stuvvion.cx.shared.adapter.bool
@@ -110,7 +111,7 @@ class R2dbcBroadcastRepository(private val db: DatabaseClient, private val mappe
 }
 
 @Repository
-class R2dbcOutreachRepository(private val db: DatabaseClient, private val mapper: JsonMapper) : OutreachRepository {
+class R2dbcOutreachRepository(private val db: DatabaseClient, private val search: TenantSearch, private val mapper: JsonMapper) : OutreachRepository {
     override suspend fun insert(tenantId: UUID, item: OutreachItem): Boolean = item.let { m ->
         db.sql(
             """INSERT INTO outbound_message (id, tenant_id, broadcast_id, institution_id, channel_id, customer_id, address, name, purpose, source, key, subject, body, html, template_id, template_values, status, next_attempt_at, created_at)
@@ -189,8 +190,8 @@ class R2dbcOutreachRepository(private val db: DatabaseClient, private val mapper
         db.sql("UPDATE customer_notice SET event = :event, status = :status, channel_id = :channel, template_id = :template, active = :active, version = version + 1 WHERE tenant_id = :tenant AND id = :id AND version = :version")
             .bindNotice(notice).bind("tenant", tenantId).bind("id", notice.id).bind("version", notice.version).fetch().awaitRowsUpdated() == 1L
 
-    override suspend fun tenantsWithWork(): List<UUID> = db.sql("SELECT t FROM outreach_tenants() t").map { r -> r.uuid("t") }.flow().toList()
-    override suspend fun tenantOf(itemId: UUID): UUID? = db.sql("SELECT outbound_message_tenant(:id) AS t").bind("id", itemId).map { r -> Optional.ofNullable(r.uuidOrNull("t")) }.awaitOne().orElse(null)
+    override suspend fun tenantsWithWork(): List<UUID> = search.withWork("outreach_tenants()")
+    override suspend fun tenantOf(itemId: UUID): UUID? = search.owner("outbound_message_tenant(:key)", itemId)
 
     private fun DatabaseClient.GenericExecuteSpec.bindNotice(n: Notice) = bind("event", n.event.name).bindOrNull("status", n.status).bind("channel", n.channelId).bind("template", n.templateId).bind("active", n.active)
     private fun Readable.toNotice() = Notice(uuid("id"), uuidOrNull("institution_id"), NoticeEvent.valueOf(text("event")), textOrNull("status"), uuid("channel_id"), uuid("template_id"), bool("active"), long("version"))

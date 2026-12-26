@@ -32,6 +32,8 @@ import org.stuvvion.cx.outreach.domain.Content
 import org.stuvvion.cx.outreach.domain.MessageState
 import org.stuvvion.cx.outreach.domain.Notice
 import org.stuvvion.cx.outreach.domain.NoticeEvent
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 
 data class SaveBroadcastRequest(val plan: BroadcastPlan, val version: Long)
@@ -128,6 +130,7 @@ class RecipientController(private val recipients: RecipientService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 class OutreachRuntime(private val postman: Postman) {
     private val log = LoggerFactory.getLogger(javaClass)
 

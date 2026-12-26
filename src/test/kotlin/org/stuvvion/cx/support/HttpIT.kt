@@ -90,7 +90,8 @@ abstract class HttpIT : HttpSteps() {
         val JSON: JsonMapper = HttpSteps.JSON
         private val enabled = List(500) { UUID.randomUUID() }
         private val next = java.util.concurrent.atomic.AtomicInteger()
-        private fun newOrganization() = enabled[next.getAndIncrement()]
+        /** Una organización que puede crear su espacio. */
+        fun newOrganization() = enabled[next.getAndIncrement()]
 
         @JvmStatic @DynamicPropertySource
         fun properties(registry: DynamicPropertyRegistry) {

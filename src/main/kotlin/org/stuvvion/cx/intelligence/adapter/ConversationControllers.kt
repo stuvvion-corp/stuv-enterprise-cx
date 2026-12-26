@@ -26,6 +26,8 @@ import org.stuvvion.cx.intelligence.application.SpeechService
 import org.stuvvion.cx.intelligence.domain.ScorecardPlan
 import org.stuvvion.cx.intelligence.domain.SubjectKind
 import org.stuvvion.cx.intelligence.domain.TopicPlan
+import org.stuvvion.cx.shared.adapter.ProcessRole
+import org.stuvvion.cx.shared.adapter.RunsIn
 import org.stuvvion.cx.shared.domain.Caller
 
 data class ReplyRequest(val wish: String? = null)
@@ -85,6 +87,7 @@ class QualityController(private val quality: QualityService) {
 }
 
 @Component
+@RunsIn(ProcessRole.JOBS)
 @ConditionalOnProperty("cx.intelligence.enabled")
 class ListenerSchedule(private val listener: Listener) {
     private val log = LoggerFactory.getLogger(javaClass)

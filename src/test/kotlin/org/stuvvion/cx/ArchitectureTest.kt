@@ -3,9 +3,12 @@ package org.stuvvion.cx
 import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
+import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import kotlin.test.Test
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.cx.shared.adapter.RunsIn
+import kotlin.test.Test
 
 /** Red de seguridad de la arquitectura hexagonal y de la independencia de contextos (cada uno podría pasar a su propio servicio). */
 class ArchitectureTest {
@@ -28,6 +31,11 @@ class ArchitectureTest {
             noClasses().that().resideInAPackage("$base.$context..").should().dependOnClassesThat()
                 .resideInAnyPackage("$base.$other.domain..", "$base.$other.application..", "$base.$other.adapter..").check(imported)
         }
+    }
+
+    /** Sin papel, una tarea periódica correría en todos los procesos, también en los que atienden llamadas. */
+    @Test fun `periodic tasks say which process runs them`() {
+        methods().that().areAnnotatedWith(Scheduled::class.java).should().beDeclaredInClassesThat().areAnnotatedWith(RunsIn::class.java).check(imported)
     }
 
     @Test fun `controllers live only in adapters`() {
