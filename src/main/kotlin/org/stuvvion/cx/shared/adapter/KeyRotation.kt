@@ -57,7 +57,7 @@ class KeyRotation(private val db: DatabaseClient, private val search: TenantSear
         private val COLUMNS = listOf(
             SecretColumn("content_key", "secret", "tenant_id"), SecretColumn("telecom_trunk", "secret", "id"), SecretColumn("telecom_device", "secret", "member_id"), SecretColumn("channel_account", "secret", "id"),
             SecretColumn("intake_channel", "secret", "id"), SecretColumn("member_second_step", "secret", "member_id"), SecretColumn("member_second_step", "pending", "member_id"), SecretColumn("sso_provider", "secret", "tenant_id"),
-            SecretColumn("invoicing_account", "secret", "id"), SecretColumn("integration", "secret", "id"),
+            SecretColumn("invoicing_account", "secret", "id"), SecretColumn("integration", "secret", "id"), SecretColumn("mail_account", "secret", "id"), SecretColumn("mail_link", "secret", "id"),
         )
         val covered: Set<Pair<String, String>> = COLUMNS.map { it.table to it.column }.toSet()
     }

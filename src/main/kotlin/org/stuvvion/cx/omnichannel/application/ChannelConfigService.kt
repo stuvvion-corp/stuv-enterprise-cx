@@ -56,7 +56,7 @@ class ChannelConfigService(
     suspend fun createChannel(caller: Caller, institutionId: UUID?, kind: ChannelKind, plan: ChannelPlan, secrets: Map<String, String>): ChannelView = gate.allow(caller, Permission.CHANNELS_MANAGE) { actor ->
         institutions.requireUsable(caller, actor, institutionId)
         channels.lock(caller.tenantId)
-        val channel = Channel(UUID.randomUUID(), institutionId, kind, checked(caller, kind, plan), 1)
+        val channel = Channel(UUID.randomUUID(), institutionId, kind, checked(caller, institutionId, kind, plan), 1)
         channels.insert(caller.tenantId, channel)
         saved(caller, actor, ConfigKind.CHANNEL, channel.id, channel.plan.name, channel.plan, 1)
         view(channel, keep(caller, actor, channel, secrets), null)
@@ -66,15 +66,15 @@ class ChannelConfigService(
     suspend fun updateChannel(caller: Caller, id: UUID, plan: ChannelPlan, version: Long, secrets: Map<String, String>): ChannelView = gate.allow(caller, Permission.CHANNELS_MANAGE) { actor ->
         channels.lock(caller.tenantId)
         val before = visible(caller, actor, id)
-        val after = before.copy(plan = checked(caller, before.kind, plan), version = version)
+        val after = before.copy(plan = checked(caller, before.institutionId, before.kind, plan), version = version)
         if (!channels.update(caller.tenantId, after)) throw staleVersion()
         saved(caller, actor, ConfigKind.CHANNEL, id, after.plan.name, after.plan, version + 1)
         view(after.copy(version = version + 1), keep(caller, actor, after, secrets), channels.polls(caller.tenantId)[id])
     }
 
-    private suspend fun checked(caller: Caller, kind: ChannelKind, plan: ChannelPlan): ChannelPlan {
+    private suspend fun checked(caller: Caller, institutionId: UUID?, kind: ChannelKind, plan: ChannelPlan): ChannelPlan {
         val checked = plan.checked(kind)
-        if (checked.active) adapters.require(kind, checked.provider, checked.providerVersion).check(checked.settings)
+        if (checked.active) adapters.require(kind, checked.provider, checked.providerVersion).run { check(checked.settings); verify(ChannelSite(caller.tenantId, institutionId), checked.settings) }
         val queues = desk.queues(caller.tenantId).associateBy { it.id }
         val used = setOfNotNull(checked.queueId, checked.escalationQueueId) + checked.rules.map { it.queueId }
         if (!queues.keys.containsAll(used)) throw InvalidInputException("Alguna de las colas no existe.")

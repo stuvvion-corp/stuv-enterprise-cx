@@ -104,3 +104,6 @@ GRANT EXECUTE ON FUNCTION landing_domain_tenant(text), tenants_with_idle_rules()
 -- Dónde vive cada espacio lo decide quien administra el servidor, no la aplicación.
 REVOKE INSERT ON tenant_closure FROM stuvcx_app;
 GRANT EXECUTE ON FUNCTION tenant_open(uuid) TO stuvcx_app;
+-- Correo propio de cada espacio.
+GRANT UPDATE, DELETE ON mail_account, mail_link TO stuvcx_app;
+GRANT EXECUTE ON FUNCTION tenants_with_stale_mail() TO stuvcx_app;
