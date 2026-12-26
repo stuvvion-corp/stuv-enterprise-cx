@@ -10,6 +10,12 @@ import org.stuvvion.cx.growth.domain.money
 import org.stuvvion.cx.identity.api.AccessGate
 import org.stuvvion.cx.identity.api.Actor
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.locks.api.LockKind
+import org.stuvvion.cx.locks.api.LockTarget
+import org.stuvvion.cx.locks.api.Lockable
+import org.stuvvion.cx.locks.api.Locks
+import org.stuvvion.cx.locks.api.lockId
+import org.stuvvion.cx.locks.api.requireToLock
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
@@ -21,7 +27,7 @@ import org.stuvvion.cx.shared.domain.staleVersion
 data class CampaignPlan(val name: String, val channel: CampaignChannel, val startsOn: LocalDate?, val endsOn: LocalDate?, val budget: BigDecimal)
 
 /** Campañas de adquisición: de dónde vienen los leads y qué producen. La marcación y las colas llegan con el Contact Center. */
-class CampaignService(private val campaigns: CampaignRepository, private val institutions: Institutions, private val gate: AccessGate, private val journal: GrowthJournal) {
+class CampaignService(private val campaigns: CampaignRepository, private val institutions: Institutions, private val locks: Locks, private val gate: AccessGate, private val journal: GrowthJournal) : LockTarget {
     suspend fun all(caller: Caller): List<CampaignView> = gate.allow(caller, Permission.GROWTH_READ) { actor -> campaigns.all(caller.tenantId, institutions.scope(caller, actor)) }
 
     /** El código no cambia: es la referencia para atribuir leads. */
@@ -48,9 +54,17 @@ class CampaignService(private val campaigns: CampaignRepository, private val ins
     }
 
     private suspend fun save(caller: Caller, actor: Actor, before: Campaign, after: Campaign, action: String, text: String): Campaign {
+        locks.requireFree(caller, actor, lockType, before.id)
         if (!campaigns.update(caller.tenantId, after)) throw staleVersion()
         journal.record(caller, actor, action, "campaign", after.id, snapshot(before), snapshot(after), text)
         return after.copy(version = after.version + 1)
+    }
+
+    override val lockKind get() = LockKind.CAMPAIGN
+    override val lockType get() = "campaign"
+    override suspend fun lockable(caller: Caller, actor: Actor, id: String): Lockable {
+        actor.requireToLock(Permission.CAMPAIGNS_MANAGE)
+        return visible(caller, actor, lockId(id)).let { Lockable(it.id.toString(), it.name) }
     }
 
     private suspend fun visible(caller: Caller, actor: Actor, id: UUID) =

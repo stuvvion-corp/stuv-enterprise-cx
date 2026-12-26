@@ -29,6 +29,13 @@ interface WorkflowRepository {
     suspend fun version(tenantId: UUID, id: UUID, number: Int): PublishedVersion?
     /** Flujos activos que inicia ese hecho en esa institución, con la versión que regía en [at]: un evento se procesa un poco después de ocurrir. */
     suspend fun live(tenantId: UUID, trigger: String, institutionId: UUID?, at: Instant): List<LiveWorkflow>
+
+    /** Próximo inicio por calendario; null = ninguno. */
+    suspend fun setTimer(tenantId: UUID, id: UUID, at: Instant?)
+    /** El siguiente que ya toca, bloqueado para que otra réplica no lo tome. */
+    suspend fun dueTimer(tenantId: UUID, now: Instant): UUID?
+    /** Espacios con inicios que ya tocan. Se consulta fuera de un tenant. */
+    suspend fun tenantsWithDueTimers(): List<UUID>
 }
 
 interface RunRepository {

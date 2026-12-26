@@ -10,10 +10,11 @@ import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.optionalText
 import org.stuvvion.cx.shared.domain.requiredText
 
-/** [bankText] y [bankOn]: lo último que dijo el banco, tal cual. [statusId] y [statusOn]: lo último que se aceptó. [waitingId]: la equivalencia que falta para aceptarlo. */
+/** [bankText] y [bankOn]: lo último que dijo el banco, tal cual. [statusId] y [statusOn]: lo último que se aceptó. [waitingId]: la equivalencia que falta para aceptarlo. [rejectedSaleId]: la venta de la que una persona la separó. */
 data class BankOperation(
     val id: UUID, val institutionId: UUID?, val reference: String, val product: String?, val amount: BigDecimal?, val customerId: UUID?, val saleId: UUID?, val bankText: String?, val bankOn: LocalDate?,
     val statusId: UUID?, val statusOn: LocalDate?, val waitingId: UUID?, val deliveredOn: LocalDate?, val activatedOn: LocalDate?, val data: Map<String, String>, val reportedOn: LocalDate, val createdAt: Instant, val version: Long,
+    val rejectedSaleId: UUID? = null,
 )
 
 /** [applied] false = el banco lo dijo, pero no cambió el estado; [text] explica por qué. [milestone] es lo que representaba el estado en ese momento, aunque después se cambie su definición. */
@@ -64,7 +65,7 @@ enum class CaseKind { CLAIM, REQUEST, QUESTION, OTHER }
 /** Lo que un cliente pide o reclama. [workItemId] es la tarea con la que se atiende. */
 data class ServiceCase(
     val id: UUID, val institutionId: UUID?, val number: Long, val customerId: UUID, val operationId: UUID?, val kind: CaseKind, val title: String, val detail: String?, val priority: Priority, val workItemId: UUID?,
-    val openedAt: Instant, val openedBy: String, val resolution: String? = null, val closedAt: Instant? = null, val closedBy: String? = null,
+    val openedAt: Instant, val openedBy: String, val resolution: String? = null, val closedAt: Instant? = null, val closedBy: String? = null, val reopened: Int = 0,
 )
 
 data class CaseEntry(val seq: Long, val text: String, val at: Instant, val actor: String)

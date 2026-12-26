@@ -25,6 +25,12 @@ interface ChannelRepository {
     suspend fun secrets(tenantId: UUID): Map<UUID, ByteArray>
     suspend fun saveSecret(tenantId: UUID, channelId: UUID, secret: ByteArray?)
 
+    // ---- lectura periódica de los proveedores que no avisan ----
+    /** Reserva el turno de lectura hasta [next]. null = no toca o lo tiene otra réplica. */
+    suspend fun takePoll(tenantId: UUID, channelId: UUID, now: Instant, next: Instant): PollState?
+    suspend fun savePoll(tenantId: UUID, channelId: UUID, state: PollState, at: Instant)
+    suspend fun polls(tenantId: UUID): Map<UUID, PollState>
+
     suspend fun templates(tenantId: UUID): List<Configured<TemplatePlan>>
     suspend fun insertTemplate(tenantId: UUID, template: Configured<TemplatePlan>)
     suspend fun updateTemplate(tenantId: UUID, template: Configured<TemplatePlan>): Boolean
@@ -35,20 +41,25 @@ interface ChannelRepository {
     suspend fun lock(tenantId: UUID)
 }
 
+/** [error] = por qué falló la última lectura, para quien configura el canal. */
+data class PollState(val cursor: String?, val error: String?, val checkedAt: Instant?)
+
 enum class ChannelWork { DELIVERY, CARE }
 
 /** Lo único que se consulta fuera de un espacio. */
 interface ChannelDirectory {
     suspend fun ofChannel(channelId: UUID): UUID?
     suspend fun tenantsWith(work: ChannelWork): List<UUID>
+    /** Espacios con algún canal activo de esos proveedores. */
+    suspend fun tenantsUsing(providers: Set<String>): List<UUID>
 }
 
 interface AttachmentStore {
     /** false = el servidor no tiene dónde guardar archivos. */
     val ready: Boolean
     /** Devuelve el nombre con que queda guardado. */
-    suspend fun save(bytes: ByteArray): String
-    suspend fun read(file: String): ByteArray?
+    suspend fun save(tenantId: UUID, bytes: ByteArray): String
+    suspend fun read(tenantId: UUID, file: String): ByteArray?
     suspend fun delete(file: String)
 }
 
@@ -72,8 +83,8 @@ data class ConversationFilter(
 /** Lo que cambia mientras se conversa. Orden de bloqueo: persona del equipo, dirección, conversación, mensaje. */
 interface ConversationRepository {
     // ---- direcciones ----
-    /** Bloquea la dirección; la crea si escribe por primera vez. */
-    suspend fun lockContact(tenantId: UUID, channelId: UUID, address: String, name: String?, now: Instant): Contact
+    /** Bloquea la dirección; la crea si escribe por primera vez. [alias] = otra dirección de la misma persona: si ya se la conocía por ella, es el mismo contacto. */
+    suspend fun lockContact(tenantId: UUID, channelId: UUID, address: String, alias: String?, name: String?, now: Instant): Contact
     suspend fun lockContact(tenantId: UUID, id: UUID): Contact?
     suspend fun contact(tenantId: UUID, id: UUID): Contact?
     suspend fun insertVisitor(tenantId: UUID, contact: Contact, tokenHash: ByteArray, now: Instant)
@@ -101,6 +112,8 @@ interface ConversationRepository {
 
     // ---- mensajes ----
     suspend fun append(tenantId: UUID, message: Message): Long
+    /** Identificador del proveedor de lo último que escribió la persona. */
+    suspend fun lastReceived(tenantId: UUID, conversationId: UUID): String?
     suspend fun alreadyReceived(tenantId: UUID, channelId: UUID, externalId: String): Boolean
     /** Los [limit] anteriores a [before], en orden de llegada. */
     suspend fun messages(tenantId: UUID, conversationId: UUID, before: Long?, limit: Int): List<MessageView>
@@ -110,6 +123,7 @@ interface ConversationRepository {
     /** Siguiente mensaje por enviar, reservado hasta [lease]. Respeta el orden dentro de cada conversación. */
     suspend fun claim(tenantId: UUID, now: Instant, lease: Instant): Message?
     suspend fun lockMessage(tenantId: UUID, id: UUID): Message?
+    suspend fun optedOut(tenantId: UUID, channelId: UUID, address: String): Boolean
     suspend fun lockSent(tenantId: UUID, channelId: UUID, reference: String): Message?
     suspend fun saveDelivery(tenantId: UUID, message: Message)
 

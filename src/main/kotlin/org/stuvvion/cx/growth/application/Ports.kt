@@ -72,6 +72,8 @@ interface ActivityRepository {
     suspend fun insert(tenantId: UUID, activity: Activity)
     /** false si ya estaba completada. */
     suspend fun complete(tenantId: UUID, id: UUID, outcome: String, at: Instant): Boolean
+    /** Cierra las que un lead dejó abiertas y devuelve cuáles eran. */
+    suspend fun closeOfLead(tenantId: UUID, leadId: UUID, outcome: String, at: Instant): List<UUID>
 }
 
 interface HistoryRepository {

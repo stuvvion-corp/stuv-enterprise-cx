@@ -33,9 +33,15 @@ enum class ChannelKind(val maxText: Int, val attachments: Boolean, val window: B
     VIDEO(0, false, false, null);
 
     fun address(raw: String): String = when (this) {
-        WHATSAPP, SMS -> normalizedPhone(raw)
+        WHATSAPP -> raw.trim().takeIf(BUSINESS_ID::matches) ?: normalizedPhone(raw)
+        SMS -> normalizedPhone(raw)
         EMAIL -> normalizedEmail(raw)
         else -> requiredText(raw, "Dirección", 200)
+    }
+
+    companion object {
+        /** Identificador con que WhatsApp nombra a quien no da su teléfono: país, punto y letras o números. */
+        val BUSINESS_ID = Regex("[A-Z]{2}(\\.ENT)?\\.[A-Za-z0-9]{1,128}")
     }
 }
 

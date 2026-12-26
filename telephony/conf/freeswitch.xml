@@ -13,6 +13,8 @@
   <X-PRE-PROCESS cmd="env-set" data="esl_port=$FS_ESL_PORT"/>
   <X-PRE-PROCESS cmd="env-set" data="rtp_start=$FS_RTP_START"/>
   <X-PRE-PROCESS cmd="env-set" data="rtp_end=$FS_RTP_END"/>
+  <X-PRE-PROCESS cmd="env-set" data="tls_port=$FS_TLS_PORT"/>
+  <X-PRE-PROCESS cmd="env-set" data="tls_dir=$FS_TLS_DIR"/>
   <X-PRE-PROCESS cmd="env-set" data="max_sessions=$FS_MAX_SESSIONS"/>
   <X-PRE-PROCESS cmd="env-set" data="calls_per_second=$FS_CALLS_PER_SECOND"/>
 
@@ -33,6 +35,7 @@
         <load module="mod_rtc"/>
         <load module="mod_verto"/>
         <load module="mod_sofia"/>
+        <load module="mod_avmd"/>
       </modules>
     </configuration>
 
@@ -80,6 +83,26 @@
       </settings>
     </configuration>
 
+    <!-- Contestadores: busca el pitido en lo que dice la persona llamada. CX lo enciende solo en las campañas que lo piden. -->
+    <configuration name="avmd.conf">
+      <settings>
+        <param name="debug" value="0"/>
+        <param name="report_status" value="1"/>
+        <param name="fast_math" value="0"/>
+        <param name="require_continuous_streak" value="1"/>
+        <param name="sample_n_continuous_streak" value="3"/>
+        <param name="sample_n_to_skip" value="0"/>
+        <param name="require_continuous_streak_amp" value="1"/>
+        <param name="sample_n_continuous_streak_amp" value="3"/>
+        <param name="simplified_estimation" value="1"/>
+        <param name="inbound_channel" value="0"/>
+        <param name="outbound_channel" value="1"/>
+        <param name="detection_mode" value="2"/>
+        <param name="detectors_n" value="36"/>
+        <param name="detectors_lagged_n" value="1"/>
+      </settings>
+    </configuration>
+
     <!-- Teléfono dentro del navegador. El TLS lo pone Nginx delante de este puerto. -->
     <configuration name="verto.conf">
       <settings><param name="detach-timeout-sec" value="10"/></settings>
@@ -109,6 +132,7 @@
         <condition>
           <action application="set" data="cx_role=customer"/>
           <action application="set" data="hangup_after_bridge=true"/>
+          <action application="set" data="rtp_secure_media=optional"/>
           <action application="set" data="park_timeout=8:NORMAL_TEMPORARY_FAILURE"/>
           <action application="park"/>
         </condition>

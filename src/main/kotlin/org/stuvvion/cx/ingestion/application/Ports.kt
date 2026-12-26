@@ -3,6 +3,8 @@ package org.stuvvion.cx.ingestion.application
 import java.nio.file.Path
 import java.time.Instant
 import java.util.UUID
+import org.stuvvion.cx.identity.api.Actor
+import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.ingestion.domain.Batch
 import org.stuvvion.cx.ingestion.domain.BatchStatus
 import org.stuvvion.cx.ingestion.domain.Channel
@@ -19,8 +21,6 @@ import org.stuvvion.cx.ingestion.domain.Template
 import org.stuvvion.cx.ingestion.domain.TemplatePlan
 import org.stuvvion.cx.ingestion.domain.TemplateStatus
 import org.stuvvion.cx.ingestion.domain.TemplateVersion
-import org.stuvvion.cx.identity.api.Actor
-import org.stuvvion.cx.identity.api.Permission
 import org.stuvvion.cx.shared.domain.InstitutionScope
 
 /** Lo que una persona alcanza a ver. [own]: también lo propio del espacio, que quien entra por el portal nunca ve. [clear]: sin enmascarar. */
@@ -98,6 +98,9 @@ interface BatchRepository {
     suspend fun history(tenantId: UUID, batchId: UUID): List<LogEntry>
 }
 
+/** Un archivo en el servidor de una institución. Si cambia de tamaño o de fecha, es otro. */
+data class RemoteFile(val name: String, val size: Long, val modifiedAt: Instant)
+
 interface IntakeChannelRepository {
     suspend fun all(tenantId: UUID): List<IntakeChannel>
     suspend fun find(tenantId: UUID, id: UUID): IntakeChannel?
@@ -106,11 +109,14 @@ interface IntakeChannelRepository {
     suspend fun update(tenantId: UUID, channel: IntakeChannel, secret: ByteArray?): Boolean
     suspend fun secret(tenantId: UUID, id: UUID): ByteArray?
     suspend fun used(tenantId: UUID, id: UUID, at: Instant, error: String?)
-    /** Reserva los buzones que toca revisar, y fija su próxima revisión en [next]. */
-    suspend fun takeDue(tenantId: UUID, now: Instant, next: Instant): List<IntakeChannel>
+    /** De [files], los que ese canal todavía no se llevó. */
+    suspend fun unseen(tenantId: UUID, id: UUID, files: List<RemoteFile>): List<RemoteFile>
+    suspend fun fetched(tenantId: UUID, id: UUID, file: RemoteFile, at: Instant)
+    /** Reserva los buzones o servidores que toca revisar, y fija su próxima revisión en [next]. */
+    suspend fun takeDue(tenantId: UUID, kind: Channel, now: Instant, next: Instant): List<IntakeChannel>
 }
 
-enum class IngestionWork { BATCHES, MAIL }
+enum class IngestionWork { BATCHES, MAIL, PULL }
 
 /** Lo único que se consulta fuera de un espacio. */
 interface IngestionDirectory {
@@ -167,4 +173,8 @@ interface ChannelSecrets {
 }
 
 /** Comprueba que una clave pública SSH se puede usar. */
-fun interface PublicKeyCheck { fun valid(key: String): Boolean }
+interface PublicKeyCheck {
+    fun valid(key: String): Boolean
+    /** Clave privada que se puede leer sin contraseña. */
+    fun validPrivate(key: String): Boolean
+}

@@ -4,12 +4,14 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.withTimeoutOrNull
 import org.stuvvion.cx.contactcenter.api.ContactDesk
 import org.stuvvion.cx.events.api.DomainEvent
 import org.stuvvion.cx.events.api.EventPublisher
 import org.stuvvion.cx.identity.api.Directory
 import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.omnichannel.domain.Channel
 import org.stuvvion.cx.omnichannel.domain.Conversation
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
 import org.stuvvion.cx.omnichannel.domain.Message
@@ -17,6 +19,7 @@ import org.stuvvion.cx.omnichannel.domain.MessageStatus
 import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.shared.application.SecretBox
 import org.stuvvion.cx.shared.application.TenantTransaction
+import org.stuvvion.cx.shared.domain.CxException
 
 /**
  * Envía lo pendiente. La llamada al proveedor va fuera de toda transacción: el mensaje se reserva, se envía y se anota el resultado.
@@ -68,9 +71,9 @@ class Courier(
                 val plan = channels.templates(tenantId).first { it.id == id }.plan
                 plan.externalName?.let { name -> OutgoingTemplate(name, plan.language, plan.variables.map { message.templateValues.orEmpty()[it].orEmpty() }) }
             }
-            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(it.file) ?: return@inTenant null) }
-            val secret = channels.secrets(tenantId)[channel.id]?.takeIf { box.ready }?.let { box.open(it, channel.id) }
-            Job(Outgoing(message.id, channel.kind, channel.plan.settings, secret, view.address, view.conversation.subject, message.body, template, files), adapter)
+            val files = conversations.attachmentsOf(tenantId, message.id).map { OutgoingFile(it.name, it.contentType, store.read(tenantId, it.file) ?: return@inTenant null) }
+            val keys = channels.secrets(tenantId)[channel.id]?.takeIf { box.ready }?.let { ChannelKeys.unpack(box.open(it, channel.id)) } ?: ChannelKeys.NONE
+            Job(Outgoing(message.id, channel.kind, channel.id, channel.plan.settings, keys, view.address, view.conversation.subject, message.body, template, files, replyTo = conversations.lastReceived(tenantId, message.conversationId)), adapter)
         } ?: return Delivery.Rejected("El canal está desactivado, su proveedor no está disponible o falta un adjunto", false)
         return job.adapter.send(job.outgoing)
     }
@@ -79,8 +82,35 @@ class Courier(
         const val BATCH = 50
         const val MAX_ATTEMPTS = 5
         val LEASE: Duration = Duration.ofMinutes(2)
-        val TIMEOUT: Duration = Duration.ofSeconds(20)
+        val TIMEOUT: Duration = Duration.ofSeconds(60)
     }
+}
+
+/** Trae lo que llegó a los canales cuyo proveedor no avisa, como un buzón de correo. */
+class Collector(
+    private val channels: ChannelRepository, private val adapters: ChannelAdapters, private val directory: ChannelDirectory, private val intake: Intake, private val box: SecretBox, private val tx: TenantTransaction, private val clock: Clock,
+    private val interval: Duration,
+) {
+    private val polled = adapters.all.filterIsInstance<PolledAdapter>().map { it.provider }.toSet()
+
+    suspend fun collect() {
+        if (polled.isEmpty() || !box.ready) return
+        for (tenant in directory.tenantsUsing(polled)) {
+            val all = tx.inTenant(tenant) { channels.channels(tenant) }
+            for (channel in all) (adapters.find(channel.plan.provider, channel.plan.providerVersion) as? PolledAdapter)?.takeIf { channel.plan.active }?.let { check(tenant, channel, it) }
+        }
+    }
+
+    private suspend fun check(tenantId: UUID, channel: Channel, adapter: PolledAdapter) {
+        val (state, sealed) = tx.inTenant(tenantId) { channels.takePoll(tenantId, channel.id, clock.instant(), clock.instant() + interval)?.let { it to channels.secrets(tenantId)[channel.id] } } ?: return
+        val next = try {
+            val found = withTimeoutOrNull(TIMEOUT.toMillis()) { adapter.poll(channel.plan.settings, sealed?.let { ChannelKeys.unpack(box.open(it, channel.id)) } ?: ChannelKeys.NONE, state.cursor) }
+            if (found == null) PollState(state.cursor, "El proveedor no respondió a tiempo.", null) else { intake.record(tenantId, channel, found.signals); PollState(found.cursor, null, null) }
+        } catch (e: CancellationException) { throw e } catch (e: CxException) { PollState(state.cursor, e.message, null) } catch (_: Exception) { PollState(state.cursor, "No se pudo leer lo que llega a este canal.", null) }
+        tx.inTenant(tenantId) { channels.savePoll(tenantId, channel.id, next, clock.instant()) }
+    }
+
+    private companion object { val TIMEOUT: Duration = Duration.ofMinutes(2) }
 }
 
 /** Repaso periódico: plazos vencidos, conversaciones de quien se fue y las que la persona dejó de contestar. */

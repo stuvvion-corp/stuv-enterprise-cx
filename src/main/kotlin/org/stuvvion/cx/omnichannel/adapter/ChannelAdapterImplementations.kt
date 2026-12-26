@@ -1,5 +1,6 @@
 package org.stuvvion.cx.omnichannel.adapter
 
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -14,7 +15,9 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
 import org.stuvvion.cx.omnichannel.application.AttachmentStore
+import org.stuvvion.cx.omnichannel.application.ChannelKeys
 import org.stuvvion.cx.omnichannel.application.Delivery
 import org.stuvvion.cx.omnichannel.application.IncomingFile
 import org.stuvvion.cx.omnichannel.application.MessagingAdapter
@@ -26,10 +29,14 @@ import org.stuvvion.cx.omnichannel.application.WebChatService
 import org.stuvvion.cx.omnichannel.application.Webhook
 import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.MessageStatus
+import org.stuvvion.cx.privacy.api.FileEraser
+import org.stuvvion.cx.privacy.api.FileStore
+import org.stuvvion.cx.shared.application.ContentVault
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.readValue
 
 /** Chat de la propia web del cliente: no necesita proveedor. El mensaje queda enviado al guardarse y entregado cuando el navegador lo recoge. */
 class WebChatAdapter : MessagingAdapter {
@@ -97,7 +104,8 @@ class SimulatedAdapter(private val mapper: JsonMapper, private val clock: Clock)
     data class Status(val reference: String, val status: MessageStatus, val error: String? = null)
 
     /** X-Cx-Signature = HMAC-SHA256 en hexadecimal de «X-Cx-Timestamp.cuerpo». Una firma vieja no vale: así no se puede repetir un aviso capturado. */
-    override fun receive(request: Webhook, secret: String): List<Signal> {
+    override suspend fun receive(request: Webhook, keys: ChannelKeys): List<Signal> {
+        val secret = keys.require(ChannelKeys.MAIN)
         val timestamp = request.headers["x-cx-timestamp"].orEmpty()
         val seconds = timestamp.toLongOrNull()
         val expected = HexFormat.of().formatHex(Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.encodeToByteArray(), "HmacSHA256")); update("$timestamp.".encodeToByteArray()) }.doFinal(request.body))
@@ -112,20 +120,26 @@ class SimulatedAdapter(private val mapper: JsonMapper, private val clock: Clock)
 }
 
 /** Una carpeta del servidor. Vacía = no se admiten adjuntos. El nombre original solo está en la base. */
-class DiskAttachmentStore(directory: String) : AttachmentStore {
+class DiskAttachmentStore(directory: String, private val vault: ContentVault) : AttachmentStore, FileEraser {
+    override val fileStore = FileStore.ATTACHMENT
     private val base = directory.takeIf { it.isNotBlank() }?.let { Path.of(it).toAbsolutePath().normalize() }
     override val ready = base != null
 
-    override suspend fun save(bytes: ByteArray): String = withContext(Dispatchers.IO) {
+    override suspend fun save(tenantId: UUID, bytes: ByteArray): String {
         val name = UUID.randomUUID().toString()
         val file = "${name.take(2)}/$name"
-        val path = base!!.resolve(file)
-        Files.createDirectories(path.parent)
-        Files.write(path, bytes)
-        file
+        val sealed = vault.seal(tenantId, file, bytes)
+        withContext(Dispatchers.IO) {
+            val path = base!!.resolve(file)
+            Files.createDirectories(path.parent)
+            Files.write(path, sealed)
+        }
+        return file
     }
-    override suspend fun read(file: String): ByteArray? = withContext(Dispatchers.IO) { path(file)?.takeIf(Files::isRegularFile)?.let(Files::readAllBytes) }
+    override suspend fun read(tenantId: UUID, file: String): ByteArray? = withContext(Dispatchers.IO) { path(file)?.takeIf(Files::isRegularFile)?.let(Files::readAllBytes) }?.let { vault.open(tenantId, file, it) }
     override suspend fun delete(file: String) { withContext(Dispatchers.IO) { path(file)?.let(Files::deleteIfExists) } }
+    override suspend fun eraseFile(file: String) = ready && try { delete(file); true } catch (e: IOException) { log.error("attachment not erased: {}", e.javaClass.name); false }
+    private val log = LoggerFactory.getLogger(javaClass)
 
     private fun path(file: String) = base?.resolve(file)?.normalize()?.takeIf { it.startsWith(base) }
 }

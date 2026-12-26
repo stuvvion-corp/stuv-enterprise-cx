@@ -15,7 +15,7 @@ services:
     image: stuv-cx-voice
     network_mode: host
     tty: true
-    environment: { FS_ESL_PASSWORD: solo-laboratorio, FS_BIND_IP: 127.0.0.1, FS_ESL_PORT: 8121 }
+    environment: { FS_ESL_PASSWORD: solo-laboratorio, FS_BIND_IP: 127.0.0.1, FS_ESL_PORT: 8121, FS_TLS_PORT: 6061, FS_TLS_DIR: /var/lib/voice }
     volumes: ["./carrier.xml:/etc/voice/conf/freeswitch.xml:ro"]
 volumes:
   recordings:

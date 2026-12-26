@@ -8,6 +8,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.r2dbc.core.await
 import org.springframework.r2dbc.core.awaitOne
@@ -165,8 +166,8 @@ class R2dbcOperationRepository(private val db: DatabaseClient, private val mappe
 
     override suspend fun update(tenantId: UUID, operation: BankOperation, at: Instant) = db.sql(
         """UPDATE bank_operation SET product = :product, amount = :amount, customer_id = :customer, sale_id = :sale, bank_text = :bank, bank_on = :bank_on, status_id = :status, status_on = :status_on, waiting_id = :waiting,
-           delivered_on = :delivered, activated_on = :activated, data = :data, updated_at = :at, version = version + 1 WHERE tenant_id = :tenant AND id = :id""",
-    ).bindOrNull("product", operation.product).bindOrNull("amount", operation.amount).bindOrNull("customer", operation.customerId).bindOrNull("sale", operation.saleId).bindOrNull("bank", operation.bankText)
+           rejected_sale_id = :rejected, delivered_on = :delivered, activated_on = :activated, data = :data, updated_at = :at, version = version + 1 WHERE tenant_id = :tenant AND id = :id""",
+    ).bindOrNull("product", operation.product).bindOrNull("amount", operation.amount).bindOrNull("customer", operation.customerId).bindOrNull("sale", operation.saleId).bindOrNull("rejected", operation.rejectedSaleId).bindOrNull("bank", operation.bankText)
         .bindOrNull("bank_on", operation.bankOn).bindOrNull("status", operation.statusId).bindOrNull("status_on", operation.statusOn).bindOrNull("waiting", operation.waitingId).bindOrNull("delivered", operation.deliveredOn)
         .bindOrNull("activated", operation.activatedOn).bind("data", mapper.toJson(operation.data)).bind("at", at.utc()).bind("tenant", tenantId).bind("id", operation.id).await()
 
@@ -248,6 +249,7 @@ class R2dbcOperationRepository(private val db: DatabaseClient, private val mappe
     private fun Readable.toOperation() = BankOperation(
         uuid("id"), uuidOrNull("institution_id"), text("reference"), textOrNull("product"), decimalOrNull("amount"), uuidOrNull("customer_id"), uuidOrNull("sale_id"), textOrNull("bank_text"), dateOrNull("bank_on"),
         uuidOrNull("status_id"), dateOrNull("status_on"), uuidOrNull("waiting_id"), dateOrNull("delivered_on"), dateOrNull("activated_on"), json("data", mapper), date("reported_on"), instant("created_at"), long("version"),
+        uuidOrNull("rejected_sale_id"),
     )
     private fun Readable.toException() = OperationException(
         uuid("id"), uuid("operation_id"), ExceptionKind.valueOf(text("kind")), text("detail"), json<Proposal>("proposal", mapper), instant("opened_at"), get("accepted", Boolean::class.javaObjectType), textOrNull("note"),
@@ -346,8 +348,8 @@ class R2dbcCaseRepository(private val db: DatabaseClient) : CaseRepository {
     ).bind("id", case.id).bind("tenant", tenantId).bindOrNull("institution", case.institutionId).bind("number", case.number).bind("customer", case.customerId).bindOrNull("operation", case.operationId)
         .bind("kind", case.kind.name).bind("title", case.title).bindOrNull("detail", case.detail).bind("priority", case.priority.name).bindOrNull("task", case.workItemId).bind("at", case.openedAt.utc()).bind("by", case.openedBy).await()
 
-    override suspend fun update(tenantId: UUID, case: ServiceCase) = db.sql("UPDATE service_case SET resolution = :resolution, closed_at = :at, closed_by = :by WHERE tenant_id = :tenant AND id = :id")
-        .bindOrNull("resolution", case.resolution).bindOrNull<OffsetDateTime>("at", case.closedAt?.utc()).bindOrNull("by", case.closedBy).bind("tenant", tenantId).bind("id", case.id).await()
+    override suspend fun update(tenantId: UUID, case: ServiceCase) = db.sql("UPDATE service_case SET resolution = :resolution, closed_at = :at, closed_by = :by, reopened = :reopened, work_item_id = :task WHERE tenant_id = :tenant AND id = :id")
+        .bindOrNull("resolution", case.resolution).bindOrNull<OffsetDateTime>("at", case.closedAt?.utc()).bindOrNull("by", case.closedBy).bind("reopened", case.reopened).bindOrNull("task", case.workItemId).bind("tenant", tenantId).bind("id", case.id).await()
 
     override suspend fun append(tenantId: UUID, caseId: UUID, text: String, at: Instant, actor: String) =
         db.sql("INSERT INTO service_case_entry (tenant_id, case_id, text, at, actor) VALUES (:tenant, :case, :text, :at, :actor)").bind("tenant", tenantId).bind("case", caseId).bind("text", text).bind("at", at.utc()).bind("actor", actor).await()
@@ -358,7 +360,7 @@ class R2dbcCaseRepository(private val db: DatabaseClient) : CaseRepository {
     private fun Readable.toView() = CaseView(toCase(), text("customer_name"), textOrNull("reference"))
     private fun Readable.toCase() = ServiceCase(
         uuid("id"), uuidOrNull("institution_id"), long("number"), uuid("customer_id"), uuidOrNull("operation_id"), CaseKind.valueOf(text("kind")), text("title"), textOrNull("detail"), Priority.valueOf(text("priority")),
-        uuidOrNull("work_item_id"), instant("opened_at"), text("opened_by"), textOrNull("resolution"), instantOrNull("closed_at"), textOrNull("closed_by"),
+        uuidOrNull("work_item_id"), instant("opened_at"), text("opened_by"), textOrNull("resolution"), instantOrNull("closed_at"), textOrNull("closed_by"), int("reopened"),
     )
 
     private companion object {
@@ -389,6 +391,10 @@ class R2dbcReconciliationRepository(private val db: DatabaseClient, private val 
 
     override suspend fun lock(tenantId: UUID, id: UUID): Reconciliation? =
         db.sql("SELECT * FROM reconciliation WHERE tenant_id = :tenant AND id = :id FOR UPDATE").bind("tenant", tenantId).bind("id", id).map { r -> r.toReconciliation() }.awaitSingleOrNull()
+
+    override suspend fun delete(tenantId: UUID, id: UUID) {
+        for (sql in listOf("DELETE FROM reconciliation_item WHERE tenant_id = :tenant AND reconciliation_id = :id", "DELETE FROM reconciliation WHERE tenant_id = :tenant AND id = :id")) db.sql(sql).bind("tenant", tenantId).bind("id", id).await()
+    }
 
     override suspend fun insert(tenantId: UUID, reconciliation: Reconciliation) = db.sql(
         "INSERT INTO reconciliation (id, tenant_id, institution_id, first_day, last_day, calculated_at, created_by) VALUES (:id, :tenant, :institution, :first, :last, :at, :by)",

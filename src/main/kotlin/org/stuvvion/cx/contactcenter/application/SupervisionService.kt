@@ -1,6 +1,5 @@
 package org.stuvvion.cx.contactcenter.application
 
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -19,6 +18,7 @@ import org.stuvvion.cx.organization.api.Institutions
 import org.stuvvion.cx.realtime.api.LiveSource
 import org.stuvvion.cx.realtime.api.LiveView
 import org.stuvvion.cx.realtime.api.Topic
+import org.stuvvion.cx.shared.application.StoredContent
 import org.stuvvion.cx.shared.domain.Caller
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.ForbiddenOperationException
@@ -43,7 +43,11 @@ class SupervisionService(
     private val supervision: SupervisionRepository, private val desk: DeskRepository, private val service: DeskService, private val catalog: CatalogRepository, private val customers: Customers,
     private val region: RegionalPolicy, private val institutions: Institutions, private val gate: AccessGate, private val journal: ContactJournal,
     private val telephony: Telephony, private val clock: Clock,
-) : AttendedCalls {
+) : AttendedCalls, LiveSource {
+    override val topic = Topic.SUPERVISION
+    override val pace: Duration = Duration.ofSeconds(2)
+    override suspend fun view(caller: Caller, id: UUID?): LiveView = live(caller).let { LiveView(it, it.copy(now = Instant.EPOCH), emptySet(), Duration.ofSeconds(10)) }
+
     suspend fun live(caller: Caller): Live = gate.allow(caller, Permission.CONTACT_SUPERVISE) { actor ->
         val now = clock.instant()
         service.releaseAbsent(caller.tenantId, now)
@@ -130,7 +134,7 @@ class SupervisionService(
     }
 
     /** Cada escucha de una grabación queda auditada. */
-    suspend fun recording(caller: Caller, id: UUID, recordingId: UUID): Path = gate.allow(caller, Permission.RECORDINGS_LISTEN) { actor ->
+    suspend fun recording(caller: Caller, id: UUID, recordingId: UUID): StoredContent = gate.allow(caller, Permission.RECORDINGS_LISTEN) { actor ->
         visible(caller, actor, id)
         val file = telephony.recordingFile(caller.tenantId, id, recordingId) ?: throw NotFoundException("Esa grabación no está disponible.")
         journal.record(caller, actor, "recording.listened", "interaction", id, after = mapOf("recordingId" to recordingId))

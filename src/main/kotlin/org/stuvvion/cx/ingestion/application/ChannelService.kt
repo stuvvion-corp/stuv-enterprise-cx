@@ -39,15 +39,16 @@ class ChannelService(
         channels.all(caller.tenantId).filter { scope.sees(it.institutionId) }.map { it.shown() }
     }
 
-    /** [secret] es la contraseña del buzón; null al editar la deja como está. */
+    /** [secret] es la contraseña del buzón o, para entrar al servidor SFTP de un banco, su contraseña o una clave privada; null al editar la deja como está. */
     suspend fun create(caller: Caller, institutionId: UUID, kind: Channel, plan: ChannelPlan, secret: String?): ChannelView = gate.allow(caller, Permission.INGESTION_CHANNELS) { actor ->
         institutions.requireUsable(caller, actor, institutionId)
         val checked = checked(caller, institutionId, kind, plan)
         if (kind == Channel.EMAIL && secret.isNullOrEmpty()) throw InvalidInputException("Escribe la contraseña del buzón.")
+        if (kind == Channel.SFTP_PULL && secret.isNullOrEmpty()) throw InvalidInputException("Escribe la contraseña o la clave privada con la que se entra al servidor.")
         val id = UUID.randomUUID()
         val apiKey = if (kind == Channel.API) newKey() else null
         val handle = when (kind) { Channel.API -> fingerprint(apiKey!!); Channel.SFTP -> "sftp-" + letters(10); else -> null }
-        val channel = IntakeChannel(id, institutionId, kind, checked, true, handle, secret != null && kind == Channel.EMAIL, actor.memberId, actor.email, null, null, 1)
+        val channel = IntakeChannel(id, institutionId, kind, checked, true, handle, secret != null && kind.polled, actor.memberId, actor.email, null, null, 1)
         channels.insert(caller.tenantId, channel, sealed(kind, secret, id))
         record(caller, actor, "intake_channel.created", id, after = snapshot(channel))
         ChannelView(channel.shown(), apiKey)
@@ -57,8 +58,8 @@ class ChannelService(
         val before = visible(caller, actor, id)
         val checked = checked(caller, before.institutionId, before.kind, plan)
         // Con otro servidor o usuario, la contraseña guardada no se envía: hay que escribirla de nuevo.
-        if (before.kind == Channel.EMAIL && secret.isNullOrEmpty() && (checked.host != before.plan.host || checked.port != before.plan.port || checked.username != before.plan.username)) {
-            throw InvalidInputException("Cambiaste el buzón: escribe también su contraseña.")
+        if (before.kind.polled && secret.isNullOrEmpty() && (checked.host != before.plan.host || checked.port != before.plan.port || checked.username != before.plan.username)) {
+            throw InvalidInputException("Cambiaste el servidor o el usuario: escribe también su contraseña.")
         }
         val after = before.copy(plan = checked, active = active, ownerId = actor.memberId, ownerEmail = actor.email, version = version)
         if (!channels.update(caller.tenantId, after, sealed(before.kind, secret, id))) throw staleVersion()
@@ -109,8 +110,10 @@ class ChannelService(
     }
 
     private fun sealed(kind: Channel, secret: String?, id: UUID): ByteArray? {
-        if (kind != Channel.EMAIL || secret.isNullOrEmpty()) return null
-        if (secret.length > 200 || secret.any { it.isISOControl() }) throw InvalidInputException("La contraseña admite hasta 200 caracteres.")
+        if (!kind.polled || secret.isNullOrEmpty()) return null
+        if (kind == Channel.SFTP_PULL && secret.trimStart().startsWith("-----BEGIN")) {
+            if (secret.length > 16_000 || !keys.validPrivate(secret)) throw InvalidInputException("La clave privada no es válida o está protegida con contraseña.")
+        } else if (secret.length > 200 || secret.any { it.isISOControl() }) throw InvalidInputException("La contraseña admite hasta 200 caracteres.")
         if (!secrets.ready) throw ConflictException("El servidor no tiene clave para guardar contraseñas. Falta configurarla.")
         return secrets.seal(secret, id)
     }
@@ -125,7 +128,7 @@ class ChannelService(
     private fun letters(n: Int) = (1..n).map { "abcdefghijkmnpqrstuvwxyz23456789"[random.nextInt(32)] }.joinToString("")
 
     private fun snapshot(c: IntakeChannel) = mapOf(
-        "name" to c.plan.name, "kind" to c.kind.name, "institutionId" to c.institutionId, "active" to c.active, "templateId" to c.plan.templateId, "keys" to c.plan.publicKeys.size, "host" to c.plan.host, "senders" to c.plan.senders,
+        "name" to c.plan.name, "kind" to c.kind.name, "institutionId" to c.institutionId, "active" to c.active, "templateId" to c.plan.templateId, "keys" to c.plan.publicKeys.size, "host" to c.plan.host, "hostKey" to c.plan.hostKey, "pattern" to c.plan.pattern, "senders" to c.plan.senders,
     )
     private suspend fun record(caller: Caller, actor: Actor, action: String, id: UUID, before: Map<String, Any?>? = null, after: Map<String, Any?>? = null) =
         audit.record(AuditEntry(caller.tenantId, actor.memberId, actor.email, caller.correlationId, action, "intake_channel", id.toString(), before, after))

@@ -4,14 +4,14 @@ import com.tngtech.archunit.core.importer.ClassFileImporter
 import com.tngtech.archunit.core.importer.ImportOption
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import org.springframework.web.bind.annotation.RestController
 import kotlin.test.Test
+import org.springframework.web.bind.annotation.RestController
 
 /** Red de seguridad de la arquitectura hexagonal y de la independencia de contextos (cada uno podría pasar a su propio servicio). */
 class ArchitectureTest {
     private val base = "org.stuvvion.cx"
     private val imported = ClassFileImporter().withImportOption(ImportOption.DoNotIncludeTests()).importPackages(base)
-    private val contexts = listOf("tenancy", "identity", "organization", "configuration", "audit", "events", "customer", "growth", "contactcenter", "telecom", "omnichannel", "operations", "workflow", "backoffice", "revenue", "ingestion", "banking", "intelligence", "notifications")
+    private val contexts = listOf("tenancy", "identity", "organization", "configuration", "audit", "events", "customer", "growth", "contactcenter", "telecom", "omnichannel", "operations", "workflow", "backoffice", "revenue", "ingestion", "banking", "intelligence", "notifications", "documents", "knowledge", "outreach", "integrations", "reports", "realtime", "locks", "security", "privacy")
 
     @Test fun `domain does not depend on adapters, application or Spring`() {
         noClasses().that().resideInAPackage("..domain..").should().dependOnClassesThat()

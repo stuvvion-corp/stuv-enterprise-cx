@@ -3,12 +3,14 @@ package org.stuvvion.cx
 import java.net.URI
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.reactor.asFlux
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
 import org.springframework.boot.test.context.SpringBootTest
@@ -17,8 +19,8 @@ import org.springframework.web.reactive.socket.CloseStatus
 import org.springframework.web.reactive.socket.WebSocketSession
 import org.springframework.web.reactive.socket.client.ReactorNettyWebSocketClient
 import org.stuvvion.cx.support.FakeManagement
-import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SecureIT
 import org.stuvvion.cx.support.TestDatabase
 import reactor.core.publisher.Mono
 import reactor.core.publisher.Sinks
@@ -28,10 +30,9 @@ import tools.jackson.databind.JsonNode
 @Tag("integration")
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=100ms", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0", "cx.omnichannel.simulator=true",
-        "cx.telephony.key=MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="],
+    properties = ["cx.telephony.sweep-interval=1h", "cx.telephony.dialer-interval=1h", "cx.omnichannel.delivery-interval=100ms", "cx.omnichannel.sweep-interval=1h", "cx.ingestion.workers=0", "cx.omnichannel.simulator=true"],
 )
-class RealtimeIT : HttpIT() {
+class RealtimeIT : SecureIT() {
     @LocalServerPort var port = 0
     private val cc = "/api/v1/contact-center"
     private val opened = mutableListOf<Line>()
@@ -186,6 +187,22 @@ class RealtimeIT : HttpIT() {
         assertEquals("ready", line.next()?.text("type"))
         line.say("type" to "auth", "token" to FakeManagement.token(c.admin))
         assertEquals(4401, line.status())
-        assertEquals(4401, Line().status()) // nunca se identificó
+        // Quien nunca se identifica. Varias a la vez: la carrera que perdía el código solo aparecía a veces.
+        assertEquals(List(40) { 4401 }, List(40) { Line() }.map { it.status() })
+    }
+
+    @Test fun `the second step and the access rules also hold here`() {
+        val c = Center()
+        c.admin.activateSecondStep()
+        line(c.admin, "SUPERVISION").view("SUPERVISION")
+        val stolen = line(c.admin.copy(session = UUID.randomUUID()), "SUPERVISION").next()!!
+        assertEquals(listOf("error", "mfa_required"), listOf("type", "code").map { stolen.text(it) })
+
+        val line = line(c.agent, "DESK").also { it.view("DESK") }
+        c.admin.post("/api/v1/security/access-rules", mapOf("name" to "Solo oficina", "plan" to mapOf("permissions" to listOf("contact.agent"), "networks" to listOf("203.0.113.0/24")))).ok(201)
+        line.say("type" to "refresh", "topic" to "DESK")
+        val outside = line.next()!!
+        assertEquals(listOf("error", "forbidden"), listOf("type", "code").map { outside.text(it) }, "también en una conexión ya abierta")
+        assertTrue("redes autorizadas" in outside.text("message"))
     }
 }

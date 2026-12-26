@@ -12,7 +12,10 @@ import org.stuvvion.cx.telecom.domain.NumberPlan
 import org.stuvvion.cx.telecom.domain.Stage
 import org.stuvvion.cx.telecom.domain.Step
 import org.stuvvion.cx.telecom.domain.StepKind
+import org.stuvvion.cx.telecom.domain.Voicemail
 
+private const val MAILBOX = "buzon"
+internal fun isVoicemail(file: String) = file.split('/').getOrNull(1) == MAILBOX
 internal fun audioFile(tenantId: UUID, id: UUID) = "$tenantId/audio/$id.wav"
 
 /** Lo que pasa entre que entra una llamada y llega a una cola: horario, menús y mensajes. Se llama dentro de la transacción del tenant. */
@@ -33,6 +36,7 @@ class CallerJourney(
     /** Salió de un menú con [key], o sin marcar nada válido. Un aviso repetido no encuentra la llamada en ese paso. */
     suspend fun chose(tenantId: UUID, channel: UUID, step: Int, key: String?) {
         val call = calls.lockByChannel(tenantId, channel)?.takeIf { it.stage == Stage.MENU && it.steps == step } ?: return
+        calls.insertChoice(tenantId, call, key, clock.instant())
         val menu = config.menus(tenantId).find { it.id == call.menuId }?.plan
         val number = config.numbers(tenantId).find { it.plan.phone == call.ownNumber }?.plan
         val next = if (menu == null || number == null) null else step(tenantId, call, call.phone.takeIf { it.startsWith("+") }, number, key?.let { menu.options[it] } ?: menu.otherwise)
@@ -42,6 +46,7 @@ class CallerJourney(
     private suspend fun step(tenantId: UUID, call: Call, from: String?, number: NumberPlan, step: Step): Call? = when (step.kind) {
         StepKind.HANGUP -> null
         StepKind.MESSAGE -> announce(tenantId, call, step.id!!, Stage.MESSAGE)
+        StepKind.VOICEMAIL -> voicemail(tenantId, call, step.id!!, null)
         StepKind.CAMPAIGN -> desk.arrived(tenantId, IncomingCall(step.id!!, from, call.node))?.let { interaction ->
             switch.order(call.node, Order.Music(call.channel))
             call.copy(interactionId = interaction, stage = null, menuId = null)
@@ -54,7 +59,19 @@ class CallerJourney(
         }
     }
 
-    private suspend fun closed(tenantId: UUID, call: Call, number: NumberPlan): Call? = number.closedAudioId?.let { announce(tenantId, call, it, Stage.CLOSED) }
+    private suspend fun closed(tenantId: UUID, call: Call, number: NumberPlan): Call? = number.closedAudioId?.let {
+        if (number.voicemail) voicemail(tenantId, call, it, number.campaignId?.let { c -> desk.institutionOf(tenantId, c) }) else announce(tenantId, call, it, Stage.CLOSED)
+    }
+
+    private suspend fun voicemail(tenantId: UUID, call: Call, audioId: UUID, institutionId: UUID?): Call? {
+        if (!store.ready) return announce(tenantId, call, audioId, Stage.CLOSED)
+        val id = UUID.randomUUID()
+        val file = "$tenantId/$MAILBOX/$id.wav"
+        store.prepare(file)
+        calls.insert(tenantId, Voicemail(id, institutionId, call.id, call.phone, call.ownNumber, file, clock.instant()))
+        switch.order(call.node, Order.TakeMessage(call.channel, ready(tenantId, audioId), file, LONGEST))
+        return call.copy(stage = Stage.VOICEMAIL, menuId = null)
+    }
 
     private suspend fun announce(tenantId: UUID, call: Call, audioId: UUID, stage: Stage): Call {
         switch.order(call.node, Order.Announce(call.channel, ready(tenantId, audioId)))
@@ -66,5 +83,9 @@ class CallerJourney(
         if (store.ready && store.find(file) == null) config.audioContent(tenantId, audioId)?.let { store.save(file, it) }
     }
 
-    private companion object { const val MAX_STEPS = 30 }
+    private companion object {
+        const val MAX_STEPS = 30
+        /** Segundos que admite un mensaje. */
+        const val LONGEST = 180
+    }
 }

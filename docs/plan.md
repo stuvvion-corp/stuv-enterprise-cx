@@ -10,11 +10,11 @@ Se respeta el orden y el alcance de la especificación (`especificacion.md`, sec
 | 3 | Customer 360 y Growth | 2 | En revisión |
 | 4 | Contact Center | 3; decisión de capacidad | En revisión (capacidad medida solo en local: `capacidad.md`) |
 | 5 | Telefonía nativa | 4; carrier, puertos | En revisión (probada en laboratorio; sin carrier real) |
-| 6 | Omnicanal | 4; proveedores de canal | En revisión (chat web propio; WhatsApp, SMS, correo y redes, solo simulados) |
+| 6 | Omnicanal | 4; proveedores de canal | En revisión (adaptadores de Meta, Twilio y correo escritos con su documentación; sin una cuenta real) |
 | 7 | Ingesta de datos y portal bancario | 2; formatos de bancos | En revisión (sin formatos ni canales de un banco real) |
 | 8 | Back office y conciliación | 7 | En revisión (sin archivos reales de ningún banco) |
 | 9 | Operaciones y workflow | 8 | Fusionada; lo ligado al back office, en revisión con la 8 |
-| 10 | Revenue | 8, 9 | En revisión (sin contratos reales; la factura se emite fuera) |
+| 10 | Revenue | 8, 9 | En revisión (sin contratos reales; la factura electrónica espera la clave de STUVVION Facturación) |
 | 11 | Inteligencia e IA | datos de 3–10 | En revisión |
 | 12 | Escala empresarial | métricas reales | Pendiente |
 | 13 | Nube privada / on-premise | 12 | Pendiente |
@@ -24,33 +24,35 @@ Gestiones que conviene iniciar ya por su plazo externo: carrier SIP, WhatsApp Bu
 ## Fase 1: completado y pendiente
 Completado: alta del espacio, invitaciones y activación sin SQL, roles y permisos, estructura e instituciones, configuración versionada, auditoría, aislamiento por RLS, pruebas.
 
-Completado después: límite de peticiones por persona (en memoria, para una instancia) y correo de invitación con reenvío (sin probar con un proveedor real).
+Completado después: documentos con versiones y base de conocimiento; integraciones por webhook, avisos por persona, activación por módulos y claves de API con permisos y caducidad; límite de peticiones por persona (en memoria, para una instancia) y correo de invitación con reenvío (sin probar con un proveedor real).
 
-Pendiente: contratos, colas y campañas (llegan con sus fases); registro de integraciones, notificaciones, feature flags, gestión de archivos y claves de API; límite de peticiones para formularios públicos sin sesión; MFA (en Management); SSO/OIDC externo; despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
+Pendiente: despliegue en `stuvvion-infra`; pruebas de carga y de respaldo/restauración.
 
 ## Fase 2: completado y pendiente
 Completado: renombrar el espacio y a las personas; filtrar personas por estado y rol; mover unidades y asignarles responsable; aprobación opcional de cambios de configuración (quien propone no aprueba); auditoría filtrable y exportable.
 
-Pendiente: alta masiva de personas y aprobación para cambios de roles. El resto de entidades del centro de administración (sección 19) llega con la fase que las introduce.
+Completado después: alta masiva de personas con prueba previa, aprobación de cambios de roles, organizaciones autorizadas desde la aplicación y reportes guardados.
 
 ## Fase 3: completado y pendiente
 Completado:
 - **Customer 360:** ficha con identificación, contactos, cuentas/productos/contratos, consentimientos con evidencia, personas de cada empresa e historial; revisión humana de duplicados; segmentos; documentos y cuentas enmascarados sin `customers.sensitive`.
 - **Growth:** campañas de adquisición con resultados, leads con puntaje configurable y recorrido, conversión a cliente, embudo con etapas propias, oportunidades, ventas (con anulación, sin borrado), actividades y resumen comercial.
 - **Páginas web de captación:** creadas y publicadas desde la aplicación, con formulario, política de privacidad obligatoria, consentimientos sin marcar de antemano, datos para buscadores, enlaces por canal (`utm_*`) y resultados (visitas, leads, convertidos). Se sirven en `/p/<dirección>`, sin JavaScript ni cookies.
-- **Leads repetidos:** se avisa cuando comparten correo o teléfono y una persona decide. La campaña del repetido cuenta como ayuda si el original se convierte.
-- **Automatización:** al entrar o calificarse un lead, perderse una oportunidad o registrarse una venta, asigna responsable por turnos y programa actividades. Sirve también para la retención: por ejemplo, llamar 90 días después de una venta.
+- **Imágenes, vista previa y dominio propio** de las páginas: hasta seis imágenes con descripción; enlace firmado que caduca en una hora; dominio que la empresa demuestra con un registro TXT, con portada, `robots.txt` y mapa del sitio.
+- **Recorrido y atribución:** los pasos de una persona juntan todas sus entradas; embudo con el tiempo que tarda la mitad en llegar a cada paso; ventas atribuidas a la primera entrada, a la última o repartidas, por origen, campaña, página o enlace.
+- **Leads repetidos:** se avisa cuando comparten correo o teléfono y una persona decide. La campaña del repetido cuenta como ayuda si el original se convierte. Descartar un lead cierra sus actividades abiertas.
+- **Automatización:** al entrar o calificarse un lead, si nadie lo atiende en unos días, al perderse una oportunidad o registrarse una venta, asigna responsable por turnos, programa actividades y escribe. Sirve también para la retención: por ejemplo, llamar 90 días después de una venta. Un segmento puede reunir a los clientes sin novedades en un plazo.
 - **Separar fichas unidas** por error, con su documento y las que ya tenía unidas. Lo registrado después de unirlas, consentimientos incluidos, se queda en la ficha que se conservó.
+- **Mensajes a clientes:** campañas por WhatsApp, SMS y correo sobre un segmento, con prueba, ritmo, pausa, clics y resultados; avisos automáticos por evento y reglas de automatización que escriben. Cada envío exige consentimiento, respeta el horario y las bajas, y lleva su enlace para darse de baja.
+- **Documentos** con versiones y vencimiento en clientes, casos, entregas, tareas, contratos y oportunidades.
 - **Eventos:** outbox, inbox, reintentos y eventos fallidos visibles en Auditoría.
 - **Autorización por institución** en todo lo anterior.
 
 Pendiente de las secciones 7 y 8 de la especificación:
 - **Para publicar páginas en producción:** el proxy debe dirigir `/p/` a este servicio, fijar `X-Real-IP` y declararlo en `CX_CLIENT_IP_HEADER`. Ya está preparado en `stuvvion-infra` (`servidor-app/STUVCX-DESPLIEGUE.md`), sin aplicar todavía. Sin esa cabecera, detrás del proxy el tope por visitante puede contar a todas las visitas como una sola o dejarse engañar.
 - El tope de envíos vive en memoria de cada réplica, y un ataque desde muchas direcciones puede agotar el de una página. Si ocurre, hará falta protección en el borde (WAF o CAPTCHA).
-- Email marketing y automatizaciones que envían mensajes: necesitan proveedor de correo.
-- Imágenes, dominio propio y vista previa de las páginas; mapa del sitio y análisis de buscadores; recorrido visual del cliente; condiciones por tiempo sin actividad.
-- Al descartar un lead repetido, sus actividades abiertas siguen en la agenda.
-- Los documentos se suman al historial con su fase.
+- **Dominios propios en producción:** el proxy debe aceptar cualquier nombre, llevar `/`, `/p/`, `/robots.txt` y `/sitemap.xml` a este servicio conservando el nombre pedido (`Host`), y pedir el certificado. `GET /public/landing-domains?domain=` le dice si un dominio es de una empresa (sirve para el «ask» de Caddy).
+- Un dominio se comprueba una vez: si la empresa lo pierde, hay que quitarlo a mano. Posiciones en buscadores: necesitan Google Search Console.
 - Retención y purga de eventos entregados. Búsqueda por texto sin índice: medir con volumen real antes de cargar bases grandes.
 
 ## Fase 4: completado y pendiente
@@ -65,8 +67,8 @@ Completado:
 Reglas que conviene conocer: un compromiso personal pasa a cualquier agente una hora después de lo prometido; un contacto en vista previa se libera a los 5 minutos; hay una sola evaluación por llamada y nadie evalúa las suyas.
 
 Pendiente de la sección 9 de la especificación:
-- Cargar una campaña directamente desde un archivo. Abrir casos solos a partir de una tipificación; hoy los abre una persona, y un flujo puede crear la tarea.
-- Archivos adjuntos, base de conocimiento, tipificaciones de más de dos niveles y retención de datos.
+- Abrir casos solos a partir de una tipificación: lo hace un flujo que empiece por ese evento.
+- Retención de datos.
 - **Prueba de carga en el servidor real** con el número de agentes previsto. En local ya está hecha, con sus límites y cuellos de botella (`capacidad.md`).
 
 ## Fase 5: completado y pendiente
@@ -90,14 +92,11 @@ Depende de carriers o servidores reales, y **no está probado**:
 - **Redes de los agentes:** en algunas, el audio del navegador necesitará un servidor TURN (`CX_TELEPHONY_ICE_SERVERS` hoy admite solo STUN, sin credenciales).
 - **Normativa:** aviso de grabación, plazo de conservación y reglas de marcación automática, con asesoría legal.
 
+Completado después: consulta, conferencia y traspaso a un compañero, llamadas entre compañeros, buzón de voz, detección de contestador, menús con voz sintética e informe de opciones, SIP sobre TLS y SRTP, avisos de troncal caída y límite de marcación por hora. Se comprobó con FreeSWITCH 1.10.12 en laboratorio, salvo TURN y la voz de Google, que no se han probado con servicios reales.
+
 Pendiente de la sección 10 de la especificación:
-- Transferencia a una persona concreta, conferencia, llamadas entre compañeros y buzón de voz.
-- Voz sintética para los menús: hoy se suben audios grabados. Informe de qué opciones se eligen.
-- Detección de contestador: hoy un buzón cuenta como contestada.
 - Los avisos de la red («el número no existe») no se oyen; se ve su resultado.
-- SIP sobre TLS y audio cifrado (SRTP) con el carrier.
-- Alertas de troncal caída por correo o mensaje (hoy se ven en Telefonía) y copia de las grabaciones fuera del servidor.
-- Límite de marcación por hora para evitar fraude; hoy limitan las llamadas simultáneas por troncal y los permisos.
+- Copia de las grabaciones fuera del servidor.
 - Teléfono integrado en escritorio, Android e iPhone.
 
 ## Fase 6: completado y pendiente
@@ -112,14 +111,14 @@ Completado:
 - Permiso nuevo `channels.manage`; atender y supervisar usan los del Contact Center.
 
 Depende de proveedores, y **no está integrado ni probado**:
-- **WhatsApp Business, SMS, correo y redes sociales.** Hacen falta contrato, cuenta y su documentación para escribir cada adaptador. Hasta entonces solo existe el simulado, que en producción no aparece.
+- **WhatsApp Cloud API, Messenger, Instagram, SMS de Twilio y correo por SMTP/IMAP** están escritos según la documentación de cada proveedor y probados contra servidores simulados. Falta la cuenta, el número y las credenciales de cada uno, que se registran en Canales. Los buzones de Microsoft 365 exigen OAuth y todavía no se admiten.
 - **Servicio de video:** basta la dirección de uno que cree la sala al abrir el enlace. No se ha probado con un servidor real.
 
 Pendiente de la sección 11 de la especificación:
-- Análisis antivirus de los adjuntos: hoy se comprueba el tipo por contenido, el tamaño, y se entregan siempre como descarga. Imprescindible antes de recibir archivos de proveedores reales.
+- **Análisis antivirus de los adjuntos:** se hace si `CX_INGESTION_CLAMAV` apunta a un ClamAV. Imprescindible antes de recibir archivos de proveedores reales.
 - Plazo de conservación y borrado de mensajes y adjuntos, con asesoría legal.
-- Que quien escribe por el chat web pueda enviar archivos; elegir archivos en Android e iPhone.
-- Formularios al cerrar una conversación, envíos masivos y respuestas automáticas (Fase 11).
+- Elegir archivos en Android e iPhone.
+- Respuestas automáticas sin una persona.
 - Medir la capacidad con las conexiones en directo (`/api/v1/realtime`); y límite de solicitudes compartido si hay varias réplicas (hoy es por réplica).
 - Prueba de carga.
 
@@ -143,10 +142,7 @@ Depende de los bancos o de los servidores, y **no está probado**:
 - **Volumen:** los topes (25 MB por archivo y 200 000 registros) son una protección, no una medida. Los originales están en PostgreSQL: hay que vigilar su tamaño.
 
 Pendiente de las secciones 12 a 14 de la especificación:
-- Que CX recoja archivos del SFTP de un banco; hoy el banco los entrega.
-- Crear un segmento con los clientes de un lote.
 - Retención y borrado de archivos, y cifrado propio además del que tenga el disco.
-- Límite de peticiones por clave en `/intake/`.
 
 ## Fase 8: completado y pendiente
 Completado:
@@ -163,22 +159,18 @@ Completado:
 Comprobado con archivos creados para las pruebas. **No está probado** con archivos reales, ni con volumen: una conciliación admite hasta 50 000 ventas u operaciones como protección, no como medida.
 
 Pendiente:
-- Abrir casos desde un flujo y reabrir uno resuelto.
-- Adjuntar archivos a entregas y casos; avisar al cliente o a quien entrega.
-- Acciones sobre muchas operaciones a la vez, separar una operación unida por error y descartar una conciliación abierta.
 - Lo que cambie después de cerrar un periodo no lo reabre ni lo avisa.
 
 ## Fase 9: completado y pendiente
 Completado:
 - **Colas de trabajo:** reparto manual, por turnos o a quien tiene menos, máximo por persona, plazo que corre en el horario de atención y salta feriados, escalado al vencer y evidencia obligatoria. Versionadas y restaurables.
 - **Tareas:** tomar, empezar, poner en espera (detiene el plazo), completar, cancelar, reasignar, notas y evidencias. Lo de quien pierde el acceso vuelve a la cola.
+- **Turnos y ausencias:** planificación por personas y fechas, reparto solo a quien está de turno y nunca a quien está ausente, y cobertura por hora frente a las tareas que suelen llegar.
+- **Evaluación:** pautas con criterios, pesos y puntos críticos; una por tarea terminada, nunca de uno mismo.
 - **Supervisión:** abiertas, sin responsable, vencidas, cumplimiento del plazo y tiempo medio, por cola y por persona.
 - **Flujos:** 29 inicios (leads, oportunidades, ventas, tipificaciones, operaciones del banco, entregas, casos, ingresos, tareas o a mano), condiciones, decisiones, tareas, aprobaciones con plazo, esperas, notas y escalado. Borrador, publicación, versiones, restauración, prueba sin ejecutar y recorrido de cada ejecución.
 
 Pendiente:
-- Adjuntar archivos como evidencia (hoy, texto o enlace): falta el almacenamiento de archivos.
-- Avisos por correo, webhooks y otras acciones externas; inicios por calendario.
-- Planificación de turnos y evaluación de calidad de las tareas.
 - Constructor con arrastrar y soltar, y **prueba de carga**.
 
 ## Fase 10: completado y pendiente
@@ -189,12 +181,13 @@ Completado:
 - **Lotes:** borrador, exclusiones, aprobación, factura, pagos y retenciones, con sus anulaciones. Lo que exige conciliación espera a que se cierre una que ya haya visto el hecho.
 - **Ajustes y objeciones** con propuesta y decisión. El banco objeta desde su portal.
 - **Portal bancario:** contratos publicados y lotes aprobados de su institución, sin nombres del equipo ni notas internas.
+- **Factura electrónica del SRI** por STUVVION Facturación: emisión del lote aprobado, estado, PDF y XML, reenvío por correo y rechazo con aviso. Lo autorizado en el ambiente de pruebas queda marcado y no factura el lote.
+- **Liquidación del banco:** se sube su archivo y se compara línea a línea con el lote. **Asientos contables** en CSV con las cuentas que defina el espacio.
+- **Facturas vencidas:** avisan una vez e inician flujos.
 - **Resumen** por periodo, exportación a CSV y seis inicios nuevos para los flujos.
 
 Pendiente:
-- **Sistema contable y facturación electrónica del SRI:** no hay integración. Se factura fuera y se registra a mano; el detalle sale en CSV o por la API.
-- Leer los archivos de liquidación de los bancos y compararlos con los lotes. Hoy la diferencia entra como objeción o ajuste.
-- Adjuntar el contrato firmado. Avisar de facturas vencidas: se ven en el resumen, pero no inician un flujo.
+- **Emitir la primera factura:** falta la clave de STUVVION Facturación y el punto de emisión, que se registran en Ingresos. Conexión directa con un sistema contable: hoy, el CSV de asientos.
 - Ajustes que el sistema proponga, y repartir ingresos por campaña o persona.
 - Probar con un contrato real y medir con volumen real.
 
@@ -214,8 +207,16 @@ Tampoco está probado con datos reales ni con volumen: los umbrales son un punto
 
 Pendiente:
 - Ayuda durante la llamada, mientras se habla: necesita transcripción en directo.
-- Incluir las transcripciones, los borradores de la IA y las probabilidades en la exportación y el borrado de datos de una persona (LOPDP).
 - La nota de las conversaciones escritas no suma todavía en el indicador «Calidad» del tablero, que es de llamadas.
 - Metas por indicador, tableros que cada persona arme y envío programado de reportes.
 - Feriados y campañas futuras en el pronóstico.
 - Medir el repaso diario con millones de llamadas.
+
+## Seguridad, bloqueos y protección de datos (secciones 20 y 21): completado y pendiente
+Completado: verificación en dos pasos, reglas de acceso, inicio de sesión con el proveedor de cada empresa (OpenID Connect), bloqueos, alertas e incidentes, solicitudes LOPDP con exportación y eliminación, plazos de conservación, cifrado de archivos y cambio de clave. Rutas y configuración en [`seguridad.md`](seguridad.md).
+
+Pendiente:
+- **Pantallas** de todo lo anterior en la aplicación.
+- **Un proveedor de identidad real.** Se probó con uno simulado. SAML no está incluido.
+- **Prueba de intrusión** por un tercero, con el alcance de `seguridad.md`.
+- **Revisión legal** de los plazos, de lo que se conserva al eliminar y de los contratos de encargo con cada banco.

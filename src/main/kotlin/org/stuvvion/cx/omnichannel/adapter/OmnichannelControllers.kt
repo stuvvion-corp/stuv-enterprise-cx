@@ -3,15 +3,12 @@ package org.stuvvion.cx.omnichannel.adapter
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.io.ClassPathResource
 import org.springframework.core.io.Resource
 import org.springframework.core.io.buffer.DataBuffer
-import org.springframework.core.io.buffer.DataBufferLimitException
-import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.CacheControl
-import org.springframework.http.ContentDisposition
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -30,6 +27,8 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import org.stuvvion.cx.omnichannel.application.ChannelConfigService
+import org.stuvvion.cx.omnichannel.application.ChannelKeys
+import org.stuvvion.cx.omnichannel.application.Collector
 import org.stuvvion.cx.omnichannel.application.ConversationFilter
 import org.stuvvion.cx.omnichannel.application.ConversationService
 import org.stuvvion.cx.omnichannel.application.Courier
@@ -44,15 +43,17 @@ import org.stuvvion.cx.omnichannel.domain.ChannelKind
 import org.stuvvion.cx.omnichannel.domain.ChannelPlan
 import org.stuvvion.cx.omnichannel.domain.ConfigKind
 import org.stuvvion.cx.omnichannel.domain.ConversationStatus
-import org.stuvvion.cx.omnichannel.domain.FileType
 import org.stuvvion.cx.omnichannel.domain.TemplatePlan
+import org.stuvvion.cx.shared.adapter.attachment
+import org.stuvvion.cx.shared.adapter.joined
 import org.stuvvion.cx.shared.domain.Caller
-import org.stuvvion.cx.shared.domain.InvalidInputException
+import org.stuvvion.cx.shared.domain.FileType
 import reactor.core.publisher.Flux
 
-/** [secret] solo entra: null = no cambia; vacío = se quita. */
-class CreateChannelRequest(val kind: ChannelKind, val institutionId: UUID? = null, val plan: ChannelPlan, val secret: String? = null)
-class SaveChannelRequest(val plan: ChannelPlan, val version: Long, val secret: String? = null)
+/** Las claves solo entran, por el nombre que les da su proveedor: la que no viene no cambia; vacía = se quita. [secret] = la clave única de los proveedores que solo tienen una. */
+class CreateChannelRequest(val kind: ChannelKind, val institutionId: UUID? = null, val plan: ChannelPlan, secret: String? = null, secrets: Map<String, String>? = null) { val keys = keys(secret, secrets) }
+class SaveChannelRequest(val plan: ChannelPlan, val version: Long, secret: String? = null, secrets: Map<String, String>? = null) { val keys = keys(secret, secrets) }
+private fun keys(one: String?, all: Map<String, String>?) = all.orEmpty() + listOfNotNull(one?.let { ChannelKeys.MAIN to it })
 data class SaveTemplateRequest(val plan: TemplatePlan, val version: Long)
 data class SimulateRequest(val from: String, val name: String? = null, val text: String)
 data class ReadNoticesRequest(val upTo: Long)
@@ -60,7 +61,7 @@ data class SeenRequest(val seq: Long)
 data class NoteRequest(val text: String)
 data class IdentifyContactRequest(val customerId: UUID)
 data class TransferConversationRequest(val queueId: UUID? = null, val memberId: UUID? = null, val reason: String)
-data class CloseConversationRequest(val dispositionId: UUID? = null, val notes: String? = null)
+data class CloseConversationRequest(val dispositionId: UUID? = null, val notes: String? = null, val reason: String? = null, val answers: Map<String, String> = emptyMap())
 data class CreatedConversation(val conversationId: UUID)
 data class VideoRoom(val url: String)
 
@@ -72,8 +73,8 @@ class ChannelController(private val config: ChannelConfigService, private val in
     @GetMapping("/queues") suspend fun queues(caller: Caller) = config.queues(caller)
     @GetMapping("/channels") suspend fun channels(caller: Caller) = config.channels(caller)
     @PostMapping("/channels") @ResponseStatus(HttpStatus.CREATED)
-    suspend fun createChannel(caller: Caller, @RequestBody b: CreateChannelRequest) = config.createChannel(caller, b.institutionId, b.kind, b.plan, b.secret)
-    @PutMapping("/channels/{id}") suspend fun updateChannel(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveChannelRequest) = config.updateChannel(caller, id, b.plan, b.version, b.secret)
+    suspend fun createChannel(caller: Caller, @RequestBody b: CreateChannelRequest) = config.createChannel(caller, b.institutionId, b.kind, b.plan, b.keys)
+    @PutMapping("/channels/{id}") suspend fun updateChannel(caller: Caller, @PathVariable id: UUID, @RequestBody b: SaveChannelRequest) = config.updateChannel(caller, id, b.plan, b.version, b.keys)
     /** Solo en canales simulados: hace como si alguien escribiera. */
     @PostMapping("/channels/{id}/simulate") suspend fun simulate(caller: Caller, @PathVariable id: UUID, @RequestBody b: SimulateRequest) = CreatedConversation(intake.simulate(caller, id, b.from, b.name, b.text))
 
@@ -113,7 +114,7 @@ class ConversationController(private val service: ConversationService) {
     @PostMapping("/conversations/{id}/transfer") @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun transfer(caller: Caller, @PathVariable id: UUID, @RequestBody b: TransferConversationRequest) = service.transfer(caller, id, b.queueId, b.memberId, b.reason)
     @PostMapping("/conversations/{id}/close") @ResponseStatus(HttpStatus.NO_CONTENT)
-    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseConversationRequest) = service.close(caller, id, b.dispositionId, b.notes)
+    suspend fun close(caller: Caller, @PathVariable id: UUID, @RequestBody b: CloseConversationRequest) = service.close(caller, id, b.dispositionId, b.notes, b.reason, b.answers)
 
     /** El cuerpo es el archivo tal cual, con su Content-Type. */
     @PostMapping("/conversations/{id}/attachments") @ResponseStatus(HttpStatus.CREATED)
@@ -143,6 +144,10 @@ class WebChatController(private val chat: WebChatService) {
     @GetMapping("/messages") suspend fun read(@PathVariable channelId: UUID, @RequestHeader(TOKEN) token: String, @RequestParam(defaultValue = "0") after: Long, x: ServerWebExchange) = chat.read(channelId, x.origin, x.ip, token, after)
     @PostMapping("/messages") @ResponseStatus(HttpStatus.ACCEPTED)
     suspend fun write(@PathVariable channelId: UUID, @RequestHeader(TOKEN) token: String, @RequestBody b: ChatMessageRequest, x: ServerWebExchange) = chat.write(channelId, x.origin, x.ip, token, b.text)
+    /** El cuerpo es el archivo tal cual, con su Content-Type. */
+    @PostMapping("/attachments") @ResponseStatus(HttpStatus.ACCEPTED)
+    suspend fun upload(@PathVariable channelId: UUID, @RequestHeader(TOKEN) token: String, @RequestParam name: String, @RequestHeader(HttpHeaders.CONTENT_TYPE) type: String, @RequestBody body: Flux<DataBuffer>, x: ServerWebExchange) =
+        chat.upload(channelId, x.origin, x.ip, token, name, type, body.joined(FileType.MAX_BYTES))
     @GetMapping("/attachments/{attachmentId}")
     suspend fun file(@PathVariable channelId: UUID, @PathVariable attachmentId: UUID, @RequestHeader(TOKEN) token: String, x: ServerWebExchange) = chat.file(channelId, x.origin, x.ip, token, attachmentId).download()
 
@@ -152,23 +157,34 @@ class WebChatController(private val chat: WebChatService) {
     companion object { const val TOKEN = "X-Chat-Token" }
 }
 
-/** Avisos de los proveedores. Cada adaptador comprueba la firma con la clave de su canal. */
+/** Avisos de los proveedores. Cada adaptador comprueba la firma con la clave de su canal. [address] = la dirección pública de CX: hay proveedores que la firman. */
 @RestController
-class ChannelWebhookController(private val intake: Intake) {
+class ChannelWebhookController(private val intake: Intake, @Value("\${cx.public.url}") address: String) {
+    private val address = address.trimEnd('/')
+
+    /** Meta comprueba así la dirección antes de enviarle avisos. */
+    @GetMapping("/webhooks/channels/{channelId}", produces = [MediaType.TEXT_PLAIN_VALUE])
+    suspend fun verify(@PathVariable channelId: UUID, @RequestParam query: Map<String, String>) = intake.challenge(channelId, query)
+
     @PostMapping("/webhooks/channels/{channelId}") @ResponseStatus(HttpStatus.NO_CONTENT)
-    suspend fun receive(@PathVariable channelId: UUID, @RequestBody body: Flux<DataBuffer>, x: ServerWebExchange) {
+    suspend fun receive(@PathVariable channelId: UUID, x: ServerWebExchange) {
         val headers = buildMap { x.request.headers.forEach { name, values -> values.firstOrNull()?.let { put(name.lowercase(), it) } } }
-        intake.webhook(channelId, Webhook(headers, body.joined(2 * FileType.MAX_BYTES)))
+        val uri = x.request.uri
+        // El cuerpo se lee tal cual, también si es un formulario: la firma es sobre lo que llegó.
+        intake.webhook(channelId, Webhook(headers, x.request.body.joined(2 * FileType.MAX_BYTES), if (address.isEmpty()) uri.toString() else address + uri.rawPath + uri.rawQuery?.let { "?$it" }.orEmpty()))
     }
 }
 
 /** Envíos y repaso periódico. Con varias réplicas, cada mensaje lo toma una sola. */
 @Component
-class ChannelRuntime(private val courier: Courier, private val keeper: Keeper) {
+class ChannelRuntime(private val courier: Courier, private val keeper: Keeper, private val collector: Collector) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     @Scheduled(fixedDelayString = "\${cx.omnichannel.delivery-interval}", initialDelayString = "\${cx.omnichannel.delivery-interval}")
     suspend fun deliver() = quietly("channel delivery") { courier.deliver() }
+
+    @Scheduled(fixedDelayString = "\${cx.omnichannel.sweep-interval}", initialDelayString = "\${cx.omnichannel.delivery-interval}")
+    suspend fun collect() = quietly("channel collection") { collector.collect() }
 
     @Scheduled(fixedDelayString = "\${cx.omnichannel.sweep-interval}", initialDelayString = "\${cx.omnichannel.sweep-interval}")
     suspend fun sweep() = quietly("conversation sweep") { keeper.sweep() }
@@ -176,10 +192,4 @@ class ChannelRuntime(private val courier: Courier, private val keeper: Keeper) {
     private suspend fun quietly(task: String, block: suspend () -> Unit) = try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { log.warn("{} failed {}", task, e.javaClass.simpleName) }
 }
 
-private suspend fun Flux<DataBuffer>.joined(max: Int): ByteArray = try {
-    DataBufferUtils.join(this, max).awaitSingleOrNull()?.let { buffer -> try { ByteArray(buffer.readableByteCount()).also(buffer::read) } finally { DataBufferUtils.release(buffer) } } ?: ByteArray(0)
-} catch (_: DataBufferLimitException) { throw InvalidInputException("El archivo es demasiado grande.") }
-
-/** Siempre como descarga: nada que haya enviado un desconocido se abre dentro de CX. */
-private fun Pair<Attachment, ByteArray>.download(): ResponseEntity<ByteArray> = ResponseEntity.ok().contentType(MediaType.parseMediaType(first.contentType)).cacheControl(CacheControl.noStore())
-    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(first.name, StandardCharsets.UTF_8).build().toString()).body(second)
+private fun Pair<Attachment, ByteArray>.download() = attachment(first.name, first.contentType, second)

@@ -44,7 +44,7 @@ data class TelephonyOverview(val now: Instant, val ready: Boolean, val nodes: Li
 class TelecomConfigService(
     private val config: TelecomConfigRepository, private val calls: CallRepository, private val telephony: TelephonyService, private val desk: CallDesk, private val switch: VoiceSwitch, private val box: SecretBox,
     private val directory: VoiceDirectory, private val gate: AccessGate, private val audit: AuditTrail, private val clock: Clock, private val allowPrivateCarriers: Boolean,
-    private val store: RecordingStore,
+    private val store: RecordingStore, private val speech: SpeechMaker,
 ) {
     // ---- carriers ----
     suspend fun carriers(caller: Caller) = gate.allow(caller, Permission.TELEPHONY_READ) { config.carriers(caller.tenantId) }
@@ -147,7 +147,7 @@ class TelecomConfigService(
             if (checked.active) for (step in checked.steps.distinct()) when (step.kind) {
                 StepKind.CAMPAIGN -> desk.whyNotInbound(tenant, step.id!!)?.let { throw InvalidInputException(it) }
                 StepKind.MENU -> if (step.id != id && menus.none { it.id == step.id && it.plan.active }) throw InvalidInputException("Una opción lleva a un menú que no existe o está desactivado.")
-                StepKind.MESSAGE -> requireAudio(tenant, step.id!!)
+                StepKind.MESSAGE, StepKind.VOICEMAIL -> requireAudio(tenant, step.id!!)
                 StepKind.HANGUP -> Unit
             }
             if (!checked.active && (config.numbers(tenant).any { it.plan.active && it.plan.menuId == id } || menus.any { m -> m.plan.active && m.plan.steps.any { it.kind == StepKind.MENU && it.id == id } }))
@@ -181,6 +181,21 @@ class TelecomConfigService(
         config.insertAudio(caller.tenantId, audio, content)
         record(caller, actor, "telephony_audio.created", "telephony_audio", audio.id, after = mapOf("name" to audio.name, "seconds" to audio.seconds))
         audio
+    }
+
+    /** Crea el audio a partir de un texto. Antes de pagar por la voz se comprueba el permiso. */
+    suspend fun speak(caller: Caller, name: String, text: String): Audio {
+        gate.allow(caller, Permission.TELEPHONY_MANAGE) { }
+        if (!speech.ready) throw ConflictException("Falta configurar el servicio de voz sintética. Mientras tanto, sube el audio grabado.")
+        return addAudio(caller, requiredText(name, "Nombre", 80), speech.speak(requiredText(text, "Texto", 2000)))
+    }
+
+    /** Qué eligió la gente en cada menú en los últimos [days] días. */
+    suspend fun menuReport(caller: Caller, days: Int): List<MenuReport> = gate.allow(caller, Permission.TELEPHONY_READ) {
+        if (days !in 1..366) throw InvalidInputException("El periodo va de 1 a 366 días.")
+        val now = clock.instant()
+        val names = config.menus(caller.tenantId).associate { it.id to it.plan.name }
+        calls.choices(caller.tenantId, now - Duration.ofDays(days.toLong()), now).map { it.copy(name = names.getValue(it.menuId)) }.sortedByDescending { it.entries + it.hungUp }
     }
 
     suspend fun audio(caller: Caller, id: UUID): ByteArray = gate.allow(caller, Permission.TELEPHONY_READ) { config.audioContent(caller.tenantId, id) ?: throw NotFoundException("No existe ese audio.") }

@@ -23,6 +23,7 @@ import org.stuvvion.cx.intelligence.application.Heard
 import org.stuvvion.cx.intelligence.application.Transcriber
 import org.stuvvion.cx.intelligence.domain.Speaker
 import org.stuvvion.cx.intelligence.domain.Turn
+import org.stuvvion.cx.shared.application.StoredContent
 
 /**
  * Un servidor de Whisper con la ruta /v1/audio/transcriptions: uno propio, sin que el audio salga de la red, o uno contratado.
@@ -36,10 +37,13 @@ class WhisperTranscriber(builder: WebClient.Builder, url: String, private val ke
     private data class Segment(val start: Double, val end: Double, val text: String, val no_speech_prob: Double? = null)
     private data class Reply(val segments: List<Segment>? = null)
 
-    override suspend fun transcribe(recording: Path): Heard {
+    override suspend fun transcribe(recording: StoredContent): Heard {
         val folder = withContext(Dispatchers.IO) { Files.createTempDirectory("cx-voz") }
         try {
-            val sides = withContext(Dispatchers.IO) { splitStereo(recording, folder) } ?: return Heard(listen(recording, Speaker.UNKNOWN), separated = false)
+            // Descifrada solo mientras se transcribe: la carpeta se borra al terminar.
+            val audio = folder.resolve("llamada.wav")
+            withContext(Dispatchers.IO) { recording.open().use { Files.copy(it, audio) } }
+            val sides = withContext(Dispatchers.IO) { splitStereo(audio, folder) } ?: return Heard(listen(audio, Speaker.UNKNOWN), separated = false)
             val (customer, agent) = sides
             return Heard((listen(customer, Speaker.CUSTOMER) + listen(agent, Speaker.AGENT)).sortedBy { it.startMs }, separated = true)
         } finally {

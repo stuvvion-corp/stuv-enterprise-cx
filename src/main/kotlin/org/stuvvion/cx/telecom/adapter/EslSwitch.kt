@@ -134,6 +134,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
             is SwitchEvent.Ringing -> event.channel
             is SwitchEvent.Answered -> event.channel
             is SwitchEvent.HungUp -> event.channel
+            is SwitchEvent.Machine -> event.channel
             is SwitchEvent.Recorded -> event.file
             is SwitchEvent.TrunkState -> event.trunkId
         }
@@ -166,9 +167,14 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
     /** Donde hay tonos, las acciones se separan con ^ y no con comas, que forman parte del tono. Todos los datos son UUID, teléfonos normalizados o dígitos ya comprobados: nada de lo que escribe una persona llega sin filtrar. */
     private fun command(order: Order): String = when (order) {
         is Order.Dial -> "bgapi originate {origination_uuid=${order.channel},cx_out=true,RECORD_STEREO=true,hangup_after_bridge=true,ignore_early_media=true,originate_timeout=${order.timeout.seconds}," +
-            "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
+            (if (order.secure) "rtp_secure_media=mandatory," else "") + (if (order.detectMachines) "execute_on_answer=avmd_start," else "") + "origination_caller_id_number=${order.callerId},origination_caller_id_name=${order.callerId}}sofia/gateway/${order.gateway}/${order.number} &park()\nJob-UUID: ${order.channel}"
         is Order.Ringback -> "bgapi uuid_broadcast ${order.line} tone_stream://%(1200,4600,425);loops=-1 aleg"
         is Order.Connect -> "bgapi uuid_bridge ${order.line} ${order.channel}\nJob-UUID: ${order.channel}"
+        // Un segundo después: antes, el tramo que se mueve todavía está en la conversación anterior y la central lo colgaría con ella.
+        is Order.Consult -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^endless_playback:$music' inline" + THEN + "bgapi sched_api +1 none uuid_bridge ${order.line} ${order.helper}"
+        is Order.Join -> "bgapi uuid_bridge ${order.line} ${order.channel}" + THEN + "bgapi sched_api +1 none uuid_transfer ${order.helper} 'three_way:${order.channel},park:' inline"
+        is Order.TakeMessage -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^sleep:300^playback:$recordings/${order.greeting}^playback:tone_stream://%(400,100,800)^" +
+            "record:$recordings/${order.file} ${order.seconds} 100 $SILENCE^hangup:NORMAL_CLEARING' inline"
         is Order.Music -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:RECORD_STEREO=true^endless_playback:$music' inline"
         is Order.Menu -> "bgapi uuid_transfer ${order.channel} 'm:^:answer:^set:cx_step=${order.step}^set:cx_key=^sleep:300^" + (
             if (order.keys.isEmpty()) "playback:$recordings/${order.file}"
@@ -237,7 +243,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
                             up = true
                             since = clock.instant()
                             log.info("voice node {} connected", address.name)
-                            send("event plain CHANNEL_PARK CHANNEL_PROGRESS CHANNEL_PROGRESS_MEDIA CHANNEL_HANGUP_COMPLETE RECORD_STOP BACKGROUND_JOB HEARTBEAT")
+                            send("event plain CHANNEL_PARK CHANNEL_PROGRESS CHANNEL_PROGRESS_MEDIA CHANNEL_HANGUP_COMPLETE RECORD_STOP BACKGROUND_JOB HEARTBEAT CUSTOM avmd::beep")
                             trunks.clear()
                             emit(SwitchEvent.Online(address.name))
                             watch = scope.launch { watchTrunks() }
@@ -272,6 +278,7 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
         suspend fun send(command: String): CompletableDeferred<String>? {
             if (!up) return null
             val reply = CompletableDeferred<String>()
+            if (THEN in command) { send(command.substringBefore(THEN)); return send(command.substringAfter(THEN)) }
             withContext(Dispatchers.IO) { synchronized(waiting) { waiting += reply; write(command) } }
             // Quitar una troncal y volver a leerlas son dos órdenes en la central.
             if (" killgw " in command) return send("bgapi sofia profile carriers rescan")
@@ -291,11 +298,13 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
                     h["variable_cx_out"] == "true" -> emit(SwitchEvent.Answered(channel))
                     h["variable_cx_role"] == "customer" && h["variable_cx_step"] != null -> emit(SwitchEvent.Chose(channel, h["variable_cx_step"]?.toIntOrNull() ?: return, h["variable_cx_key"]?.takeIf { it.isNotBlank() }))
                     h["variable_cx_role"] == "customer" ->
-                        emit(SwitchEvent.Arrived(address.name, channel, h["Caller-Destination-Number"].orEmpty(), h["Caller-Caller-ID-Number"], h["variable_sip_network_ip"] ?: h["Caller-Network-Addr"].orEmpty()))
+                        emit(SwitchEvent.Arrived(address.name, channel, h["Caller-Destination-Number"].orEmpty(), h["Caller-Caller-ID-Number"], h["variable_sip_network_ip"] ?: h["Caller-Network-Addr"].orEmpty(),
+                            h["variable_sip_via_protocol"] == "tls", h["variable_rtp_has_crypto"] != null))
                 }
                 "CHANNEL_PROGRESS", "CHANNEL_PROGRESS_MEDIA" -> if (h["Call-Direction"] == "outbound") emit(SwitchEvent.Ringing(channel))
                 "CHANNEL_HANGUP_COMPLETE" -> emit(SwitchEvent.HungUp(channel, h["Hangup-Cause"] ?: "UNKNOWN", h["variable_sip_term_status"]?.toIntOrNull()))
-                "RECORD_STOP" -> h["Record-File-Path"]?.removePrefix("$recordings/")?.let { emit(SwitchEvent.Recorded(channel, it, h["variable_record_seconds"]?.toIntOrNull() ?: 0)) }
+                "RECORD_STOP" -> h["Record-File-Path"]?.removePrefix("$recordings/")?.let { emit(SwitchEvent.Recorded(channel, it, spoken(h))) }
+                "CUSTOM" -> if (h["Event-Subclass"] == "avmd::beep") emit(SwitchEvent.Machine(channel))
                 "BACKGROUND_JOB" -> if (e.body.startsWith("-ERR")) scope.launch {
                     // Casi siempre llega también el fin del canal, con más detalle: se le da ventaja.
                     delay(1_500)
@@ -307,6 +316,12 @@ class EslSwitch(addresses: List<NodeAddress>, private val password: String, priv
 
     private companion object {
         const val LANES = 32
+        /** Segundos callado con los que se da por terminado un mensaje del buzón. */
+        const val SILENCE = 5
+        /** Lo que dura lo dicho: el silencio con que terminó no cuenta. */
+        fun spoken(h: Map<String, String>): Int = ((h["variable_record_seconds"]?.toIntOrNull() ?: 0) - if (h["variable_silence_hits_exhausted"] == "true") SILENCE else 0).coerceAtLeast(0)
+        /** Separa dos órdenes que van una detrás de otra. */
+        const val THEN = "\u0000"
         const val ATTEMPTS = 5
         const val CONNECT_MILLIS = 3_000
         const val RETRY_MILLIS = 2_000L

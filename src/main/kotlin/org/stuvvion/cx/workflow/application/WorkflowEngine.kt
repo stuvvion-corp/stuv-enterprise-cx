@@ -2,14 +2,27 @@ package org.stuvvion.cx.workflow.application
 
 import java.time.Clock
 import java.time.Duration
-import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.toSet
+import org.stuvvion.cx.backoffice.api.Cases
+import org.stuvvion.cx.backoffice.api.NewCase
+import org.stuvvion.cx.configuration.api.RegionalPolicy
 import org.stuvvion.cx.events.api.DomainEvent
 import org.stuvvion.cx.events.api.EventConsumer
 import org.stuvvion.cx.events.api.EventPublisher
+import org.stuvvion.cx.identity.api.Permission
+import org.stuvvion.cx.integrations.api.Integrations
+import org.stuvvion.cx.notifications.api.NoticeSubject
+import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.operations.api.NewTask
 import org.stuvvion.cx.operations.api.Tasks
+import org.stuvvion.cx.outreach.api.Outreach
+import org.stuvvion.cx.outreach.api.OutreachMessage
+import org.stuvvion.cx.outreach.api.OutreachResult
+import org.stuvvion.cx.outreach.api.Recipient
 import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.shared.domain.ConflictException
 import org.stuvvion.cx.shared.domain.CxException
@@ -31,7 +44,7 @@ import org.stuvvion.cx.workflow.domain.render
  */
 class WorkflowStarter(private val workflows: WorkflowRepository, private val runs: RunRepository, private val clock: Clock) : EventConsumer {
     override val name = "workflow.starter"
-    override val types = Triggers.all.map { it.type }.toSet() - Triggers.MANUAL
+    override val types = Triggers.all.map { it.type }.toSet() - setOf(Triggers.MANUAL, Triggers.SCHEDULE)
 
     override suspend fun handle(event: DomainEvent) {
         val now = clock.instant()
@@ -68,14 +81,32 @@ class WorkflowStarter(private val workflows: WorkflowRepository, private val run
 
 /** Avanza las ejecuciones pendientes. Cada una va en su propia transacción: lo que hace un paso y el avance se guardan juntos, o ninguno. */
 class WorkflowRunner(
-    private val workflows: WorkflowRepository, private val runs: RunRepository, private val tasks: Tasks, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
+    private val workflows: WorkflowRepository, private val runs: RunRepository, private val starter: WorkflowStarter, private val tasks: Tasks, private val cases: Cases, private val outreach: Outreach, private val notices: Notices,
+    private val integrations: Integrations, private val region: RegionalPolicy, private val events: EventPublisher, private val tx: TenantTransaction, private val clock: Clock,
 ) {
     suspend fun drain() {
+        for (tenant in workflows.tenantsWithDueTimers()) while (tx.inTenant(tenant) { startNext(tenant) }) Unit
         for (tenant in runs.tenantsWithDueRuns()) {
             // Con tope, para que un espacio con mucho trabajo no deje esperando a los demás.
             var advanced = 0
             while (advanced < BATCH && advanceNext(tenant)) advanced++
         }
+    }
+
+    /** Inicia el siguiente flujo de calendario que ya toca. Si CX estuvo parado, lo que se perdió se hace una sola vez. */
+    private suspend fun startNext(tenantId: UUID): Boolean {
+        val now = clock.instant()
+        val id = workflows.dueTimer(tenantId, now) ?: return false
+        val workflow = workflows.find(tenantId, id)!!
+        val live = workflows.live(tenantId, Triggers.SCHEDULE, workflow.institutionId, now).find { it.id == id }
+        val zone = ZoneId.of(region.timezone())
+        workflows.setTimer(tenantId, id, live?.plan?.schedule?.nextAfter(now, zone))
+        if (live != null) {
+            val today = LocalDate.ofInstant(now, zone)
+            val facts = mapOf("date" to today.toString(), "day" to today.dayOfMonth.toString())
+            if (live.plan.condition.holds(facts)) starter.start(tenantId, live, Triggers.of(Triggers.SCHEDULE)!!, workflow.institutionId, null, null, id, facts, 0, SYSTEM)
+        }
+        return true
     }
 
     private suspend fun advanceNext(tenantId: UUID): Boolean {
@@ -152,7 +183,11 @@ class WorkflowRunner(
             }
             StepKind.APPROVAL -> {
                 val due = step.minutes?.let { now + Duration.ofMinutes(it.toLong()) }
-                runs.insert(tenantId, Approval(UUID.randomUUID(), run.id, run.institutionId, title, text, step.approverIds, ApprovalStatus.PENDING, now, due))
+                val approval = Approval(UUID.randomUUID(), run.id, run.institutionId, title, text, step.approverIds, ApprovalStatus.PENDING, now, due)
+                runs.insert(tenantId, approval)
+                val subject = NoticeSubject("workflow_approval", approval.id)
+                if (step.approverIds.isEmpty()) notices.tellThoseWith(tenantId, Permission.APPROVALS_DECIDE, run.institutionId, "Hay algo por aprobar: $title", subject)
+                else notices.tell(tenantId, step.approverIds, "Hay algo por aprobar: $title", subject)
                 log("se pidió aprobación")
                 runs.update(tenantId, run.copy(wakeAt = due))
             }
@@ -171,6 +206,34 @@ class WorkflowRunner(
             StepKind.ESCALATE -> {
                 val done = tasks.escalate(tenantId, run.entityId, step.priority, step.queueId, title, by)
                 log(if (done) "se escaló la tarea" else "no hizo falta: la tarea ya estaba cerrada")
+                return Outcome.NEXT
+            }
+            StepKind.MESSAGE -> {
+                val message = step.message!!
+                val result = if (run.customerId == null) OutreachResult.Skipped("no hay un cliente identificado") else outreach.send(
+                    tenantId,
+                    OutreachMessage(run.institutionId, message.channelId, message.templateId, message.purpose, Recipient(run.customerId), message.values.mapValues { render(it.value, run.facts, 500) }, by, "flujo:${run.id}:${step.key}"),
+                )
+                log(if (result is OutreachResult.Skipped) "no se escribió: ${result.reason}" else "se puso el mensaje en cola")
+                return if (result is OutreachResult.Skipped && step.otherwise != null) Outcome.OTHERWISE else Outcome.NEXT
+            }
+            StepKind.NOTIFY -> {
+                notices.tell(tenantId, step.memberIds, text!!, if (run.entityType == "workflow") null else NoticeSubject(run.entityType, run.entityId))
+                log("se avisó al equipo")
+                return Outcome.NEXT
+            }
+            StepKind.WEBHOOK -> {
+                val data = mapOf("workflow" to by, "step" to title, "text" to text, "entityType" to run.entityType, "customerId" to run.customerId, "institutionId" to run.institutionId, "facts" to run.facts)
+                log(if (integrations.send(tenantId, step.integrationId!!, "workflow.step", run.entityId, data)) "se puso el envío en cola" else "no se envió: la integración está desactivada")
+                return Outcome.NEXT
+            }
+            StepKind.CASE -> {
+                if (run.customerId == null) log("no se abrió, porque no hay un cliente identificado")
+                else {
+                    val operation = run.entityId.takeIf { run.entityType == "bank_operation" }
+                    val number = cases.open(tenantId, NewCase(run.customerId, operation, step.caseKind!!, title.take(120), text, step.priority!!, step.queueId, run.id, by, run.id.toString()))
+                    log("se abrió el caso $number")
+                }
                 return Outcome.NEXT
             }
         }

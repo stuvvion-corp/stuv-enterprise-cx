@@ -1,7 +1,14 @@
 package org.stuvvion.cx.workflow.domain
 
 import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.toSet
+import org.stuvvion.cx.customer.api.Purpose
 import org.stuvvion.cx.operations.api.Priority
 import org.stuvvion.cx.shared.domain.InvalidInputException
 import org.stuvvion.cx.shared.domain.requiredText
@@ -85,9 +92,10 @@ data class Condition(val match: Match = Match.ALL, val checks: List<Check> = emp
 
 /**
  * DECISION: sigue por un camino u otro. TASK: crea una tarea y, con [Step.wait], espera a que se cierre. APPROVAL: espera a que una persona decida.
+ * MESSAGE: escribe al cliente con una plantilla. NOTIFY: avisa a personas del equipo. WEBHOOK: envía los datos a otro sistema. CASE: abre un caso.
  * WAIT: espera un tiempo. NOTE: escribe en el historial del cliente. ESCALATE: sube la prioridad o cambia de cola la tarea que inició el flujo.
  */
-enum class StepKind { DECISION, TASK, APPROVAL, WAIT, NOTE, ESCALATE }
+enum class StepKind { DECISION, TASK, APPROVAL, WAIT, NOTE, ESCALATE, MESSAGE, NOTIFY, WEBHOOK, CASE }
 
 /** Cómo termina un paso. */
 enum class Outcome { NEXT, OTHERWISE, TIMEOUT }
@@ -99,12 +107,35 @@ enum class Outcome { NEXT, OTHERWISE, TIMEOUT }
 data class Step(
     val key: String, val kind: StepKind, val title: String, val text: String? = null, val condition: Condition? = null, val queueId: UUID? = null, val priority: Priority? = null, val wait: Boolean = false,
     val minutes: Int? = null, val approverIds: Set<UUID> = emptySet(), val next: String? = null, val otherwise: String? = null, val onTimeout: String? = null,
+    val message: MessageStep? = null, val memberIds: Set<UUID> = emptySet(), val integrationId: UUID? = null, val caseKind: String? = null,
 )
+
+/** [values] completa las variables de la plantilla; admite {datos}. */
+data class MessageStep(val channelId: UUID, val templateId: UUID, val purpose: Purpose, val values: Map<String, String> = emptyMap())
+
+/** Cuándo empieza un flujo de calendario: los días de la semana (1 = lunes) o del mes (31 = el último) elegidos, a esa hora. */
+data class Schedule(val at: LocalTime, val days: Set<Int> = emptySet(), val monthDays: Set<Int> = emptySet()) {
+    fun checked(): Schedule {
+        if (days.isEmpty() == monthDays.isEmpty()) throw InvalidInputException("Elige días de la semana o días del mes.")
+        if (days.any { it !in 1..7 } || monthDays.any { it !in 1..31 }) throw InvalidInputException("Hay un día que no existe.")
+        return this
+    }
+
+    fun nextAfter(moment: Instant, zone: ZoneId): Instant {
+        var day = LocalDate.ofInstant(moment, zone)
+        while (true) {
+            // Un mes corto celebra en su último día lo que tocaba después.
+            val due = if (days.isNotEmpty()) day.dayOfWeek.value in days else day.dayOfMonth in monthDays || (day.dayOfMonth == day.lengthOfMonth() && monthDays.any { it > day.dayOfMonth })
+            if (due) day.atTime(at).atZone(zone).toInstant().takeIf { it > moment }?.let { return it }
+            day = day.plusDays(1)
+        }
+    }
+}
 
 const val END = "END"
 
 /** Un paso solo puede llevar a otro posterior: ningún flujo da vueltas, así que todos terminan. */
-data class WorkflowPlan(val trigger: String, val condition: Condition = Condition(), val steps: List<Step> = emptyList()) {
+data class WorkflowPlan(val trigger: String, val condition: Condition = Condition(), val steps: List<Step> = emptyList(), val schedule: Schedule? = null) {
     fun step(key: String): Step = steps.first { it.key == key }
 
     /** null = termina. */
@@ -125,7 +156,8 @@ data class WorkflowPlan(val trigger: String, val condition: Condition = Conditio
         if (steps.size !in 1..50) throw InvalidInputException("Un flujo tiene entre 1 y 50 pasos.")
         if (steps.any { !KEY.matches(it.key) || it.key == END }) throw InvalidInputException("La clave de cada paso admite de 1 a 40 letras, números o guion bajo.")
         if (steps.map { it.key }.toSet().size != steps.size) throw InvalidInputException("Hay dos pasos con la misma clave.")
-        val plan = copy(condition = condition.checked(trigger), steps = steps.map { it.checked(trigger) })
+        val timed = if (this.trigger != Triggers.SCHEDULE) null else (schedule ?: throw InvalidInputException("Indica cuándo empieza el flujo.")).checked()
+        val plan = copy(condition = condition.checked(trigger), steps = steps.map { it.checked(trigger) }, schedule = timed)
         plan.checkPaths()
         return plan
     }
@@ -133,7 +165,7 @@ data class WorkflowPlan(val trigger: String, val condition: Condition = Conditio
     private fun Step.checked(trigger: Trigger): Step {
         val name = requiredText(title, "Título del paso", 160)
         fun fail(message: String): Nothing = throw InvalidInputException("Paso «$name»: $message")
-        placeholders(name).plus(placeholders(text.orEmpty())).find { p -> trigger.facts.none { it.key == p } }?.let { fail("«{$it}» no es un dato de «${trigger.label}».") }
+        (listOf(name, text.orEmpty()) + message?.values?.values.orEmpty()).flatMap(::placeholders).find { p -> trigger.facts.none { it.key == p } }?.let { fail("«{$it}» no es un dato de «${trigger.label}».") }
         if ((text?.length ?: 0) > 2000) fail("el texto admite hasta 2000 caracteres.")
         if (minutes != null && minutes !in 1..525_600) fail("la espera va de 1 minuto a 365 días.")
         val base = Step(key, kind, name, next = next)
@@ -147,6 +179,19 @@ data class WorkflowPlan(val trigger: String, val condition: Condition = Conditio
                 if (trigger.entityType != Triggers.TASK) fail("solo se puede escalar en flujos que empiezan por una tarea.")
                 if (priority == null && queueId == null) fail("elige una prioridad o una cola.")
                 base.copy(queueId = queueId, priority = priority)
+            }
+            StepKind.MESSAGE -> {
+                if (trigger.type == Triggers.SCHEDULE) fail("un flujo de calendario no trata de un cliente. Usa un envío masivo.")
+                val written = message ?: fail("elige el canal y la plantilla.")
+                if (written.values.size > 20 || written.values.values.any { it.length > 500 }) fail("cada dato de la plantilla admite hasta 500 caracteres.")
+                base.copy(message = written, otherwise = otherwise)
+            }
+            StepKind.NOTIFY -> base.copy(text = text?.takeIf { it.isNotBlank() } ?: fail("escribe el aviso."), memberIds = memberIds.ifEmpty { fail("elige a quién avisar.") })
+            StepKind.WEBHOOK -> base.copy(text = text?.takeIf { it.isNotBlank() }, integrationId = integrationId ?: fail("elige la integración."))
+            StepKind.CASE -> {
+                if (trigger.type == Triggers.SCHEDULE) fail("un flujo de calendario no trata de un cliente.")
+                if (trigger.entityType == "service_case") fail("este flujo ya empieza por un caso.")
+                base.copy(text = text?.takeIf { it.isNotBlank() }, queueId = queueId, priority = priority ?: Priority.NORMAL, caseKind = caseKind?.takeIf { it in CASE_KINDS } ?: fail("elige el tipo de caso."))
             }
         }
     }
@@ -177,13 +222,16 @@ data class WorkflowPlan(val trigger: String, val condition: Condition = Conditio
         return seen
     }
 
-    private companion object { val KEY = Regex("[A-Za-z0-9_]{1,40}") }
+    private companion object {
+        val KEY = Regex("[A-Za-z0-9_]{1,40}")
+        val CASE_KINDS = setOf("CLAIM", "REQUEST", "QUESTION", "OTHER")
+    }
 }
 
 /** Finales posibles de cada paso. */
 fun Step.can(outcome: Outcome) = when (outcome) {
     Outcome.NEXT -> true
-    Outcome.OTHERWISE -> kind == StepKind.DECISION || kind == StepKind.APPROVAL || (kind == StepKind.TASK && wait)
+    Outcome.OTHERWISE -> kind == StepKind.DECISION || kind == StepKind.APPROVAL || (kind == StepKind.TASK && wait) || (kind == StepKind.MESSAGE && otherwise != null)
     Outcome.TIMEOUT -> kind == StepKind.APPROVAL && minutes != null
 }
 

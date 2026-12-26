@@ -15,7 +15,6 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.time.Duration
 import java.time.Instant
-import java.util.Base64
 import java.util.Properties
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -29,6 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.toSet
 import kotlinx.coroutines.runBlocking
 import org.apache.sshd.client.SshClient
 import org.apache.sshd.client.channel.ClientChannelEvent
@@ -46,6 +46,7 @@ import org.stuvvion.cx.shared.application.TenantTransaction
 import org.stuvvion.cx.support.FakeManagement
 import org.stuvvion.cx.support.HttpIT
 import org.stuvvion.cx.support.Person
+import org.stuvvion.cx.support.SERVER_KEY
 import org.stuvvion.cx.support.TestDatabase
 import org.stuvvion.cx.support.eventually
 import tools.jackson.databind.JsonNode
@@ -138,6 +139,12 @@ class IngestionIT : HttpIT() {
         viewer.download("$base/batches/$id/file", 403)
         assertFalse("0102030400" in viewer.download("$base/batches/$id/report"))
         viewer.post("$base/batches/$id/discard", mapOf("reason" to "x")).ok(403)
+
+        // Quien pide que lo eliminen desaparece también de los registros del lote; el resto del archivo sigue igual.
+        val luis = s.admin.get("/api/v1/customers?search=Luis").ok().toList().firstOrNull()?.text("id") ?: s.admin.get("/api/v1/customers?search=1710034065").ok().toList().single().text("id")
+        forget(s.admin, luis, "Luis", "0102030401", "1710034065", "991234568")
+        assertEquals("Ana Paz", s.rows(id)[0].cell("nombre").text("value"))
+        assertTrue(s.rows(id).first { it["number"].intValue() == 3 }.cell("nombre")["value"].isNull)
     }
 
     @Test fun `each bank sees only its own files`() {
@@ -313,6 +320,76 @@ class IngestionIT : HttpIT() {
         assertTrue(s.batches().all { it.text("channel") == "SFTP" })
     }
 
+    @Test fun `CX collects the files of a bank server it recognises`() {
+        val s = Space()
+        s.template(s.a, answers("autoApprove" to true))
+        val remote = Files.createDirectories(folder.resolve("banco-${serial.incrementAndGet()}/salida"))
+        fun leaves(name: String, text: String, age: Long = 300) = Files.setLastModifiedTime(Files.writeString(remote.resolve(name), text), java.nio.file.attribute.FileTime.from(Instant.now().minusSeconds(age)))
+        val bank = org.apache.sshd.server.SshServer.setUpDefaultServer().apply {
+            host = "127.0.0.1"
+            keyPairProvider = org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider()
+            setPasswordAuthenticator { user, password, _ -> user == "stuvvion" && password == "clave-banco" }
+            fileSystemFactory = org.apache.sshd.common.file.virtualfs.VirtualFileSystemFactory(remote.parent)
+            subsystemFactories = listOf(org.apache.sshd.sftp.server.SftpSubsystemFactory())
+            start()
+        }
+        try {
+            leaves("respuesta-1.csv", "solicitud;estado\n0009;APROBADA\n")
+            leaves("otra-cosa.txt", "x")
+            leaves("respuesta-2.csv", "solicitud;estado\n0010;APROBADA\n", age = 0) // puede estar escribiéndose
+            fun plan(vararg extra: Pair<String, Any?>) = mapOf("name" to "Banco", "host" to "127.0.0.1", "port" to bank.port, "username" to "stuvvion", "folder" to "/salida", "pattern" to "respuesta-*.csv") + extra
+            fun body(plan: Map<String, Any?>, vararg extra: Pair<String, Any?>) = mapOf("institutionId" to s.a, "kind" to "SFTP_PULL", "plan" to plan) + extra
+            s.admin.post("$base/channels", body(plan())).ok(400) // falta la contraseña
+            s.admin.post("$base/channels", body(plan(), "secret" to "-----BEGIN RSA PRIVATE KEY-----\nx\n-----END RSA PRIVATE KEY-----")).ok(400)
+            val id = s.admin.post("$base/channels", body(plan(), "secret" to "clave-banco")).ok(201)["channel"].text("id")
+            fun channel() = s.admin.get("$base/channels").ok().toList().first { it.text("id") == id }
+            fun error(text: String) = eventually("el aviso «$text»") { channel()["lastError"].takeIf { !it.isNull && text in it.stringValue() } }.stringValue()
+            val print = Regex("SHA256:[A-Za-z0-9+/]{43}").find(error("Confirma con el banco"))!!.value
+            assertEquals(emptyList(), s.batches()) // sin comprobar el servidor no se entra
+            s.admin.put("$base/channels/$id", mapOf("plan" to plan("hostKey" to print, "port" to bank.port + 1), "active" to true, "version" to 1)).ok(400) // otro puerto pide otra vez la contraseña
+            s.admin.put("$base/channels/$id", mapOf("plan" to plan("hostKey" to "SHA256:" + "A".repeat(43)), "active" to true, "version" to 1)).ok()
+            error("La huella del servidor cambió")
+            s.admin.put("$base/channels/$id", mapOf("plan" to plan("hostKey" to print), "active" to true, "version" to 2)).ok()
+            val batch = eventually("el archivo del banco") { s.batches().singleOrNull() }
+            assertEquals("COMPLETED", s.status(batch.text("id")))
+            assertEquals("SFTP_PULL" to "127.0.0.1", batch.text("channel") to batch.text("sender"))
+            // Lo mismo no se trae dos veces; lo nuevo, sí.
+            leaves("respuesta-2.csv", "solicitud;estado\n0010;APROBADA\n")
+            eventually("el segundo archivo") { s.batches().takeIf { it.size == 2 } }
+            Thread.sleep(1000)
+            assertEquals(2, s.batches().size)
+            assertTrue(channel()["lastError"].isNull)
+            assertTrue(Files.exists(remote.resolve("respuesta-1.csv")))
+        } finally {
+            bank.stop(true)
+        }
+    }
+
+    @Test fun `customers of an imported file become a segment and a campaign base`() {
+        val s = Space()
+        val plan = mapOf("target" to "CUSTOMERS", "format" to "DELIMITED", "headerRow" to 1, "firstRow" to 2, "columns" to listOf(column("nombre", "required" to true), column("telefono", "type" to "PHONE")), "autoApprove" to false)
+        s.template(null, plan)
+        s.admin.post("/api/v1/customers", mapOf("kind" to "PERSON", "name" to "Ajeno", "phone" to "0991111111")).ok(201)
+        val batch = s.upload("nombre;telefono\nAna;0991234567\nLuis;0987654321\n", null)
+        assertEquals("REVIEW", s.status(batch))
+        s.admin.post("$base/batches/$batch/approval").ok()
+        assertEquals("COMPLETED", s.status(batch))
+        val segment = s.admin.post("/api/v1/segments", mapOf("name" to "Del archivo", "criteria" to mapOf("batchId" to batch))).ok(201)
+        assertEquals(2, segment["customers"].intValue())
+        val cc = "/api/v1/contact-center"
+        val queue = s.admin.post("$cc/queues", mapOf("name" to "Q", "skills" to emptyList<String>(), "agentIds" to emptyList<String>())).ok(201).text("id")
+        val campaign = s.admin.post("$cc/campaigns", mapOf("code" to "ARCH", "plan" to mapOf("name" to "Archivo", "direction" to "OUTBOUND", "purpose" to "SERVICE", "queueId" to queue))).ok(201).text("id")
+        assertEquals(2, s.admin.post("$cc/campaigns/$campaign/contacts", mapOf("batchId" to batch)).ok()["added"].intValue())
+        s.admin.post("$cc/campaigns/$campaign/contacts", mapOf("batchId" to batch, "segmentId" to segment.text("id"))).ok(400)
+    }
+
+    @Test fun `a delivery key has a limit per minute`() {
+        val key = "cxk_" + "z".repeat(40)
+        val codes = List(125) { raw(HttpMethod.GET, "/intake/v1/files/${UUID.randomUUID()}", null, "X-Api-Key" to key).first }
+        assertEquals(setOf(401, 429), codes.toSet())
+        assertEquals(401, raw(HttpMethod.GET, "/intake/v1/files/${UUID.randomUUID()}", null, "X-Api-Key" to key + "y").first)
+    }
+
     private fun mail(user: GreenMailUser, from: String, proof: String?, name: String, content: String) = user.deliver(
         MimeMessage(Session.getInstance(Properties())).apply {
             setFrom(InternetAddress(from))
@@ -416,10 +493,12 @@ class IngestionIT : HttpIT() {
 
         @JvmStatic @DynamicPropertySource
         fun ingestion(registry: DynamicPropertyRegistry) {
-            registry.add("cx.telephony.key") { Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+            registry.add("cx.telephony.key") { SERVER_KEY }
             registry.add("cx.ingestion.workers") { "2" }
             registry.add("cx.ingestion.poll-interval") { "100ms" }
             registry.add("cx.ingestion.mail-interval") { "300ms" }
+            registry.add("cx.ingestion.pull-interval") { "300ms" }
+            registry.add("cx.ingestion.allow-internal-sftp") { "true" }
             registry.add("cx.ingestion.max-file-mb") { "2" }
             registry.add("cx.ingestion.spool-dir") { folder.toString() }
             registry.add("cx.ingestion.sftp-port") { SFTP }
