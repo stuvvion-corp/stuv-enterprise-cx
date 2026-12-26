@@ -62,6 +62,7 @@
 58. **Fallar sin confundir.** Si la base de un espacio no responde, solo ese espacio recibe un 503. Nunca se le atiende desde la compartida, porque partiría sus datos en dos.
 59. **Mudar con el espacio cerrado.** Se cierra, se copia en una transacción, se comprueba y se cambia. Son minutos sin servicio para ese espacio. Replicar en caliente los evitaría, pero exige mucho más que operar, y con lo que hay hoy no se justifica.
 60. **Instalación propia en un servidor, con Docker Compose.** Las mismas imágenes, un guion y copias cifradas. Kubernetes no aporta nada en un solo servidor y obligaría al cliente a saber operarlo.
+61. **El correo de cada cliente.** Lo común sale por STUVVION hasta que el cliente conecta el suyo; desde entonces no se vuelve atrás solo, aunque falle, para no gastar la cuota común sin que nadie lo sepa. Con Microsoft se entra con OAuth y un código que une a quien entró con quien empezó: detalle en `correo.md`.
 
 ## Vista
 ```

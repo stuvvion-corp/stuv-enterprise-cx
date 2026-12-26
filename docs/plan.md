@@ -111,7 +111,7 @@ Completado:
 - Permiso nuevo `channels.manage`; atender y supervisar usan los del Contact Center.
 
 Depende de proveedores, y **no está integrado ni probado**:
-- **WhatsApp Cloud API, Messenger, Instagram, SMS de Twilio y correo por SMTP/IMAP** están escritos según la documentación de cada proveedor y probados contra servidores simulados. Falta la cuenta, el número y las credenciales de cada uno, que se registran en Canales. Los buzones de Microsoft 365 exigen OAuth y todavía no se admiten.
+- **WhatsApp Cloud API, Messenger, Instagram, SMS de Twilio y correo por SMTP/IMAP** están escritos según la documentación de cada proveedor y probados contra servidores simulados. Falta la cuenta, el número y las credenciales de cada uno, que se registran en Canales. Los buzones de Microsoft 365 y Outlook se conectan en la sección Correo (`correo.md`), con el mismo límite: sin probar con una cuenta real.
 - **Servicio de video:** basta la dirección de uno que cree la sala al abrir el enlace. No se ha probado con un servidor real.
 
 Pendiente de la sección 11 de la especificación:

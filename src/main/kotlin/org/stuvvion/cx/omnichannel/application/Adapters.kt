@@ -48,7 +48,13 @@ interface ChannelAdapter {
         fields.find { it.required && settings[it.key].isNullOrBlank() }?.let { throw InvalidInputException("Falta «${it.label}».") }
         if (settings.keys.any { key -> fields.none { it.key == key } }) throw InvalidInputException("Hay datos que este proveedor no usa.")
     }
+
+    /** Lo que depende de lo que haya en el espacio. Dentro de su transacción, después de [check]. */
+    suspend fun verify(site: ChannelSite, settings: Map<String, String>) {}
 }
+
+/** Dónde está un canal. [institutionId] null = de todo el espacio. */
+data class ChannelSite(val tenantId: UUID, val institutionId: UUID?)
 
 data class OutgoingFile(val name: String, val contentType: String, val bytes: ByteArray)
 data class OutgoingTemplate(val externalName: String, val language: String, val values: List<String>)
@@ -58,7 +64,7 @@ data class OutgoingTemplate(val externalName: String, val language: String, val 
  * del proveedor. [html] y [unsubscribe] (enlace de baja) solo los usa el correo.
  */
 class Outgoing(
-    val reference: UUID, val kind: ChannelKind, val channelId: UUID, val settings: Map<String, String>, val keys: ChannelKeys, val to: String, val subject: String?, val text: String, val template: OutgoingTemplate? = null,
+    val site: ChannelSite, val reference: UUID, val kind: ChannelKind, val channelId: UUID, val settings: Map<String, String>, val keys: ChannelKeys, val to: String, val subject: String?, val text: String, val template: OutgoingTemplate? = null,
     val files: List<OutgoingFile> = emptyList(), val html: String? = null, val replyTo: String? = null, val unsubscribe: String? = null,
 )
 
@@ -94,7 +100,7 @@ class Polled(val signals: List<Signal>, val cursor: String)
 /** Proveedor que no avisa: hay que ir a buscar lo que llega. */
 interface PolledAdapter : MessagingAdapter {
     /** [cursor] null = la primera vez: se empieza desde ahora, sin traer lo antiguo. Un fallo que la persona puede arreglar es una InvalidInputException. */
-    suspend fun poll(settings: Map<String, String>, keys: ChannelKeys, cursor: String?): Polled
+    suspend fun poll(site: ChannelSite, settings: Map<String, String>, keys: ChannelKeys, cursor: String?): Polled
 }
 
 interface VideoAdapter : ChannelAdapter {

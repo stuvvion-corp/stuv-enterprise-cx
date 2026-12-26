@@ -67,9 +67,9 @@ class NoticeMailer(private val notices: NoticeRepository, private val mailer: Ma
     override val types = setOf(NOTICE_EVENT)
 
     override suspend fun handle(event: DomainEvent) {
-        if (!mailer.enabled) return
+        if (!mailer.ready(event.tenantId)) return
         val address = notices.address(event.tenantId, event.entityId) ?: return
         val text = event.payload["text"].toString()
-        mailer.send(address, text.lineSequence().first().take(120), "$text\n\nÁbrelo en ${appUrl.ifBlank { "STUV Enterprise CX" }}.\n\nRecibes este correo porque activaste los avisos por correo en tu perfil.")
+        mailer.send(event.tenantId, address, text.lineSequence().first().take(120), "$text\n\nÁbrelo en ${appUrl.ifBlank { "STUV Enterprise CX" }}.\n\nRecibes este correo porque activaste los avisos por correo en tu perfil.")
     }
 }

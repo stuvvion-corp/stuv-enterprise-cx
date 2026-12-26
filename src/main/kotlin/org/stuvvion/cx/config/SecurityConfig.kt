@@ -114,7 +114,7 @@ class SecurityConfig {
 
     @Bean @Order(5)
     fun publicPagesChain(http: ServerHttpSecurity): SecurityWebFilterChain =
-        http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/", "/p/**", "/m/**", "/robots.txt", "/sitemap.xml", "/public/landing-domains"))
+        http.securityMatcher(ServerWebExchangeMatchers.pathMatchers("/", "/p/**", "/m/**", "/robots.txt", "/sitemap.xml", "/public/landing-domains", "/public/mail/callback"))
             .csrf { it.disable() }.formLogin { it.disable() }.httpBasic { it.disable() }.logout { it.disable() }
             .authorizeExchange { it.pathMatchers(HttpMethod.GET).permitAll().pathMatchers(HttpMethod.POST).permitAll().anyExchange().denyAll() }.build()
 

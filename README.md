@@ -20,6 +20,7 @@ Inteligencia (Fase 11), ingresos (Fase 10), back office y conciliación (Fase 8)
 | `contactcenter` | Escritorio del agente, colas, campañas de contacto, reparto de llamadas, tipificaciones, formularios, supervisión y calidad. |
 | `telecom` | Carriers, troncales, números, rutas, teléfonos de cada persona, control de las llamadas y grabaciones. |
 | `omnichannel` | Canales con adaptadores versionados, plantillas, conversaciones, reparto, plazos, escalamiento, adjuntos, avisos y chat web propio. |
+| `mail` | Cuentas de correo propias del cliente (Microsoft 365, Outlook o SMTP) para las invitaciones, los avisos y sus canales ([detalle](docs/correo.md)). |
 | `operations` | Tareas, colas de trabajo, reparto, turnos, ausencias, cobertura, plazos en horario de atención, evidencias, evaluación y resumen por cola y persona. |
 | `workflow` | Flujos por pasos que inician los eventos de negocio o una persona: decisiones, tareas, aprobaciones, esperas y versiones. |
 | `ingestion` | Archivos de instituciones: plantillas versionadas, lotes, revisión, canales (aplicación, API, SFTP y correo) y cuarentena. |
@@ -46,7 +47,8 @@ Cada canal usa un adaptador con proveedor y versión. Los de Meta, Twilio y corr
 | `whatsapp-cloud` | WhatsApp | Identificadores del número y de la cuenta, token y secreto de la aplicación de Meta. |
 | `messenger`, `instagram` | Redes | Página o cuenta profesional, token y secreto de la aplicación de Meta. |
 | `twilio` | SMS | Cuenta, token y número o servicio de envío. |
-| `mailbox` | Correo | Servidores SMTP e IMAP con usuario y clave. Microsoft 365 exige OAuth y todavía no se admite. |
+| `connected-mail` 1 | Correo | Una cuenta conectada en la sección Correo: Microsoft 365, Outlook, Gmail u otra ([detalle](docs/correo.md)). |
+| `mailbox` | Correo | Servidores SMTP e IMAP con usuario y clave, guardados en el propio canal. |
 | `video-link` 1 | Video | La dirección de un servicio donde abrir un enlace nuevo cree la sala, como Jitsi Meet. |
 | `simulated` 1 | WhatsApp, SMS, correo y redes | `CX_CHANNEL_SIMULATOR=true`. No envía nada: solo para desarrollo, pruebas y formación. |
 
