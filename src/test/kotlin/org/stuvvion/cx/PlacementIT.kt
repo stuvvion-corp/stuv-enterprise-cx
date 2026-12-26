@@ -1,6 +1,7 @@
 package org.stuvvion.cx
 
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -102,6 +103,12 @@ class PlacementIT : HttpIT() {
         }
     }
 
+    /** Como al arrancar varias réplicas: todas repiten los permisos de la base. */
+    @Test fun `several processes can start at the same time`() {
+        val starts = Executors.newFixedThreadPool(6)
+        try { repeat(5) { (1..6).map { starts.submit { migrate() } }.forEach { it.get() } } } finally { starts.shutdownNow() }
+    }
+
     companion object {
         private const val BANK_DB = "stuvcx_banco"
         private const val MOVER_DB = "stuvcx_mudanza"
@@ -112,9 +119,11 @@ class PlacementIT : HttpIT() {
         private val mover = newOrganization()
         private val settled = Person(mover, "duena-mudanza@andino.ec", "OWNER")
 
+        private fun migrate() = Flyway.configure().dataSource("jdbc:postgresql://${TestDatabase.host}:${TestDatabase.port}/${TestDatabase.database}", TestDatabase.MIGRATOR, TestDatabase.PASSWORD).outOfOrder(true).load().migrate()
+
         /** Un espacio que ya estaba en la compartida cuando se le asignó su base. */
         private fun settle() {
-            Flyway.configure().dataSource("jdbc:postgresql://${TestDatabase.host}:${TestDatabase.port}/${TestDatabase.database}", TestDatabase.MIGRATOR, TestDatabase.PASSWORD).outOfOrder(true).load().migrate()
+            migrate()
             TestDatabase.connect(TestDatabase.APP).use { c ->
                 fun run(sql: String) = c.createStatement().execute(sql)
                 val role = UUID.randomUUID()

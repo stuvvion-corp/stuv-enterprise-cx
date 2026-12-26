@@ -1,5 +1,7 @@
 -- Callback de Flyway: se ejecuta tras cada migración con el rol propietario. Si stuvcx_app no existe, falla:
 -- arrancar la aplicación con el rol propietario debilitaría el aislamiento entre tenants.
+-- Varios procesos que arrancan a la vez pasan por aquí de uno en uno: PostgreSQL rechaza dos cambios simultáneos de los mismos permisos.
+SELECT pg_advisory_xact_lock(hashtextextended('cx.grants', 0));
 GRANT USAGE ON SCHEMA public TO stuvcx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM stuvcx_app;
 GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO stuvcx_app;

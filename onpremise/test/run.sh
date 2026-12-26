@@ -17,7 +17,7 @@ organization=$(cat /proc/sys/kernel/random/uuid); management=''
 wipe() { docker compose -p stuv-cx down -v --timeout 5 > /dev/null 2>&1 || true; }
 finish() {
   local code=$?
-  [ "$code" = 0 ] || docker compose -p stuv-cx logs --tail 60 --no-color || true
+  [ "$code" = 0 ] || docker compose -p stuv-cx logs --tail 400 --no-color || true
   [ -z "$management" ] || kill "$management" 2>/dev/null || true
   wipe; rm -rf "${work:?}"; exit "$code"
 }
@@ -83,7 +83,7 @@ cx 1.0.1 update; same "versión" 1.0.1 "$(cat "$CX_HOME/current/VERSION")"; same
 
 step "Actualización que falla"
 if CX_START_TIMEOUT=60 cx 1.0.2 update; then fail "la 1.0.2 no debía quedar instalada"; fi
-same "versión" 1.0.1 "$(cat "$CX_HOME/current/VERSION")"; same "datos" "$before" "$(data)"
+same "versión" 1.0.1 "$(cat "$CX_HOME/current/VERSION")"; same "datos" "$before" "$(data)"; cx 1.0.1 status
 
 step "Cambiar contraseñas"
 old=$(grep ^DB_PASSWORD= "$CX_HOME/config/cx.env"); cx 1.0.1 rotate
