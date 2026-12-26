@@ -64,8 +64,9 @@ class CustomerController(private val customers: CustomerService) {
     @GetMapping
     suspend fun page(
         caller: Caller, @RequestParam search: String?, @RequestParam kind: CustomerKind?, @RequestParam institutionId: UUID?, @RequestParam consentChannel: ContactChannel?,
-        @RequestParam consentPurpose: Purpose?, @RequestParam createdFrom: LocalDate?, @RequestParam after: UUID?, @RequestParam(defaultValue = "50") limit: Int,
-    ) = customers.page(caller, search, SegmentCriteria(kind, institutionId, consentChannel, consentPurpose, createdFrom), after, limit).map { it.toResponse() }
+        @RequestParam consentPurpose: Purpose?, @RequestParam createdFrom: LocalDate?, @RequestParam batchId: UUID?, @RequestParam inactiveDays: Int?, @RequestParam hasProduct: String?, @RequestParam lacksProduct: String?,
+        @RequestParam campaignId: UUID?, @RequestParam after: UUID?, @RequestParam(defaultValue = "50") limit: Int,
+    ) = customers.page(caller, search, SegmentCriteria(kind, institutionId, consentChannel, consentPurpose, createdFrom, batchId, inactiveDays, hasProduct, lacksProduct, campaignId), after, limit).map { it.toResponse() }
 
     @GetMapping("/{id}")
     suspend fun profile(caller: Caller, @PathVariable id: UUID) = customers.profile(caller, id).toResponse()

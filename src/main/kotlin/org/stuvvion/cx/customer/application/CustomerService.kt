@@ -236,8 +236,8 @@ class CustomerService(
         institutions.requireUsable(caller, actor, criteria.institutionId)
         val segment = Segment.of(name, criteria, actor.email, clock.instant())
         segments.insert(caller.tenantId, segment)
-        record(caller, actor, "segment.created", segment.id, after = mapOf("name" to segment.name, "criteria" to criteria), type = "segment")
-        SegmentView(segment, customers.count(caller.tenantId, institutions.scope(caller, actor), criteria))
+        record(caller, actor, "segment.created", segment.id, after = mapOf("name" to segment.name, "criteria" to segment.criteria), type = "segment")
+        SegmentView(segment, customers.count(caller.tenantId, institutions.scope(caller, actor), segment.criteria))
     }
 
     suspend fun deleteSegment(caller: Caller, id: UUID) = gate.allow(caller, Permission.CUSTOMERS_MANAGE) { actor ->

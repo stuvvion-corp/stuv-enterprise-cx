@@ -251,11 +251,19 @@ class GrowthReachIT : HttpIT() {
         step(admin, arrived, "QUALIFIED", 1)
         admin.post("/api/v1/leads/$arrived/conversion", mapOf("version" to 2)).ok()
         fun segment(name: String, vararg criteria: Pair<String, Any?>) = admin.post("/api/v1/segments", mapOf("name" to name, "criteria" to criteria.toMap())).ok(201)
-        segment("Con tarjeta", "hasProduct" to " TARJETA ")
+        assertEquals(3, segment("Con tarjeta", "hasProduct" to " TARJETA ")["customers"].intValue())
         segment("Para ofrecer", "lacksProduct" to "tarjeta")
         segment("Primavera", "campaignId" to spring)
         segment("Primavera con tarjeta", "campaignId" to spring, "hasProduct" to "tarjeta")
         assertEquals(mapOf("Con tarjeta" to 3, "Para ofrecer" to 1, "Primavera" to 1, "Primavera con tarjeta" to 0), admin.get("/api/v1/segments").ok().associate { it.text("name") to it["customers"].intValue() })
+        // La lista de clientes filtra por lo mismo.
+        fun names(filter: String) = admin.get("/api/v1/customers?$filter").ok().toList().map { it.text("name") }
+        assertEquals(listOf("Ana", "Eva", "Luis"), names("hasProduct=tarjeta"))
+        assertEquals(listOf("Marta"), names("lacksProduct=tarjeta"))
+        assertEquals(listOf("Marta"), names("campaignId=$spring"))
+        assertEquals(emptyList(), names("batchId=${UUID.randomUUID()}"))
+        assertEquals(emptyList(), names("inactiveDays=30"))
+        admin.get("/api/v1/customers?inactiveDays=0").ok(400)
     }
 
     companion object {
