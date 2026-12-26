@@ -187,7 +187,8 @@ class RealtimeIT : SecureIT() {
         assertEquals("ready", line.next()?.text("type"))
         line.say("type" to "auth", "token" to FakeManagement.token(c.admin))
         assertEquals(4401, line.status())
-        assertEquals(4401, Line().status()) // nunca se identificó
+        // Quien nunca se identifica. Varias a la vez: la carrera que perdía el código solo aparecía a veces.
+        assertEquals(List(40) { 4401 }, List(40) { Line() }.map { it.status() })
     }
 
     @Test fun `the second step and the access rules also hold here`() {

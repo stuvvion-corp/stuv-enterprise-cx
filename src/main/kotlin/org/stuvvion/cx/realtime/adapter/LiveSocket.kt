@@ -182,8 +182,8 @@ class LiveSocket(private val hub: LiveHub, private val decoder: ReactiveJwtDecod
             }
         }
 
-        /** Sin esperar a que el otro lado conteste: puede que ya no esté. */
-        private suspend fun close(status: CloseStatus) { session.close(status).awaitSingleOrNull(); work.cancel() }
+        /** Sin esperar a que salga: al cerrar termina la lectura y con ella esta tarea, y cancelar la espera libera el mensaje antes de que Netty lo escriba. El otro lado no recibiría el código. */
+        private fun close(status: CloseStatus) { session.close(status).subscribe({}, {}); work.cancel() }
 
         private fun JsonNode.string(field: String): String? = get(field)?.stringValue("")
     }
