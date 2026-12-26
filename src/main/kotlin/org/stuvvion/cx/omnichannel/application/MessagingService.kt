@@ -32,7 +32,7 @@ class MessagingService(
             val adapter = channel?.takeIf { it.plan.active }?.let { adapters.find(it.plan.provider, it.plan.providerVersion) } as? MessagingAdapter ?: return@inTenant null
             val template = message.templateId?.let { id -> channels.templates(tenantId).find { it.id == id }?.plan }?.let { p -> p.externalName?.let { name -> OutgoingTemplate(name, p.language, p.variables.map { message.templateValues[it].orEmpty() }) } }
             val keys = channels.secrets(tenantId)[channel.id]?.takeIf { box.ready }?.let { ChannelKeys.unpack(box.open(it, channel.id)) } ?: ChannelKeys.NONE
-            Outgoing(message.reference, channel.kind, channel.id, channel.plan.settings, keys, message.to, message.subject, message.text, template, html = message.html, unsubscribe = message.unsubscribe) to adapter
+            Outgoing(ChannelSite(tenantId, channel.institutionId), message.reference, channel.kind, channel.id, channel.plan.settings, keys, message.to, message.subject, message.text, template, html = message.html, unsubscribe = message.unsubscribe) to adapter
         } ?: return SendResult.Refused("El canal está desactivado o su proveedor no está disponible", false)
         return try {
             when (val result = withTimeoutOrNull(TIMEOUT) { adapter.send(outgoing) }) {

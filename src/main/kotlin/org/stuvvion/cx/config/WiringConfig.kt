@@ -154,9 +154,11 @@ import org.stuvvion.cx.locks.application.LockRepository
 import org.stuvvion.cx.locks.application.LockService
 import org.stuvvion.cx.notifications.api.Notices
 import org.stuvvion.cx.notifications.application.InvitationNotifier
+import org.stuvvion.cx.mail.api.ConnectedMail
 import org.stuvvion.cx.notifications.application.Mailer
 import org.stuvvion.cx.omnichannel.adapter.DiskAttachmentStore
 import org.stuvvion.cx.omnichannel.adapter.LinkVideoAdapter
+import org.stuvvion.cx.omnichannel.adapter.ConnectedMailAdapter
 import org.stuvvion.cx.omnichannel.adapter.MailboxAdapter
 import org.stuvvion.cx.omnichannel.adapter.MetaGraph
 import org.stuvvion.cx.omnichannel.adapter.MetaInboxAdapter
@@ -491,13 +493,13 @@ class WiringConfig(private val callers: CallerArgumentResolver) : WebFluxConfigu
     /** Un proveedor nuevo es otro adaptador en esta lista. */
     @Bean fun channelAdapters(
         mapper: JsonMapper, clock: Clock, web: WebClient.Builder, @Value("\${cx.omnichannel.simulator}") simulator: Boolean, @Value("\${cx.public.url}") address: String, @Value("\${cx.omnichannel.meta-url}") meta: String,
-        @Value("\${cx.omnichannel.twilio-url}") twilio: String, @Value("\${cx.omnichannel.insecure-mail}") insecureMail: Boolean,
+        @Value("\${cx.omnichannel.twilio-url}") twilio: String, @Value("\${cx.omnichannel.insecure-mail}") insecureMail: Boolean, connected: ConnectedMail,
     ): ChannelAdapters {
         val graph = MetaGraph(ProviderHttp(web), mapper, meta)
         return ChannelAdapters(
             listOfNotNull(
                 WebChatAdapter(), LinkVideoAdapter(), WhatsAppAdapter(graph), MetaInboxAdapter(graph, instagram = false), MetaInboxAdapter(graph, instagram = true), TwilioSmsAdapter(ProviderHttp(web), twilio, address),
-                MailboxAdapter(insecureMail), if (simulator) SimulatedAdapter(mapper, clock) else null,
+                MailboxAdapter(insecureMail), ConnectedMailAdapter(connected), if (simulator) SimulatedAdapter(mapper, clock) else null,
             ),
         )
     }

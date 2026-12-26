@@ -6,14 +6,15 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.mail.SimpleMailMessage
 import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.stereotype.Component
-import org.stuvvion.cx.notifications.application.Mailer
+import org.stuvvion.cx.notifications.application.SharedMailer
 
+/** El correo común del servidor (Resend en producción). */
 @Component
 class SmtpMailer(
     @Value("\${cx.mail.host:}") host: String, @Value("\${cx.mail.port:587}") port: Int,
     @Value("\${cx.mail.username:}") username: String, @Value("\${cx.mail.password:}") password: String,
     @Value("\${cx.mail.from:}") private val from: String, @Value("\${cx.mail.starttls:true}") starttls: Boolean,
-) : Mailer {
+) : SharedMailer {
     override val enabled = host.isNotBlank()
 
     private val sender = JavaMailSenderImpl().also {
