@@ -168,6 +168,22 @@ class RealtimeIT : SecureIT() {
         assertEquals("AVAILABLE", line.view("DESK", 3).text("state"))
     }
 
+    @Test fun `a notice reaches its person at once and nobody else`() {
+        val admin = workspace()
+        val (ana, anaId) = join(admin, role(admin, "Operación", "tasks.work"), "ana")
+        val queue = admin.post("/api/v1/operations/queues", mapOf("name" to "Trámites", "memberIds" to listOf(anaId))).ok(201).text("id")
+        val hers = line(ana, "NOTICES")
+        assertEquals(0, hers.view("NOTICES")["unread"].intValue())
+        val his = line(admin, "NOTICES").also { it.view("NOTICES") }
+        admin.post("/api/v1/tasks", mapOf("queueId" to queue, "title" to "Llamar a Rosa", "assigneeId" to anaId)).ok(201)
+        val board = hers.view("NOTICES") { it["unread"].intValue() == 1 }
+        assertTrue("Llamar a Rosa" in board["notices"][0].text("text"))
+        // Leerlo en otro equipo lo quita también aquí.
+        ana.post("/api/v1/notices/read", mapOf("upTo" to board["notices"][0]["seq"].longValue())).ok(204)
+        hers.view("NOTICES") { it["unread"].intValue() == 0 }
+        assertNull(his.next(1))
+    }
+
     @Test fun `a ping gets an answer, so the application knows the network is alive`() {
         val line = line(workspace())
         line.say("type" to "ping")

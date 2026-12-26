@@ -26,6 +26,7 @@ import org.stuvvion.cx.notifications.application.NoticeMailer
 import org.stuvvion.cx.notifications.application.NoticeRepository
 import org.stuvvion.cx.notifications.application.NoticeService
 import org.stuvvion.cx.organization.application.OrganizationService
+import org.stuvvion.cx.realtime.api.Signals
 import org.stuvvion.cx.reports.application.ReportRepository
 import org.stuvvion.cx.reports.application.ReportService
 import org.stuvvion.cx.shared.application.SecretBox
@@ -36,7 +37,8 @@ import tools.jackson.databind.json.JsonMapper
 /** Avisos al equipo, integraciones, claves de API, aprobación de accesos y reportes. */
 @Configuration
 class PlatformWiring {
-    @Bean fun noticeService(notices: NoticeRepository, access: AccessService, institutions: OrganizationService, events: EventPublisher, tx: TenantTransaction, clock: Clock) = NoticeService(notices, access, access, institutions, events, tx, clock)
+    @Bean fun noticeService(notices: NoticeRepository, access: AccessService, institutions: OrganizationService, events: EventPublisher, tx: TenantTransaction, clock: Clock, signals: Signals) =
+        NoticeService(notices, access, access, institutions, events, tx, clock, signals)
     @Bean fun noticeMailer(notices: NoticeRepository, mailer: Mailer, @Value("\${cx.mail.app-url:}") appUrl: String) = NoticeMailer(notices, mailer, appUrl)
     @Bean fun integrationService(
         integrations: IntegrationRepository, institutions: OrganizationService, box: SecretBox, access: AccessService, audit: AuditRecorder, mapper: JsonMapper, clock: Clock, @Value("\${cx.integrations.allow-internal}") insecure: Boolean,
